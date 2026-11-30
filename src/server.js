@@ -304,7 +304,10 @@ sed 's/^/$ /' ${at("cmd.sh")}
 echo
 if command -v script >/dev/null; then ${wrap}; else /bin/bash ${at("inner.sh")} 2>&1 | tee ${at("out.log")}; fi
 [ -f ${at("rc")} ] || echo 130 > ${at("rc")}
-printf '\\n\\033[2m# 終わった（終了コード %s）。結果は dyve に返した。この窓は閉じてよい\\033[0m\\n' "$(cat ${at("rc")})"
+printf '\\n\\033[2m# 終わった（終了コード %s）。結果は dyve に返した。Enter で閉じる\\033[0m' "$(cat ${at("rc")})"
+# Enter で正常に終わる（ターミナルの「シェルの終了時」を「正常に終了した場合は閉じる」にしておくと、窓やタブが閉じる）
+read -r _
+exit 0
 `, { mode: 0o755 });
   return file;
 }
