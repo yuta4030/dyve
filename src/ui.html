@@ -356,7 +356,7 @@ const L = {
   lost: "つながりが切れた。つなぎ直している",
   room: "作業する場所",
   modes: { insert: "入力", screen: "画面" },
-  modeTitle: "vim のキー（入力欄で Esc を押すと画面へ。画面では j/k で選び Enter で開く、Esc で一覧に戻る。質問は h/l で選び Enter で決め、もう一度 Enter で送る。f で押せるものに札が出て打つとそれを押す、i か / で入力欄へ）",
+  modeTitle: "vim のキー（入力欄で Esc を押すと画面へ。一覧では j/k でチャットを動かし、h/l でカードを選んで Enter で開く、Esc で一覧に戻る。質問は h/l で選び Enter で決め、もう一度 Enter で送る。f で押せるものに札が出て打つとそれを押す、i か / で入力欄へ）",
   roomTitle: (p) => `これから起こすセッションの場所：${p}（押すと変える）`,
   roomHint: "フォルダの場所を書いて Enter。動いているセッションは元の場所のまま",
   roomBad: (m) => `場所を変えられなかった：${m}`,
@@ -915,11 +915,17 @@ function screenKey(e) {
     if (k === "G") { main.scrollTop = main.scrollHeight; return true; }
     return false;
   }
-  // 一覧：開いているカードを並んでいる順に
+  // 一覧：j/k・d/u・gg/G は左のチャットを動かす
+  const flow = $("#flow");
+  const step = { j: 60, k: -60, d: flow.clientHeight / 2, u: -flow.clientHeight / 2 }[k];
+  if (step) { flow.scrollTop += step; return true; }
+  if (k === "gg") { flow.scrollTop = 0; return true; }
+  if (k === "G") { flow.scrollTop = flow.scrollHeight; return true; }
+  // h/l でカードを並んでいる順に選ぶ
   const ids = [...document.querySelectorAll("#cards .card[data-go]")].map((c) => Number(c.dataset.go));
   if (!ids.length) return false;
   const i = ids.indexOf(sel);
-  const to = { j: i + 1, l: i + 1, k: i - 1, h: i - 1, gg: 0, G: ids.length - 1 }[k];
+  const to = { l: i + 1, h: i - 1 }[k];
   if (to != null) {
     sel = ids[Math.max(0, Math.min(ids.length - 1, i < 0 ? 0 : to))];
     renderCards();
