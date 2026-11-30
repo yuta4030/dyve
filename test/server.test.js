@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Log } from "../src/log.js";
-import { createServer } from "../src/server.js";
+import { spawn } from "node:child_process";
+import { createServer, plainTerm } from "../src/server.js";
 
 async function up() {
   const log = new Log();
@@ -106,18 +107,58 @@ test("覗いているあいだの発言は、係を通さず覗いている先�
   server.closeAll();
 });
 
-test("押したシェルを、その場所で動かして結果を返す。画面から押したときだけ", async () => {
-  const log = new Log();
-  const dir = (await import("node:os")).tmpdir();
-  const server = createServer({ log, room: dir, shell: "/bin/sh" });
+// ターミナルの窓のふり：開くものをそのまま bash で動かす（本物の script で包んだまま）
+const fakeTerminal = (file) => { spawn("/bin/bash", [file], { stdio: "ignore" }); };
+const fakeSessions = () => { const sent = []; return { sent, send: (id, seq) => sent.push([id, seq]) }; };
+async function until(fn, ms = 8000) {
+  const t0 = Date.now();
+  while (!fn()) {
+    if (Date.now() - t0 > ms) throw new Error("待ちきれなかった");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+test("押したシェルはターミナルの窓で動かし、終わったら終了コードと出力をそのセッションに届ける。画面から押したときだけ", async () => {
+  const log = new Log(), sessions = fakeSessions();
+  const fsm = await import("node:fs"), osm = await import("node:os"), pathm = await import("node:path");
+  const room = fsm.mkdtempSync(pathm.join(osm.tmpdir(), "dyve-run-"));
+  log.add("open", { session: 1, name: "a", room });
+  const server = createServer({ log, sessions, room, shell: "/bin/sh", terminal: fakeTerminal, runDir: pathm.join(room, ".runs") });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${server.address().port}`;
-  const runIt = (cmd, origin = base) => fetch(`${base}/api/run`, { method: "POST", headers: origin ? { origin } : {}, body: JSON.stringify({ cmd }) });
-  const r = await (await runIt("pwd; echo oops >&2; exit 3")).json();
-  assert.equal(r.code, 3);
-  assert.match(r.out, /oops/);
+  const runIt = (cmd, origin = base) => fetch(`${base}/api/run`, { method: "POST", headers: origin ? { origin } : {}, body: JSON.stringify({ cmd, session: 1 }) });
   assert.equal((await runIt("echo x", null)).status, 403);
+  assert.equal((await (await runIt("printf '\\033[31mred\\033[0m\\n'; pwd; echo oops >&2; exit 3")).json()).ok, true);
+  await until(() => sessions.sent.length);
+  const said = log.state.said.at(-1);
+  assert.deepEqual(sessions.sent, [[1, said.id]]);
+  assert.match(said.text, /終了コード 3/);
+  assert.match(said.text, /oops/);
+  assert.match(said.text, /\nred\n/);
+  assert.ok(said.text.includes(fsm.realpathSync(room)) || said.text.includes(room));
   server.closeAll();
+});
+
+test("ターミナルの出力から色・題・上書きした行・script の頭と終わりを外す", () => {
+  assert.equal(plainTerm("Script started on x\n\x1b]0;dyve\x07\x1b[31mred\x1b[0m\r\n10%\r50%\r100%\r\nab\x08c\n\nScript done on y\n"), "red\n100%\nac");
+});
+
+test("ターミナルが開けなければ、そう返す", async () => {
+  const log = new Log();
+  const osm = await import("node:os"), pathm = await import("node:path");
+  const server = createServer({ log, room: osm.tmpdir(), terminal: (f, fail) => fail("ない"), runDir: pathm.join(osm.tmpdir(), "dyve-runs-test") });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const events = [];
+  const res = await fetch(`${base}/api/events`);
+  const reader = res.body.getReader();
+  const pump = (async () => { for (;;) { const { value, done } = await reader.read(); if (done) return; events.push(new TextDecoder().decode(value)); } })().catch(() => {});
+  await fetch(`${base}/api/run`, { method: "POST", headers: { origin: base }, body: JSON.stringify({ cmd: "ls" }) });
+  await until(() => events.join("").includes("event: run"));
+  assert.match(events.join(""), /ターミナルを開けなかった：ない/);
+  reader.cancel();
+  server.closeAll();
+  await pump;
 });
 
 test("押したファイルを手元のアプリで開く：途中からの場所は room から。ないものは断る", async () => {
@@ -184,7 +225,12 @@ test("作業する場所を変える：あるフォルダだけ。画面から�
   assert.equal((await post("/api/room", { path: "nope" })).status, 404);
   assert.equal((await post("/api/room", { path: room }, null)).status, 403);
   log.add("open", { session: 1, name: "a", room: pathm.join(room, "sub") });
-  const r = await (await post("/api/run", { cmd: "pwd", session: 1 })).json();
-  assert.equal(fsm.realpathSync(r.out.trim()), fsm.realpathSync(pathm.join(room, "sub")));
+  const ran = [];
   server.closeAll();
+  const server2 = createServer({ log, room, terminal: (f) => ran.push(f), runDir: pathm.join(room, ".runs") });
+  await new Promise((r) => server2.listen(0, "127.0.0.1", r));
+  const base2 = `http://127.0.0.1:${server2.address().port}`;
+  await fetch(`${base2}/api/run`, { method: "POST", headers: { origin: base2 }, body: JSON.stringify({ cmd: "pwd", session: 1 }) });
+  assert.match(fsm.readFileSync(ran[0], "utf8"), new RegExp(`cd '${pathm.join(room, "sub")}'`));
+  server2.closeAll();
 });

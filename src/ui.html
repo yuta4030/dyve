@@ -307,9 +307,10 @@ const L = {
   openFile: "手元で開く",
   openBad: (m) => `開けなかった：${m}`,
   copyFail: "コピーできなかった（ブラウザが許していない）",
-  run: "この場所で実行する",
-  running: "実行している…",
+  run: "ターミナルの新しい窓で実行する（終わると結果がこのセッションに届く）",
+  running: "ターミナルで動いている…",
   exit: (c) => `終了コード ${c}`,
+  runSent: "（セッションに届けた）",
   links: "リンク",
   linkPattern: "当てはまる言葉（正規表現）",
   linkUrl: "開く URL（$0 が言葉）",
@@ -435,7 +436,7 @@ function codeBlock(lang, text) {
   const icon = (d) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const copy = `<button class="icon" data-copy-code title="${esc(L.copyCode)}" aria-label="${esc(L.copyCode)}">${icon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>')}</button>`;
   const runBtn = SHELL.test(lang) ? `<button class="icon" data-run title="${esc(L.run)}" aria-label="${esc(L.run)}">${icon('<path d="M7 4l12 8-12 8z"/>')}</button>` : "";
-  const out = !r ? "" : r.busy ? `<div class="run-out">${esc(L.running)}</div>` : `<div class="run-out${r.code === 0 ? "" : " bad"}"><span class="rc">${esc(L.exit(r.code))}</span>${esc(r.out)}</div>`;
+  const out = !r ? "" : r.busy ? `<div class="run-out"><span class="rc">${esc(L.running)}</span>${esc(r.out ?? "")}</div>` : `<div class="run-out${r.code === 0 ? "" : " bad"}"><span class="rc">${esc(L.exit(r.code))}${r.sent ? esc(L.runSent) : ""}</span>${esc(r.out)}</div>`;
   return `<div class="code"><div class="cbar">${runBtn}${copy}</div><pre><code>${esc(text)}</code></pre>${out}</div>`;
 }
 
@@ -1082,7 +1083,7 @@ document.addEventListener("click", (e) => {
     return void copyText(ses(sid)?.flow[i]?.text ?? "");
   }
   if (t("[data-copy-code]")) return void copyText(t(".code").querySelector("code").textContent);
-  // シェルを押したら、この場所で動かして結果をその下に出す
+  // シェルを押したら、ターミナルの新しい窓で動かす。出力は流れてきたらその下に出す（run の知らせ）
   if (t("[data-run]")) {
     const cmd = t(".code").querySelector("code").textContent;
     if (runs.get(cmd)?.busy) return;
@@ -1090,8 +1091,8 @@ document.addEventListener("click", (e) => {
     render();
     const session = Number(t(".code").closest("[data-go]")?.dataset.go ?? peek) || null;
     fetch("/api/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cmd, session }) })
-      .then((r) => r.json()).catch((e) => ({ code: -1, out: String(e) }))
-      .then((r) => { runs.set(cmd, { code: r.code ?? -1, out: r.out ?? r.message ?? "" }); render(); });
+      .then((r) => r.json()).catch((e) => ({ ok: false, message: String(e) }))
+      .then((r) => { if (!r.ok) { runs.set(cmd, { code: -1, out: r.message ?? "" }); render(); } });
     return;
   }
   // 質問：番号を押したら切り替え、選択肢を押したら選んでまだの次へ、送るでまとめて送る、× で下げる
@@ -1212,6 +1213,12 @@ async function copyText(text) {
 
 function connect() {
   const es = new EventSource("/api/events");
+  // ターミナルで動いているシェルの出力と、終わったときの結果
+  es.addEventListener("run", (e) => {
+    const r = JSON.parse(e.data);
+    runs.set(r.cmd, r);
+    render();
+  });
   es.addEventListener("state", (e) => {
     state = JSON.parse(e.data);
     // リンクの決まりを作り直す（読めないものは飛ばす）

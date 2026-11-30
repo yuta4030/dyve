@@ -92,7 +92,7 @@ const sessions = new Sessions({ log, room, model: v.model ?? null, slots, spawn:
 const kakariDir = path.join(path.dirname(file), "kakari");
 fs.mkdirSync(kakariDir, { recursive: true });
 const kakari = new Kakari({ log, sessions, ask: claudeAsk({ cmd: claude, model: v.kakari, cwd: kakariDir, user: place, name: "係" }) }).start();
-const server = createServer({ log, sessions, room, mcpKey });
+const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs") });
 server.on("error", (e) => die(e.code === "EADDRINUSE" ? `ポート ${port} はもう使われている` : e.message));
 server.listen(port, "127.0.0.1", () => {
   sessions.mcpUrl = (id) => `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/${id}`;

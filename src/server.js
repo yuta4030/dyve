@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import { shown } from "./state.js";
 import { quick } from "./kakari.js";
 import { answer as mcpAnswer } from "./mcp.js";
@@ -23,9 +24,13 @@ const BATCH = 50;
 // sessions：取り消す・止める・届け先を変える（なければその口は断る）
 // room：押したシェルを動かす場所（なければその口は断る）
 // opener：ファイルを開く関数（テストで差し替える）
+// terminal：押したシェルを動かすターミナルの窓を開く関数（テストで差し替える）。runDir：そのための小さなスクリプトと出力を置く場所
 // mcpKey：セッションに貸す道具の口の鍵（/mcp/<鍵>/<セッション>）。なければその口は開けない
-export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, mcpKey = null }) {
+export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), mcpKey = null }) {
   const clients = new Set();
+  // 記録に残さない知らせ（ターミナルで動いているシェルの出力）。画面の中だけで使う
+  const emit = (event, data) => { const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of clients) res.write(chunk); };
+  const watching = new Set();
   let timer = null;
   const push = () => {
     timer = null;
@@ -97,7 +102,8 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const b = await readJson(req);
         return json(200, { ok: true, record: log.add("links", { rules: b.rules }) });
       }
-      // 返事の中のシェルを、人が押したときに動かす。画面から押したときだけ（Origin のない呼び出しは断る）
+      // 返事の中のシェルを、人が押したときにターミナルの新しい窓で動かす。画面から押したときだけ（Origin のない呼び出しは断る）。
+      // 出力は少しずつ画面に流し、終わったら終了コードと出力をそのセッションに届ける
       if (route === "POST /api/run") {
         if (!origin) return json(403, { ok: false, message: "画面から押したときだけ" });
         if (!room) return json(409, { ok: false, message: "動かす場所がない" });
@@ -106,7 +112,23 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         if (!cmd) return json(400, { ok: false, message: "コマンドがない" });
         // そのセッションの返事の中のシェルは、そのセッションが起きた場所で動かす
         const x = log.state.sessions.find((y) => y.id === b.session);
-        return json(200, { ok: true, ...(await run(shell, cmd, x?.room ?? room)) });
+        const dir = path.join(runDir, crypto.randomBytes(6).toString("hex"));
+        const file = writeRun({ dir, cmd, cwd: x?.room ?? room, shell });
+        const stop = watchRun(dir, {
+          out: (out) => emit("run", { cmd, busy: true, out }),
+          end: (code, out) => {
+            watching.delete(stop);
+            const sent = !!(x && sessions && log.state.sessions.some((y) => y.id === x.id && !y.hidden));
+            emit("run", { cmd, code, out, sent });
+            if (sent) {
+              const record = log.add("say", { text: runReport(cmd, code, out), to: x.id });
+              sessions.send(x.id, record.seq);
+            }
+          },
+        });
+        watching.add(stop);
+        terminal(file, (message) => { stop(); watching.delete(stop); emit("run", { cmd, code: -1, out: `ターミナルを開けなかった：${message}` }); });
+        return json(200, { ok: true });
       }
       // これから起こすセッションの場所を変える。画面から押したときだけ。ある場所（フォルダ）だけ
       if (route === "POST /api/room") {
@@ -188,6 +210,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
     clearTimeout(timer);
     for (const res of clients) res.end();
     clients.clear();
+    for (const stop of watching) stop();
     server.close();
   };
   return server;
@@ -245,26 +268,100 @@ export function openFile({ file, line, col, how }) {
   } catch {}
 }
 
-// シェルを動かして、終了コードと出力（標準出力と標準エラーを混ぜたもの）を返す。長いものは後ろを残し、止まらなければ切る
-const RUN_MS = 120 * 1000;
+// 押したシェルを、ターミナルの窓で動かすための小さなスクリプトを dir に書き、開くものの場所を返す。
+// 窓では色も入力もそのまま使える（script で包む）。出力は out.log に写し、終了コードは rc に書く。
+// Ctrl+C で止めたり窓を閉じたりしても、終わったとわかるように rc を書く
+const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+export function writeRun({ dir, cmd, cwd, shell, platform = process.platform }) {
+  fs.mkdirSync(dir, { recursive: true });
+  const at = (f) => q(path.join(dir, f));
+  fs.writeFileSync(path.join(dir, "cmd.sh"), cmd + "\n");
+  fs.writeFileSync(path.join(dir, "inner.sh"), `${q(shell)} ${at("cmd.sh")}\necho $? > ${at("rc.tmp")} && mv ${at("rc.tmp")} ${at("rc")}\n`);
+  const wrap = platform === "darwin" ? `script -q -t 0 ${at("out.log")} /bin/bash ${at("inner.sh")}` : `script -qfec ${q(`/bin/bash ${at("inner.sh")}`)} ${at("out.log")}`;
+  const file = path.join(dir, "run.command");
+  fs.writeFileSync(file, `#!/bin/bash
+# dyve が開いた窓：返事の中のシェルをここで動かす。出力と終了コードは dyve に返る
+trap '[ -f ${at("rc")} ] || echo 129 > ${at("rc")}; exit 129' HUP
+cd ${q(cwd)} || { echo 1 > ${at("rc")}; exit 1; }
+printf '\\033]0;dyve\\007'
+printf '\\033[2m# %s\\033[0m\\n' "$PWD"
+sed 's/^/$ /' ${at("cmd.sh")}
+echo
+if command -v script >/dev/null; then ${wrap}; else /bin/bash ${at("inner.sh")} 2>&1 | tee ${at("out.log")}; fi
+[ -f ${at("rc")} ] || echo 130 > ${at("rc")}
+printf '\\n\\033[2m# 終わった（終了コード %s）。結果は dyve に返した。この窓は閉じてよい\\033[0m\\n' "$(cat ${at("rc")})"
+`, { mode: 0o755 });
+  return file;
+}
+
+// 本物の開き方：mac はターミナル、ほかは x-terminal-emulator。開けなければ onFail に理由を渡す
+export function openTerminal(file, onFail) {
+  if (process.platform === "win32") return onFail("Windows ではまだ開けない");
+  const mac = process.platform === "darwin";
+  try {
+    const child = spawn(mac ? "open" : "x-terminal-emulator", mac ? ["-a", "Terminal", file] : ["-e", "/bin/bash", file], { detached: true, stdio: "ignore" });
+    child.on("error", (e) => onFail(e.message));
+    if (mac) child.on("exit", (code) => { if (code) onFail(`open が終了コード ${code} で終わった`); });
+    child.unref();
+  } catch (e) {
+    onFail(e.message);
+  }
+}
+
+// ターミナルの出力を、読める文にする：色や窓の題などの制御を外し、\r で上書きした行は最後の形だけ残す。script の頭と終わりの行も外す
+export function plainTerm(s) {
+  return s
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[@-_]/g, "")
+    .replace(/\r+\n/g, "\n")
+    .split("\n").map((l) => { while (/[^\x08]\x08/.test(l)) l = l.replace(/[^\x08]\x08/, ""); return l.slice(l.lastIndexOf("\r") + 1).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, ""); })
+    .filter((l) => !/^Script (started|done) on /.test(l))
+    .join("\n").replace(/^\n+/, "").replace(/\s+$/, "");
+}
+
+// 動いているシェルの出力を見張る：増えたら out に、rc ができたら end に渡す。止める関数を返す。
+// 長く終わらないものは見張るのをやめる（窓は残る）
 const RUN_MAX = 20000;
-export function run(shell, cmd, cwd, ms = RUN_MS) {
-  return new Promise((resolve) => {
-    let out = "", done = false;
-    const keep = (c) => { out = (out + c).slice(-RUN_MAX); };
-    let child;
+const RUN_TICK = 300;
+const RUN_WATCH = 6 * 60 * 60 * 1000;
+export function watchRun(dir, { out, end }, tick = RUN_TICK) {
+  let last = "", seen = false;
+  const t0 = Date.now();
+  const read = () => {
     try {
-      child = spawn(shell, ["-c", cmd], { cwd, stdio: ["ignore", "pipe", "pipe"] });
-    } catch (e) {
-      return resolve({ code: -1, out: e.message });
+      const fd = fs.openSync(path.join(dir, "out.log"), "r");
+      try {
+        const size = fs.fstatSync(fd).size, n = Math.min(size, RUN_MAX * 4), buf = Buffer.alloc(n);
+        fs.readSync(fd, buf, 0, n, size - n);
+        return plainTerm(buf.toString("utf8")).slice(-RUN_MAX);
+      } finally { fs.closeSync(fd); }
+    } catch { return ""; }
+  };
+  const stop = () => clearInterval(timer);
+  const timer = setInterval(() => {
+    let rc = null;
+    try { rc = fs.readFileSync(path.join(dir, "rc"), "utf8").trim(); } catch {}
+    const now = read();
+    // rc を見つけたら、出力が書き終わるのを一回待ってから終える
+    if (rc != null && rc !== "" && !seen) seen = true;
+    else if (seen) {
+      stop();
+      end(Number.isFinite(Number(rc)) ? Number(rc) : -1, now);
+      // 窓が終わりの行を書き終えてから片付ける
+      setTimeout(() => fs.rmSync(dir, { recursive: true, force: true }), 10000).unref();
+      return;
     }
-    const timer = setTimeout(() => { child.kill("SIGTERM"); keep(`\n（${ms / 1000} 秒で止めた）`); }, ms);
-    child.stdout.setEncoding("utf8").on("data", keep);
-    child.stderr.setEncoding("utf8").on("data", keep);
-    const finish = (code) => { if (done) return; done = true; clearTimeout(timer); resolve({ code, out }); };
-    child.on("error", (e) => { keep(e.message); finish(-1); });
-    child.on("close", (code) => finish(code ?? -1));
-  });
+    if (now !== last) { last = now; out(now); }
+    if (Date.now() - t0 > RUN_WATCH) stop();
+  }, tick);
+  return stop;
+}
+
+// セッションに届ける結果の文
+export function runReport(cmd, code, out) {
+  const body = out.length > 6000 ? `…\n${out.slice(-6000)}` : out;
+  return `ターミナルで実行した結果（終了コード ${code}）\n\n\`\`\`\`sh\n${cmd}\n\`\`\`\`\n\n\`\`\`\`\n${body || "（出力なし）"}\n\`\`\`\`\n`;
 }
 
 function readJson(req) {
