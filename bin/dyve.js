@@ -87,12 +87,12 @@ for (const x of log.state.sessions) if (x.status === "run") log.add("end", { ses
 const place = path.dirname(file);
 // セッションに貸す道具の口の鍵（起動ごと）。口の URL はサーバーが待ちはじめてから決まる
 const mcpKey = crypto.randomBytes(16).toString("hex");
-const sessions = new Sessions({ log, room, model: v.model ?? null, slots, spawn: claudeSpawn(claude), restore: claudeRestore(claude), user: place });
+const sessions = new Sessions({ log, room, model: v.model ?? null, slots, spawn: claudeSpawn(claude), restore: claudeRestore(claude), user: place, images: path.join(place, "images") });
 // 係は道具を持たない。起きる場所は記録の隣の空のディレクトリ（リポジトリの CLAUDE.md などを読まないように）
 const kakariDir = path.join(path.dirname(file), "kakari");
 fs.mkdirSync(kakariDir, { recursive: true });
 const kakari = new Kakari({ log, sessions, ask: claudeAsk({ cmd: claude, model: v.kakari, cwd: kakariDir, user: place, name: "係" }) }).start();
-const server = createServer({ log, sessions, room, mcpKey });
+const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images") });
 server.on("error", (e) => die(e.code === "EADDRINUSE" ? `ポート ${port} はもう使われている` : e.message));
 server.listen(port, "127.0.0.1", () => {
   sessions.mcpUrl = (id) => `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/${id}`;

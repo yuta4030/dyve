@@ -1,5 +1,5 @@
 // 状態：記録を頭から一件ずつ当てて作る。データに持つのは記録だけで、状態はいつも作り直せる
-//   say   { id, text, peek, to }           人の発言（to は、人が選択肢を押して届け先を決めて言ったもの）
+//   say   { id, text, peek, to, images }   人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
 //   route { say, session | null, error, fair, ref, from, quote } 届け先（null はどこにも届けない）。もう届け先がある発言なら、人が付け替えた
 //                                          ref・from・quote は発言の「それ」が指すもの（前の発言の id、セッションとそのときの最後の答え）
 //   fold  { session, on }                  人がカードを畳んだ（on）・広げた
@@ -20,6 +20,7 @@
 //   reset {}                               画面をまっさらにする（チャットを空にし、動いていないセッションを一覧から外す）。外したものは履歴に残る
 //   restore { era }                        履歴の区切り（era はそのリセットの seq）に戻る。いまの画面は履歴へ入る
 //   undo  {}                               直前のリセットを戻す（リセットのあと、まだ何も話していないときだけ）
+import { IMAGE_NAME } from "./images.js";
 
 // 記号：A〜Z、そのあと AA, AB…
 export function symOf(n) {
@@ -69,7 +70,12 @@ const need = (v, what) => {
 
 // 種類ごとの、記録に書く中身の作り方（足りなければ断る）
 export const KINDS = {
-  say: (b) => ({ text: need(String(b.text ?? "").trim(), "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}) }),
+  // images：貼った画像の名前。画像だけの発言も置ける
+  say: (b) => {
+    const images = (Array.isArray(b.images) ? b.images : []).filter((n) => IMAGE_NAME.test(n)).slice(0, 10);
+    const text = String(b.text ?? "").trim() || (images.length ? "（画像）" : "");
+    return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}) };
+  },
   route: (b) => ({ say: need(b.say, "発言"), session: b.session ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.fair ? { fair: String(b.fair).trim() } : {}),
     ...(Array.isArray(b.ref) && b.ref.length ? { ref: b.ref.filter(Number.isInteger) } : {}),
     ...(Number.isInteger(b.from) && b.quote ? { from: b.from, quote: String(b.quote) } : {}) }),
@@ -140,7 +146,7 @@ export function step(state, r) {
   };
   switch (r.kind) {
     case "say": {
-      const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false };
+      const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}) };
       state.said.push(s);
       state.chat.push({ say: s.id });
       state.undo = null;

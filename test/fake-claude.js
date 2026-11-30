@@ -107,7 +107,9 @@ async function session() {
       const line = buf.slice(0, i);
       buf = buf.slice(i + 1);
       try {
-        const text = JSON.parse(line).message.content;
+        // 画像を添えた発言は、文のあとに枚数を書いたことにする
+        const c = JSON.parse(line).message.content;
+        const text = typeof c === "string" ? c : c.filter((x) => x.type === "text").map((x) => x.text).join("") + (c.some((x) => x.type === "image") ? `［画像 ${c.filter((x) => x.type === "image").length} 枚］` : "");
         queue.push(text);
         // 渡された発言を ID 付きで返す（本物の --replay-user-messages と同じ）
         if (args.includes("--replay-user-messages")) out({ type: "user", uuid: `${id}-u${++n}`, message: { role: "user", content: text }, parent_tool_use_id: null, session_id: id });
