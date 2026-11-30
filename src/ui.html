@@ -131,6 +131,11 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .card { display: flex; flex-direction: column; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-height: 120px; position: relative; }
 .card:hover { border-color: var(--sub); }
 .card.mark::after { content: ""; position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--mark); }
+/* 後回し：開いたまま、薄く・後ろに。印も目立たせない */
+.card.low { opacity: .55; }
+.card.low:hover, .card.low.sel { opacity: 1; }
+.card.low.mark::after { background: var(--sub); }
+.card .act[aria-pressed="true"] { opacity: 1; color: var(--ink); }
 .head { display: flex; align-items: baseline; gap: 8px; }
 .sym { font-weight: 700; font-size: 18px; }
 .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
@@ -313,6 +318,8 @@ const L = {
   moveQuit: "送り先を変えるのをやめる",
   stop: "止める",
   fold: "畳む",
+  low: "後回しにする（開いたまま、一覧の後ろで薄く出す）",
+  unlow: "後回しをやめる",
   unfold: "広げる",
   gear: "設定",
   copy: "マークダウンのままコピー",
@@ -568,6 +575,7 @@ const ICON = {
   move: svg('<path d="M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4"/>'),
   // 畳む：内側へ寄せる矢印。広げる：外へ開く矢印
   fold: svg('<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>'),
+  low: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
   unfold: svg('<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>'),
   // コピー：重なった紙
   copy: svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>'),
@@ -699,14 +707,16 @@ const roomTag = (x) => (x.room && x.room !== state.room ? `<span class="pill sma
 function renderCards() {
   const el = $("#cards");
   const live = [...state.sessions.filter((x) => !x.hidden)].reverse();
-  const open = live.filter((x) => !x.folded), folded = live.filter((x) => x.folded);
+  // 後回しにしたものは、開いたまま後ろへ
+  const open = [...live.filter((x) => !x.folded && !x.low), ...live.filter((x) => !x.folded && x.low)], folded = live.filter((x) => x.folded);
+  const lowBtn = (x) => `<button class="act icon" data-low="${x.id}" aria-pressed="${!!x.low}" title="${esc(x.low ? L.unlow : L.low)}" aria-label="${esc(x.low ? L.unlow : L.low)}">${ICON.low}</button>`;
   const btn = (x) => busy(x)
     ? iconBtn(`data-stop="${x.id}"`, ICON.stop, L.stop, "act")
     : `<button class="act icon" data-fold="${x.id}" title="${esc(L.fold)}" aria-label="${esc(L.fold)}">${ICON.fold}</button>`;
   el.innerHTML = live.length
     ? open.map((x) => `
-    <div class="card${marked(x) ? " mark" : ""}${vimOn() && sel === x.id ? " sel" : ""}" data-go="${x.id}">
-      <div class="head"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${btn(x)}<span class="status ${x.status}">${esc(L.status[x.status])}</span></div>
+    <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${vimOn() && sel === x.id ? " sel" : ""}" data-go="${x.id}">
+      <div class="head"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${lowBtn(x)}${btn(x)}<span class="status ${x.status}">${esc(L.status[x.status])}</span></div>
       <div class="last">${inline(headOf(x.last))}</div>
     </div>`).join("") +
       // 畳んだものは、一覧の下に小さな札で並べる
@@ -1182,6 +1192,7 @@ document.addEventListener("click", (e) => {
     closedGroups.has(k) ? closedGroups.delete(k) : closedGroups.add(k);
     return renderPeek();
   }
+  if (t("[data-low]")) { const x = ses(Number(t("[data-low]").dataset.low)); return void (x && post("/api/low", { session: x.id, on: !x.low })); }
   if (t("[data-fold]")) return void post("/api/fold", { session: Number(t("[data-fold]").dataset.fold), on: true });
   if (t("[data-unfold]")) return void post("/api/fold", { session: Number(t("[data-unfold]").dataset.unfold), on: false });
   if (t("[data-cancel]")) return void post("/api/cancel", { say: Number(t("[data-cancel]").dataset.cancel) });

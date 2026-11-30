@@ -5,6 +5,7 @@
 //                                          part は、分けて届けたとき、その先が受け持つところ（係が付けた短い名前）
 //                                          ref・from・quote は発言の「それ」が指すもの（前の発言の id、セッションとそのときの最後の答え）
 //   fold  { session, on }                  人がカードを畳んだ（on）・広げた
+//   low   { session, on }                  人がカードを後回しにした（on）・戻した。開いたまま一覧の後ろで薄く出る。動きだしても戻さない
 //   cancel { say }                         人が発言を取り消した
 //   rewind { session, say, files }         人がセッションを、その発言の手前まで巻き戻した（say はターンの最初の発言。files ならファイルも戻した）
 //   prompt { session, say, uuid }          渡した発言の、Claude Code での ID（ファイルをその時点に戻すときの目印）
@@ -112,6 +113,7 @@ export const KINDS = {
   prompt: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), uuid: String(need(b.uuid, "ID")) }),
   cancel: (b) => ({ say: need(b.say, "発言") }),
   fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
+  low: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
   asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(Array.isArray(b.keep) ? { keep: b.keep.filter(Number.isInteger) } : {}) }),
   tree: (b) => ({ session: need(b.session, "セッション"), groups: Array.isArray(b.groups) ? b.groups : [] }),
   done: (b) => ({ session: need(b.session, "セッション") }),
@@ -203,6 +205,11 @@ export function step(state, r) {
     case "tree": {
       const x = ses(r.session);
       if (x) { x.tree = r.groups; (x.trees ??= []).push({ seq: r.seq, groups: r.groups }); }
+      break;
+    }
+    case "low": {
+      const x = ses(r.session);
+      if (x) x.low = !!r.on;
       break;
     }
     case "fold": {
