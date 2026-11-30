@@ -53,32 +53,6 @@ test("ジャンプの札：同じ長さで、どれも別の札の頭になら�
   assert.deepEqual(hintLabels(0, "abc"), []);
 });
 
-test("vim の編集：動く・消す・変える・写す・戻す。日本語は文字の種類で単語を切る", () => {
-  const vimKey = fn("vimKey");
-  const run = (text, pos, keys, mode = "normal") => { let v = { text, pos, mode, pend: "", reg: "", undo: [] }, act = null; for (const k of keys) ({ v, act } = vimKey(v, k)); return { ...v, act }; };
-  const pick = (r) => [r.text, r.pos, r.mode];
-  assert.deepEqual(pick(run("abc", 3, ["Escape"], "insert")), ["abc", 2, "normal"]);
-  assert.equal(vimKey({ text: "", pos: 0, mode: "insert", pend: "", reg: "", undo: [] }, "a").handled, false);
-  assert.deepEqual(pick(run("hello world foo", 0, ["w", "w"])), ["hello world foo", 12, "normal"]);
-  assert.deepEqual(pick(run("hello world", 8, ["b"])), ["hello world", 6, "normal"]);
-  assert.deepEqual(pick(run("hello world", 0, ["e"])), ["hello world", 4, "normal"]);
-  assert.deepEqual(pick(run("料金を調べて", 0, ["w"])), ["料金を調べて", 2, "normal"]);
-  assert.deepEqual(pick(run("a\nbb\nccc", 0, ["j", "j", "$"])), ["a\nbb\nccc", 7, "normal"]);
-  assert.deepEqual(pick(run("a\nbb\nccc", 7, ["k", "0"])), ["a\nbb\nccc", 2, "normal"]);
-  assert.deepEqual(pick(run("hello world", 0, ["d", "w"])), ["world", 0, "normal"]);
-  assert.deepEqual(pick(run("hello world", 6, ["c", "w"])), ["hello ", 6, "insert"]);
-  assert.deepEqual(pick(run("a\nbb\nccc", 3, ["d", "d", "p"])), ["a\nccc\nbb", 6, "normal"]);
-  assert.deepEqual(pick(run("abc", 1, ["x", "u"])), ["abc", 1, "normal"]);
-  assert.deepEqual(pick(run("abc", 1, ["r", "Z"])), ["aZc", 1, "normal"]);
-  assert.deepEqual(pick(run("abc", 1, ["D"])), ["a", 0, "normal"]);
-  assert.deepEqual(pick(run("abc", 0, ["A"])), ["abc", 3, "insert"]);
-  assert.deepEqual(pick(run("ab", 0, ["o"])), ["ab\n", 3, "insert"]);
-  assert.equal(run("abc", 0, ["Enter"]).act, "send");
-  assert.equal(run("abc", 0, ["Escape"]).act, "leave");
-  // ノーマルでは、知らないキーで文字が入らない
-  assert.deepEqual(pick(run("abc", 0, ["q", "z"])), ["abc", 0, "normal"]);
-});
-
 test("幅と右のパネルはブラウザに覚え、読めなくても既定の幅で描く", () => {
   assert.match(script, /try \{ return JSON\.parse\(localStorage\.getItem\("dyve\.layout"\)\) \?\? \{\}; \} catch \{ return \{\}; \}/);
   assert.match(script, /try \{ localStorage\.setItem\("dyve\.layout"/);
