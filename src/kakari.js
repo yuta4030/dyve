@@ -10,10 +10,12 @@ const PROMPT = fileURLToPath(new URL("../prompts/係.md", import.meta.url));
 const TIMEOUT = 60 * 1000;
 // 係に見せる直前の発言の数
 const CONTEXT = 6;
+// 係が読めなかったとき、読み直すまでの間（読めないあいだは倍にしていき、上限で止める）
+const RETRY = { first: 15 * 1000, max: 5 * 60 * 1000 };
 
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
-const STATUS = { idle: "まだ", run: "実行中", wait: "待ち", fail: "失敗", stop: "止めた" };
+const STATUS = { idle: "まだ", run: "実行中", wait: "待ち", done: "終了", fail: "失敗", stop: "止めた" };
 
 export const SCHEMA = {
   type: "object",
@@ -113,10 +115,13 @@ export function pointed(state, p, d, target) {
 
 export class Kakari {
   // ask(text) -> Promise<{ ok, json, error }>
-  constructor({ log, sessions, ask }) {
-    Object.assign(this, { log, sessions, ask });
+  // retry：読めなかったときに読み直す間（ミリ秒の最初と上限）
+  constructor({ log, sessions, ask, retry = RETRY }) {
+    Object.assign(this, { log, sessions, ask, retry });
     this.busy = false;
     this.again = false;
+    this.wait = 0; // いまの読み直すまでの間（読めたら 0 に戻す）
+    this.timer = null;
   }
 
   start() {
@@ -127,6 +132,16 @@ export class Kakari {
 
   stop() {
     this.off?.();
+    clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  // 読めなかった発言を、少し置いてから読み直す（ネットワークが戻ったら、人が話さなくても届くように）
+  later() {
+    if (this.timer || !this.off) return;
+    this.wait = Math.min(this.wait ? this.wait * 2 : this.retry.first, this.retry.max);
+    this.timer = setTimeout(() => { this.timer = null; this.kick(); }, this.wait);
+    this.timer.unref?.();
   }
 
   kick() {
@@ -155,24 +170,43 @@ export class Kakari {
     if (!ask.length) return;
     const r = await this.ask(routePrompt(state, ask));
     if (!r.ok) {
-      for (const p of ask) if (p.session === undefined && !p.canceled) this.log.add("route", { say: p.id, error: r.error });
+      // 同じ理由で読めないあいだは、記録を増やさない
+      for (const p of ask) if (p.session === undefined && !p.canceled && p.error !== r.error) this.log.add("route", { say: p.id, error: r.error });
+      this.later();
       return;
     }
+    this.wait = 0;
     const made = new Map(); // 同じ回の新しいセッション（名前 -> 番号）
     for (const p of ask) {
       // 聞いているあいだに人が届け先を決めたり、取り消したりしたものは触らない
       if (p.session !== undefined || p.canceled) continue;
-      const d = r.json.says.find((s) => s.id === p.id) ?? { to: "new" };
-      const to = String(d.to ?? "new").trim();
-      // 清書は、清書する設定のときだけ受け取る
-      const fair = state.settings?.fair && typeof d.text === "string" && d.text.trim() ? d.text.trim() : null;
-      if (to === "none") { this.log.add("route", { say: p.id, session: null, fair }); continue; }
-      const x = shown(state).find((y) => y.sym === to);
-      // 知らない記号や形の崩れは、新しく起こすほうに倒す（落とさない）
-      const name = clip(oneLine(d.name) || oneLine(fair ?? p.text), 20);
-      if (!x && !made.has(name)) made.set(name, this.sessions.open(name));
-      const target = x ? x.id : made.get(name);
-      this.deliver(p.id, target, fair, pointed(this.log.state, p, d, target));
+      const ds = r.json.says.filter((s) => s.id === p.id);
+      if (!ds.length) ds.push({ to: "new" });
+      // 清書は、清書する設定のときだけ受け取る（分けたときも文は一つ）
+      const fairOf = (d) => (state.settings?.fair && typeof d.text === "string" && d.text.trim() ? d.text.trim() : null);
+      const fair = ds.map(fairOf).find(Boolean) ?? null;
+      if (ds.every((d) => String(d.to ?? "new").trim() === "none")) { this.log.add("route", { say: p.id, session: null, fair }); continue; }
+      // 届け先ごとに一つ。none と、同じ先へのものは一つにまとめる
+      const targets = [];
+      for (const d of ds) {
+        const t = String(d.to ?? "new").trim();
+        if (t === "none") continue;
+        const x = shown(state).find((y) => y.sym === t);
+        // 知らない記号や形の崩れは、新しく起こすほうに倒す（落とさない）
+        const name = clip(oneLine(d.name) || oneLine(fair ?? p.text), 20);
+        if (!x && !made.has(name)) made.set(name, this.sessions.open(name));
+        const target = x ? x.id : made.get(name);
+        if (!targets.some((u) => u.target === target)) targets.push({ target, d, part: oneLine(d.name) ? clip(oneLine(d.name), 20) : x?.name ?? name });
+      }
+      const split = targets.length > 1;
+      // 二つめからは写しの発言を作る（届け先・取り消し・巻き戻しを、届け先ごとに持てるように）
+      // 届けた先がほかの受け持ちを知れるように、先に全部の届け先を書いてから渡す
+      const sent = targets.map(({ target, d, part }, i) => {
+        const say = i === 0 ? p.id : this.log.add("say", { text: p.text, peek: p.peek, of: p.id, ...(p.images ? { images: p.images } : {}) }).seq;
+        this.log.add("route", { say, session: target, fair, ...pointed(this.log.state, p, d, target), ...(split ? { part } : {}) });
+        return [target, say];
+      });
+      for (const [target, say] of sent) this.sessions.send(target, say);
     }
   }
 

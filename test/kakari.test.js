@@ -164,3 +164,44 @@ test("指しているものが届く先と同じなら、添えない", async ()
   const s = log.state.said.find((p) => p.id === b);
   assert.deepEqual([s.session, s.ref, s.from], [1, undefined, undefined]);
 });
+
+test("頼みがいくつも入った発言は、分けて届け、写しの発言を届け先ごとに作る", async () => {
+  const { log, sessions, kakari } = setup(() => ({ ok: true, json: { says: [{ id: 2, to: "new", name: "料金" }, { id: 2, to: "new", name: "Slack" }, { id: 2, to: "A", name: "仕様" }, { id: 2, to: "none" }] } }));
+  log.add("open", { session: 1, name: "API" });
+  const a = log.add("say", { text: "料金調べて、Slack の件まとめて、API の仕様も" }).seq;
+  await kakari.kick();
+  const said = log.state.said;
+  assert.equal(log.state.sessions.length, 3);
+  assert.equal(said.length, 3);
+  const copies = said.filter((s) => s.of === a);
+  assert.equal(copies.length, 2);
+  assert.ok(copies.every((s) => s.text === said[0].text));
+  assert.deepEqual(said.map((s) => [s.session, s.part]), [[2, "料金"], [3, "Slack"], [1, "仕様"]]);
+  assert.deepEqual(sessions.sent.map(([x]) => x), [2, 3, 1]);
+  // チャットには一つだけ
+  assert.deepEqual(log.state.chat, [{ say: a }]);
+});
+
+test("一つの届け先なら分けず、受け持ちも付けない", async () => {
+  const { log, kakari } = setup(() => ({ ok: true, json: { says: [{ id: 1, to: "new", name: "料金" }, { id: 1, to: "new", name: "料金" }] } }));
+  log.add("say", { text: "料金調べて" });
+  await kakari.kick();
+  assert.equal(log.state.said.length, 1);
+  assert.equal(log.state.said[0].part, undefined);
+});
+
+test("係が読めなかったら、少し置いて自分で読み直す。同じ理由の失敗は記録を増やさない", async () => {
+  let n = 0;
+  const log = new Log(), sessions = fakeSessions(log);
+  const kakari = new Kakari({ log, sessions, retry: { first: 5, max: 20 }, ask: async () => (++n < 3 ? { ok: false, error: "つながらない" } : { ok: true, json: { says: [{ id: 1, to: "new", name: "料金" }] } }) });
+  const errors = [];
+  log.on((r) => { if (r.kind === "route" && r.error) errors.push(r); });
+  kakari.start();
+  log.add("say", { text: "料金調べて" });
+  for (let i = 0; i < 50 && !sessions.sent.length; i++) await new Promise((r) => setTimeout(r, 5));
+  kakari.stop();
+  assert.equal(n, 3);
+  assert.deepEqual(sessions.sent, [[1, 1]]);
+  assert.equal(log.state.said[0].error, null);
+  assert.equal(errors.length, 1);
+});

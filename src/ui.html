@@ -131,6 +131,11 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .card { display: flex; flex-direction: column; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-height: 120px; position: relative; }
 .card:hover { border-color: var(--sub); }
 .card.mark::after { content: ""; position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--mark); }
+/* 後回し：開いたまま、薄く・後ろに。印も目立たせない */
+.card.low { opacity: .55; }
+.card.low:hover, .card.low.sel { opacity: 1; }
+.card.low.mark::after { background: var(--sub); }
+.card .act[aria-pressed="true"] { opacity: 1; color: var(--ink); }
 .head { display: flex; align-items: baseline; gap: 8px; }
 .sym { font-weight: 700; font-size: 18px; }
 .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
@@ -147,7 +152,9 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 #peek .bar { display: flex; align-items: baseline; gap: 10px; position: sticky; top: -14px; z-index: 1; margin: -14px -14px 12px; padding: 12px 14px 10px; background: var(--bg); border-bottom: 1px solid var(--line); }
 #peek .bar button { color: var(--sub); }
 #peek .bar button:hover { color: var(--ink); }
-#peek .bar [data-side] { flex: none; align-self: center; }
+#peek .bar { flex-wrap: wrap; row-gap: 6px; }
+#peek .bar .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#peek .bar [data-side] { flex: none; align-self: center; margin-left: auto; }
 #peek .bar [data-side][aria-pressed="true"] { color: var(--ink); }
 .body { display: grid; grid-template-columns: minmax(0, 860px) minmax(min(220px, var(--side, 300px)), var(--side, 300px)); gap: 16px; align-items: start; }
 .body.solo { grid-template-columns: minmax(0, 860px); }
@@ -158,8 +165,12 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 #peek .body { max-width: var(--w); margin-inline: auto; }
 #peek .bar { padding-inline: max(14px, calc((100% - var(--w)) / 2 + 14px)); }
 @media (max-width: 1100px) { .body { grid-template-columns: minmax(0, 1fr); } .side { position: static; order: -1; } .side > .split { display: none; } }
-/* 見出しの帯の右：情報の札（アイコンと短い名前） */
-.info { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+/* 見出しの帯の二段め：情報の札（アイコンと短い名前） */
+/* 札が多くても見出しを狭めないよう、帯の二段めに一行で並べる（はみ出したら横に送る） */
+.info { order: 1; flex: 1 0 100%; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.info::-webkit-scrollbar { display: none; }
+.info a { flex: none; }
+#peek:has(.bar .info) .side { top: 84px; }
 .info a { display: inline-flex; align-items: center; gap: 4px; max-width: 180px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink); font-size: 12px; text-decoration: none; }
 .info a:hover { border-color: var(--sub); }
 .info a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -289,7 +300,7 @@ const L = {
   split: "ドラッグで幅を変える（ダブルクリックで戻す）",
   sideShow: "右のパネルを出す",
   sideHide: "右のパネルを隠す",
-  status: { idle: "まだ", run: "実行中", wait: "待ち", fail: "失敗", stop: "止めた" },
+  status: { idle: "まだ", run: "実行中", wait: "待ち", done: "終了", fail: "失敗", stop: "止めた" },
   cancel: "取り消す",
   canceled: "取り消した",
   move: "送り先を変える",
@@ -307,6 +318,8 @@ const L = {
   moveQuit: "送り先を変えるのをやめる",
   stop: "止める",
   fold: "畳む",
+  low: "後回しにする（開いたまま、一覧の後ろで薄く出す）",
+  unlow: "後回しをやめる",
   unfold: "広げる",
   gear: "設定",
   copy: "マークダウンのままコピー",
@@ -536,8 +549,9 @@ function turnsOf(x, opened, label) {
       continue;
     }
     const key = `${x.id}:${i}`, tools = [];
-    while (i < x.flow.length && x.flow[i].who === "tool") tools.push(x.flow[i++].text);
-    out.push(`<details class="tools" data-key="${key}"${opened.has(key) ? " open" : ""}><summary>${esc(label(tools.length))}<span>${esc(tools.at(-1))}</span></summary><div>${tools.map(esc).join("\n")}</div></details>`);
+    // サブエージェントの中の道具は、名前を添えて一段下げる
+    while (i < x.flow.length && x.flow[i].who === "tool") { const t = x.flow[i++]; tools.push(t.sub ? `  ↳ ${t.sub}：${t.text}` : t.text); }
+    out.push(`<details class="tools" data-key="${key}"${opened.has(key) ? " open" : ""}><summary>${esc(label(tools.length))}<span>${esc(tools.at(-1).trim())}</span></summary><div>${tools.map(esc).join("\n")}</div></details>`);
   }
   return out.join("");
 }
@@ -562,6 +576,7 @@ const ICON = {
   move: svg('<path d="M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4"/>'),
   // 畳む：内側へ寄せる矢印。広げる：外へ開く矢印
   fold: svg('<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>'),
+  low: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
   unfold: svg('<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>'),
   // コピー：重なった紙
   copy: svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>'),
@@ -673,7 +688,9 @@ function renderChat() {
     if (c.say != null) {
       const s = said.get(c.say);
       // 清書した文を出し、元の文は title に残す
-      return `<div class="say${s.canceled ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${actsOf(s)}</div>`;
+      // 係が分けて届けた写しは、届け先ごとに元の発言の下に並べる（それぞれ付け替え・取り消しができる）
+      const copies = state.said.filter((r) => r.of === s.id);
+      return `<div class="say${s.canceled && copies.every((r) => r.canceled) ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${[s, ...copies].map(actsOf).join("")}</div>`;
     }
     const x = ses(c.reply);
     return `<button class="ret${c.error ? " fail" : ""}" data-go="${x.id}"><span class="rs">${esc(x.sym)}</span>${inline(headOf(c.text))}</button>`;
@@ -682,7 +699,7 @@ function renderChat() {
 }
 
 function marked(x) {
-  return (x.status === "wait" || x.status === "fail") && seen.get(x.id) !== x.endedAt;
+  return (x.status === "wait" || x.status === "done" || x.status === "fail") && seen.get(x.id) !== x.endedAt;
 }
 
 // 今の場所と違う場所で起きたセッションには、その場所を小さく添える
@@ -691,14 +708,16 @@ const roomTag = (x) => (x.room && x.room !== state.room ? `<span class="pill sma
 function renderCards() {
   const el = $("#cards");
   const live = [...state.sessions.filter((x) => !x.hidden)].reverse();
-  const open = live.filter((x) => !x.folded), folded = live.filter((x) => x.folded);
+  // 後回しにしたものは、開いたまま後ろへ
+  const open = [...live.filter((x) => !x.folded && !x.low), ...live.filter((x) => !x.folded && x.low)], folded = live.filter((x) => x.folded);
+  const lowBtn = (x) => `<button class="act icon" data-low="${x.id}" aria-pressed="${!!x.low}" title="${esc(x.low ? L.unlow : L.low)}" aria-label="${esc(x.low ? L.unlow : L.low)}">${ICON.low}</button>`;
   const btn = (x) => busy(x)
     ? iconBtn(`data-stop="${x.id}"`, ICON.stop, L.stop, "act")
     : `<button class="act icon" data-fold="${x.id}" title="${esc(L.fold)}" aria-label="${esc(L.fold)}">${ICON.fold}</button>`;
   el.innerHTML = live.length
     ? open.map((x) => `
-    <div class="card${marked(x) ? " mark" : ""}${vimOn() && sel === x.id ? " sel" : ""}" data-go="${x.id}">
-      <div class="head"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${btn(x)}<span class="status ${x.status}">${esc(L.status[x.status])}</span></div>
+    <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${vimOn() && sel === x.id ? " sel" : ""}" data-go="${x.id}">
+      <div class="head"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${lowBtn(x)}${btn(x)}<span class="status ${x.status}">${esc(L.status[x.status])}</span></div>
       <div class="last">${inline(headOf(x.last))}</div>
     </div>`).join("") +
       // 畳んだものは、一覧の下に小さな札で並べる
@@ -1174,6 +1193,7 @@ document.addEventListener("click", (e) => {
     closedGroups.has(k) ? closedGroups.delete(k) : closedGroups.add(k);
     return renderPeek();
   }
+  if (t("[data-low]")) { const x = ses(Number(t("[data-low]").dataset.low)); return void (x && post("/api/low", { session: x.id, on: !x.low })); }
   if (t("[data-fold]")) return void post("/api/fold", { session: Number(t("[data-fold]").dataset.fold), on: true });
   if (t("[data-unfold]")) return void post("/api/fold", { session: Number(t("[data-unfold]").dataset.unfold), on: false });
   if (t("[data-cancel]")) return void post("/api/cancel", { say: Number(t("[data-cancel]").dataset.cancel) });

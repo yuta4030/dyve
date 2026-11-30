@@ -7,10 +7,10 @@
 Node 20 以上と、入れてログインした [Claude Code](https://docs.claude.com/en/docs/claude-code/setup)（`claude`）が要る。依存はない。
 
 ```sh
-npm i -g github:yuta4030/dyve#v0.17.1     # 版はタグで固定する
+npm i -g github:yuta4030/dyve#v0.18.0     # 版はタグで固定する
 ```
 
-入れずに試すだけなら `npx github:yuta4030/dyve#v0.17.1 serve`。
+入れずに試すだけなら `npx github:yuta4030/dyve#v0.18.0 serve`。
 
 ## 立てる
 
@@ -54,6 +54,7 @@ dyve はサーバーに MCP の口を持ち、セッションごとに起動の�
 |---|---|
 | `ask` | 人に聞く。質問ごとに見出し・背景・選択肢（名前・効き目・おすすめ）。画面の下に留まる |
 | `state` | 決まったこと・まだのことを、話題ごとの木で書く。画面の右に出る |
+| `done` | 頼まれたことを終えたと言う。そのターンのあと、カードが「待ち」ではなく「終了」になる（畳まない。話しかければまた動く） |
 
 Claude Code に設定してあるほかの MCP（Slack など）は、そのまま使える。
 

@@ -1,19 +1,23 @@
 // 状態：記録を頭から一件ずつ当てて作る。データに持つのは記録だけで、状態はいつも作り直せる
-//   say   { id, text, peek, to, images }   人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
-//   route { say, session | null, error, fair, ref, from, quote } 届け先（null はどこにも届けない）。もう届け先がある発言なら、人が付け替えた
+//   say   { id, text, peek, to, images, of } 人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
+//                                          of は、係が分けて届けた発言の写し（元の発言の id）。チャットには元の発言の下に並ぶ
+//   route { say, session | null, error, fair, ref, from, quote, part } 届け先（null はどこにも届けない）。もう届け先がある発言なら、人が付け替えた
+//                                          part は、分けて届けたとき、その先が受け持つところ（係が付けた短い名前）
 //                                          ref・from・quote は発言の「それ」が指すもの（前の発言の id、セッションとそのときの最後の答え）
 //   fold  { session, on }                  人がカードを畳んだ（on）・広げた
+//   low   { session, on }                  人がカードを後回しにした（on）・戻した。開いたまま一覧の後ろで薄く出る。動きだしても戻さない
 //   cancel { say }                         人が発言を取り消した
 //   rewind { session, say, files }         人がセッションを、その発言の手前まで巻き戻した（say はターンの最初の発言。files ならファイルも戻した）
 //   prompt { session, say, uuid }          渡した発言の、Claude Code での ID（ファイルをその時点に戻すときの目印）
 //   asks  { session, questions, keep }     セッションが dyve の道具（ask）で人に聞いた。前の質問は置き換わる。空なら質問を下げる。
 //                                          keep は、人が一部だけ答えて残した問いの元の番号（0 から）。木の ask の番号をそれに合わせて付け直す（なければ外す）
 //   tree  { session, groups }              セッションが dyve の道具（state）で書いた、決まったこと・まだのことの木
+//   done  { session }                      セッションが dyve の道具（done）で、頼まれたことを終えたと言った。そのターンが終わると「終了」
 //   open  { session, name, room }          新しいセッション（room はそのセッションが起きる場所）
 //   room  { path }                         人が、これから起こすセッションの場所を変えた
 //   turn  { session, says }                セッションに発言を渡した（答えている途中なら差し込み）。says が空なら、差し込まれた発言でまた動きだした
 //   bind  { session, claude }              Claude Code の会話の ID が届いた（立て直しても続きを頼めるように、すぐ書く）
-//   step  { session, what, text }          ターンの中の出来事（what は text か tool）
+//   step  { session, what, text, sub }     ターンの中の出来事（what は text か tool。sub はサブエージェントの中の道具のとき、その名前）
 //   end   { session, claude, result, error, stopped, mark } ターンが終わった（stopped は人が止めた。mark はそのターンの最後の答えの ID）
 //   quota { five, fiveAt, week, weekAt, status } Claude の利用枠（使った割合 0〜1 と、戻る時刻の秒）。変わったときだけ
 //   links { rules }                        リンクの決まり（当てはまる言葉を押せるようにする）。まるごと置き換える
@@ -84,11 +88,12 @@ export const KINDS = {
   say: (b) => {
     const images = (Array.isArray(b.images) ? b.images : []).filter((n) => IMAGE_NAME.test(n)).slice(0, 10);
     const text = String(b.text ?? "").trim() || (images.length ? "（画像）" : "");
-    return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}) };
+    return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}), ...(Number.isInteger(b.of) ? { of: b.of } : {}) };
   },
   route: (b) => ({ say: need(b.say, "発言"), session: b.session ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.fair ? { fair: String(b.fair).trim() } : {}),
     ...(Array.isArray(b.ref) && b.ref.length ? { ref: b.ref.filter(Number.isInteger) } : {}),
-    ...(Number.isInteger(b.from) && b.quote ? { from: b.from, quote: String(b.quote) } : {}) }),
+    ...(Number.isInteger(b.from) && b.quote ? { from: b.from, quote: String(b.quote) } : {}),
+    ...(b.part ? { part: String(b.part).trim() } : {}) }),
   quota: (b) => {
     const n = (v) => (Number.isFinite(v) ? v : null);
     return { five: n(b.five), fiveAt: n(b.fiveAt), week: n(b.week), weekAt: n(b.weekAt), status: String(b.status ?? "allowed") };
@@ -102,14 +107,16 @@ export const KINDS = {
   room: (b) => ({ path: need(String(b.path ?? "").trim(), "場所") }),
   turn: (b) => ({ session: need(b.session, "セッション"), says: b.says ?? [] }),
   bind: (b) => ({ session: need(b.session, "セッション"), claude: need(b.claude, "会話") }),
-  step: (b) => ({ session: need(b.session, "セッション"), what: b.what === "tool" ? "tool" : "text", text: String(b.text ?? "") }),
+  step: (b) => ({ session: need(b.session, "セッション"), what: b.what === "tool" ? "tool" : "text", text: String(b.text ?? ""), ...(b.sub ? { sub: String(b.sub) } : {}) }),
   end: (b) => ({ session: need(b.session, "セッション"), claude: b.claude ?? null, result: b.result ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.stopped ? { stopped: true } : {}), ...(b.mark ? { mark: String(b.mark) } : {}) }),
   rewind: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), ...(b.files ? { files: true } : {}) }),
   prompt: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), uuid: String(need(b.uuid, "ID")) }),
   cancel: (b) => ({ say: need(b.say, "発言") }),
   fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
+  low: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
   asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(Array.isArray(b.keep) ? { keep: b.keep.filter(Number.isInteger) } : {}) }),
   tree: (b) => ({ session: need(b.session, "セッション"), groups: Array.isArray(b.groups) ? b.groups : [] }),
+  done: (b) => ({ session: need(b.session, "セッション") }),
   reset: () => ({}),
   restore: (b) => ({ era: need(b.era, "区切り") }),
   undo: () => ({}),
@@ -156,9 +163,10 @@ export function step(state, r) {
   };
   switch (r.kind) {
     case "say": {
-      const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}) };
+      const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}), ...(r.of != null ? { of: r.of } : {}) };
       state.said.push(s);
-      state.chat.push({ say: s.id });
+      // 分けて届けた写しは、チャットでは元の発言の下に並べる
+      if (r.of == null) state.chat.push({ say: s.id });
       state.undo = null;
       break;
     }
@@ -174,6 +182,7 @@ export function step(state, r) {
       // 「それ」が指すもの。人が付け替えたとき（ref も from もない route）は、前のものを残す
       if (r.ref) s.ref = r.ref;
       if (r.from != null) Object.assign(s, { from: r.from, quote: r.quote });
+      if (r.part) s.part = r.part;
       if (old != null && old !== s.session) orphan(old);
       break;
     }
@@ -188,9 +197,19 @@ export function step(state, r) {
       }
       break;
     }
+    case "done": {
+      const x = ses(r.session);
+      if (x) x.finished = true;
+      break;
+    }
     case "tree": {
       const x = ses(r.session);
       if (x) { x.tree = r.groups; (x.trees ??= []).push({ seq: r.seq, groups: r.groups }); }
+      break;
+    }
+    case "low": {
+      const x = ses(r.session);
+      if (x) x.low = !!r.on;
       break;
     }
     case "fold": {
@@ -219,6 +238,8 @@ export function step(state, r) {
       // 畳んでいたものも、また動きだしたら広げる（もう終わっていないので）
       x.folded = false;
       x.status = "run";
+      // 新しく届いた発言があれば、前の「終えた」は取り消す（また言うまで「待ち」）
+      if (r.says.length) x.finished = false;
       for (const id of r.says) {
         const s = state.said.find((p) => p.id === id);
         if (s) x.flow.push({ who: "human", text: s.fair ?? s.text, say: id });
@@ -233,8 +254,8 @@ export function step(state, r) {
     case "step": {
       const x = ses(r.session);
       if (!x) break;
-      x.flow.push({ who: r.what === "tool" ? "tool" : "ai", text: r.text });
-      x.last = r.text;
+      x.flow.push({ who: r.what === "tool" ? "tool" : "ai", text: r.text, ...(r.sub ? { sub: r.sub } : {}) });
+      x.last = r.sub ? `${r.sub}：${r.text}` : r.text;
       if (r.what === "tool") noteInfo(x, r.text);
       break;
     }
@@ -253,7 +274,8 @@ export function step(state, r) {
         x.flow.push({ who: "note", text: "止めた" });
         break;
       }
-      x.status = r.error ? "fail" : "wait";
+      // 終えたと言ったターンは「終了」、ほかは人を「待ち」
+      x.status = r.error ? "fail" : x.finished ? "done" : "wait";
       // 返事が空のターン（裏でサブエージェントを待ったときなど）は、最後の本文を返事にする
       const said = x.flow.filter((f) => f.who === "ai").at(-1)?.text;
       x.last = r.error ? r.error : r.result?.trim() ? r.result : said ?? x.last;

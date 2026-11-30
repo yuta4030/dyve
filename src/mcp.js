@@ -1,6 +1,7 @@
 // dyve がセッションに貸す道具（MCP の口）。セッションごとに /mcp/<鍵>/<セッション> を渡し、Streamable HTTP の最小限で答える
 //   ask：人に聞く（質問・背景・選択肢ごとの効き目・おすすめ）。画面の下に一問ずつ出る
 //   state：決まったこと・まだのことの木を書く。画面の右上に出る
+//   done：頼まれたことを終えたと言う。ターンが終わるとカードが「終了」になる（畳まない。人が話しかければまた動く）
 // 鍵は起動ごとに作る（ほかのプロセスから書かれないように）
 
 const clip = (s, n) => { s = String(s ?? "").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -89,6 +90,14 @@ export const TOOLS = [
       required: ["groups"],
     },
   },
+  {
+    name: "done",
+    description: [
+      "頼まれたことを終えて、人に聞いていることも続けることもないときに、そのターンの最後に呼ぶ。ターンが終わると、人の画面のカードが「待ち」ではなく「終了」になる。",
+      "カードは閉じない。人が続きを話しかければ、また動く。人に決めてもらうこと・答えを待っていることがあるときは呼ばない。",
+    ].join(""),
+    inputSchema: { type: "object", properties: {} },
+  },
 ];
 
 // 受け取ったものを、記録に置ける形に整える（長すぎるものは切る）
@@ -144,6 +153,10 @@ export function answer(log, session, m) {
       if (name === "state") {
         log.add("tree", { session, groups: groupsOf(args) });
         return ok({ content: [{ type: "text", text: "人の画面の右上に出した" }] });
+      }
+      if (name === "done") {
+        log.add("done", { session });
+        return ok({ content: [{ type: "text", text: "ターンが終わると、人の画面のカードが「終了」になる" }] });
       }
       return fail(-32602, `知らない道具：${name}`);
     }

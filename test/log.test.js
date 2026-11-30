@@ -217,3 +217,16 @@ test("右上の情報：見たページと書いたファイルを、道具の�
   for (const t of ["WebFetch https://claude.com/pricing", "Read README.md", "Edit src/a.js", "WebSearch 料金", "WebFetch https://claude.com/pricing", "Write docs/見積もり.md"]) log.add("step", { session: 1, what: "tool", text: t });
   assert.deepEqual(log.state.sessions[0].info, [{ kind: "file", ref: "src/a.js" }, { kind: "page", ref: "https://claude.com/pricing" }, { kind: "file", ref: "docs/見積もり.md" }]);
 });
+
+test("後回し：人が付けたら残り、動きだしても外さない。戻せる", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "a" });
+  log.add("low", { session: 1, on: true });
+  assert.equal(log.state.sessions[0].low, true);
+  const s = log.add("say", { text: "続き", to: 1 }).seq;
+  log.add("turn", { session: 1, says: [s] });
+  log.add("end", { session: 1, result: "x" });
+  assert.equal(log.state.sessions[0].low, true);
+  log.add("low", { session: 1, on: false });
+  assert.equal(log.state.sessions[0].low, false);
+});
