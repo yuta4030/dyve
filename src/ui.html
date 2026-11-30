@@ -549,8 +549,9 @@ function turnsOf(x, opened, label) {
       continue;
     }
     const key = `${x.id}:${i}`, tools = [];
-    while (i < x.flow.length && x.flow[i].who === "tool") tools.push(x.flow[i++].text);
-    out.push(`<details class="tools" data-key="${key}"${opened.has(key) ? " open" : ""}><summary>${esc(label(tools.length))}<span>${esc(tools.at(-1))}</span></summary><div>${tools.map(esc).join("\n")}</div></details>`);
+    // サブエージェントの中の道具は、名前を添えて一段下げる
+    while (i < x.flow.length && x.flow[i].who === "tool") { const t = x.flow[i++]; tools.push(t.sub ? `  ↳ ${t.sub}：${t.text}` : t.text); }
+    out.push(`<details class="tools" data-key="${key}"${opened.has(key) ? " open" : ""}><summary>${esc(label(tools.length))}<span>${esc(tools.at(-1).trim())}</span></summary><div>${tools.map(esc).join("\n")}</div></details>`);
   }
   return out.join("");
 }

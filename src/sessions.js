@@ -32,7 +32,7 @@ export function claudeArgs({ prompt, resume = null, resumeAt = null, model = nul
     "--append-system-prompt", prompt,
     ...(model ? ["--model", model] : []),
     "--permission-mode", "auto",
-    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__state"] : []),
+    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__state", "mcp__dyve__done"] : []),
   ];
 }
 
@@ -226,14 +226,23 @@ export class Sessions {
         const says = isResult ? null : p.sent.shift();
         if (says?.length) this.log.add("prompt", { session, say: says[0], uuid: ev.uuid });
       }
-      // 行の中で呼ばれたもの（サブエージェント）の出来事は出さない
+      // サブエージェントの中の出来事：道具だけを、呼んだ側の一行の下に出す（文は返事ではないので出さない）
+      // 動いているあいだも画面が止まって見えないように
+      if (ev.type === "assistant" && ev.parent_tool_use_id) {
+        const sub = p.agents?.get(ev.parent_tool_use_id) ?? "サブエージェント";
+        for (const c of ev.message?.content ?? []) if (c.type === "tool_use") this.log.add("step", { session, what: "tool", text: toolLine(c.name, c.input), sub });
+      }
       if (ev.type === "assistant" && !ev.parent_tool_use_id) {
         if (ev.uuid) p.mark = ev.uuid;
         // 答え終えたあとに、差し込まれた発言でまた動きだしたら、動いていることにする
         if (!p.busy) { p.busy = true; this.log.add("turn", { session, says: [] }); }
         for (const c of ev.message?.content ?? []) {
           if (c.type === "text" && c.text.trim()) this.log.add("step", { session, what: "text", text: c.text.trim() });
-          if (c.type === "tool_use") this.log.add("step", { session, what: "tool", text: toolLine(c.name, c.input) });
+          if (c.type === "tool_use") {
+            // サブエージェントを呼んだら、その中の出来事に付ける名前を覚える
+            if ((c.name === "Agent" || c.name === "Task") && c.id) (p.agents ??= new Map()).set(c.id, clip(oneLine(c.input?.description || c.input?.subagent_type || "サブエージェント"), 30));
+            this.log.add("step", { session, what: "tool", text: toolLine(c.name, c.input) });
+          }
         }
       }
       // 利用枠は、変わったときだけ記録に置く

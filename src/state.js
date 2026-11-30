@@ -17,7 +17,7 @@
 //   room  { path }                         人が、これから起こすセッションの場所を変えた
 //   turn  { session, says }                セッションに発言を渡した（答えている途中なら差し込み）。says が空なら、差し込まれた発言でまた動きだした
 //   bind  { session, claude }              Claude Code の会話の ID が届いた（立て直しても続きを頼めるように、すぐ書く）
-//   step  { session, what, text }          ターンの中の出来事（what は text か tool）
+//   step  { session, what, text, sub }     ターンの中の出来事（what は text か tool。sub はサブエージェントの中の道具のとき、その名前）
 //   end   { session, claude, result, error, stopped, mark } ターンが終わった（stopped は人が止めた。mark はそのターンの最後の答えの ID）
 //   quota { five, fiveAt, week, weekAt, status } Claude の利用枠（使った割合 0〜1 と、戻る時刻の秒）。変わったときだけ
 //   links { rules }                        リンクの決まり（当てはまる言葉を押せるようにする）。まるごと置き換える
@@ -107,7 +107,7 @@ export const KINDS = {
   room: (b) => ({ path: need(String(b.path ?? "").trim(), "場所") }),
   turn: (b) => ({ session: need(b.session, "セッション"), says: b.says ?? [] }),
   bind: (b) => ({ session: need(b.session, "セッション"), claude: need(b.claude, "会話") }),
-  step: (b) => ({ session: need(b.session, "セッション"), what: b.what === "tool" ? "tool" : "text", text: String(b.text ?? "") }),
+  step: (b) => ({ session: need(b.session, "セッション"), what: b.what === "tool" ? "tool" : "text", text: String(b.text ?? ""), ...(b.sub ? { sub: String(b.sub) } : {}) }),
   end: (b) => ({ session: need(b.session, "セッション"), claude: b.claude ?? null, result: b.result ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.stopped ? { stopped: true } : {}), ...(b.mark ? { mark: String(b.mark) } : {}) }),
   rewind: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), ...(b.files ? { files: true } : {}) }),
   prompt: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), uuid: String(need(b.uuid, "ID")) }),
@@ -254,8 +254,8 @@ export function step(state, r) {
     case "step": {
       const x = ses(r.session);
       if (!x) break;
-      x.flow.push({ who: r.what === "tool" ? "tool" : "ai", text: r.text });
-      x.last = r.text;
+      x.flow.push({ who: r.what === "tool" ? "tool" : "ai", text: r.text, ...(r.sub ? { sub: r.sub } : {}) });
+      x.last = r.sub ? `${r.sub}：${r.text}` : r.text;
       if (r.what === "tool") noteInfo(x, r.text);
       break;
     }

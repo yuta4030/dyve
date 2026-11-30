@@ -59,7 +59,7 @@ test("起こしっぱなしで発言を流し込む形。道具を絞らず、�
   // dyve の道具の口を足すときは、その道具だけ聞かずに使える
   const c = claudeArgs({ prompt: "P", mcp: "http://127.0.0.1:1/mcp/k/3" });
   assert.deepEqual(JSON.parse(c[c.indexOf("--mcp-config") + 1]), { mcpServers: { dyve: { type: "http", url: "http://127.0.0.1:1/mcp/k/3" } } });
-  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__state"]);
+  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__state", "mcp__dyve__done"]);
 });
 
 test("一ターン：出来事を記録し、結果で待ちになる。中で呼ばれたものは出さない。プロセスは起きたまま", async () => {
@@ -241,6 +241,20 @@ test("分けて届けた発言は、受け持つところとほかの受け持�
   log.add("cancel", { say: u });
   sessions.send(a, s);
   assert.equal(body(procs[0].writes[0]), "料金と Slack と仕様\n\n［dyve：この発言はいくつかの頼みを含むので、分けて届けた。あなたが受け持つのは「料金」。ほかは B「Slack」 が受け持つので、そちらには手を出さない］");
+});
+
+test("サブエージェントの中の道具は、呼んだときの名前を付けて出す。中の文は出さない", () => {
+  const { log, sessions, say, procs } = setup();
+  const id = sessions.open("料金");
+  say("料金を調べて", id);
+  const p = procs[0];
+  p.emit({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "t1", name: "Agent", input: { description: "競合の料金", prompt: "…" } }] } });
+  p.emit({ type: "assistant", parent_tool_use_id: "t1", message: { content: [{ type: "text", text: "調べます" }, { type: "tool_use", name: "WebFetch", input: { url: "https://example.com/pricing" } }] } });
+  const x = log.state.sessions[0];
+  assert.deepEqual(x.flow.slice(1).map((f) => [f.text, f.sub]), [["Agent 競合の料金", undefined], ["WebFetch https://example.com/pricing", "競合の料金"]]);
+  assert.equal(x.last, "競合の料金：WebFetch https://example.com/pricing");
+  assert.deepEqual(x.info, [{ kind: "page", ref: "https://example.com/pricing" }]);
+  assert.equal(x.status, "run");
 });
 
 // 偽のターン：渡した発言が ID 付きで返り、答えに ID が付く
