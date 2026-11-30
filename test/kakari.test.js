@@ -189,3 +189,19 @@ test("一つの届け先なら分けず、受け持ちも付けない", async ()
   assert.equal(log.state.said.length, 1);
   assert.equal(log.state.said[0].part, undefined);
 });
+
+test("係が読めなかったら、少し置いて自分で読み直す。同じ理由の失敗は記録を増やさない", async () => {
+  let n = 0;
+  const log = new Log(), sessions = fakeSessions(log);
+  const kakari = new Kakari({ log, sessions, retry: { first: 5, max: 20 }, ask: async () => (++n < 3 ? { ok: false, error: "つながらない" } : { ok: true, json: { says: [{ id: 1, to: "new", name: "料金" }] } }) });
+  const errors = [];
+  log.on((r) => { if (r.kind === "route" && r.error) errors.push(r); });
+  kakari.start();
+  log.add("say", { text: "料金調べて" });
+  for (let i = 0; i < 50 && !sessions.sent.length; i++) await new Promise((r) => setTimeout(r, 5));
+  kakari.stop();
+  assert.equal(n, 3);
+  assert.deepEqual(sessions.sent, [[1, 1]]);
+  assert.equal(log.state.said[0].error, null);
+  assert.equal(errors.length, 1);
+});
