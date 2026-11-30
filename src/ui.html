@@ -295,7 +295,7 @@ const L = {
   split: "ドラッグで幅を変える（ダブルクリックで戻す）",
   sideShow: "右のパネルを出す",
   sideHide: "右のパネルを隠す",
-  status: { idle: "まだ", run: "実行中", wait: "待ち", fail: "失敗", stop: "止めた" },
+  status: { idle: "まだ", run: "実行中", wait: "待ち", done: "終了", fail: "失敗", stop: "止めた" },
   cancel: "取り消す",
   canceled: "取り消した",
   move: "送り先を変える",
@@ -690,7 +690,7 @@ function renderChat() {
 }
 
 function marked(x) {
-  return (x.status === "wait" || x.status === "fail") && seen.get(x.id) !== x.endedAt;
+  return (x.status === "wait" || x.status === "done" || x.status === "fail") && seen.get(x.id) !== x.endedAt;
 }
 
 // 今の場所と違う場所で起きたセッションには、その場所を小さく添える

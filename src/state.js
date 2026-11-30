@@ -11,6 +11,7 @@
 //   asks  { session, questions, keep }     セッションが dyve の道具（ask）で人に聞いた。前の質問は置き換わる。空なら質問を下げる。
 //                                          keep は、人が一部だけ答えて残した問いの元の番号（0 から）。木の ask の番号をそれに合わせて付け直す（なければ外す）
 //   tree  { session, groups }              セッションが dyve の道具（state）で書いた、決まったこと・まだのことの木
+//   done  { session }                      セッションが dyve の道具（done）で、頼まれたことを終えたと言った。そのターンが終わると「終了」
 //   open  { session, name, room }          新しいセッション（room はそのセッションが起きる場所）
 //   room  { path }                         人が、これから起こすセッションの場所を変えた
 //   turn  { session, says }                セッションに発言を渡した（答えている途中なら差し込み）。says が空なら、差し込まれた発言でまた動きだした
@@ -113,6 +114,7 @@ export const KINDS = {
   fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
   asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(Array.isArray(b.keep) ? { keep: b.keep.filter(Number.isInteger) } : {}) }),
   tree: (b) => ({ session: need(b.session, "セッション"), groups: Array.isArray(b.groups) ? b.groups : [] }),
+  done: (b) => ({ session: need(b.session, "セッション") }),
   reset: () => ({}),
   restore: (b) => ({ era: need(b.era, "区切り") }),
   undo: () => ({}),
@@ -193,6 +195,11 @@ export function step(state, r) {
       }
       break;
     }
+    case "done": {
+      const x = ses(r.session);
+      if (x) x.finished = true;
+      break;
+    }
     case "tree": {
       const x = ses(r.session);
       if (x) { x.tree = r.groups; (x.trees ??= []).push({ seq: r.seq, groups: r.groups }); }
@@ -224,6 +231,8 @@ export function step(state, r) {
       // 畳んでいたものも、また動きだしたら広げる（もう終わっていないので）
       x.folded = false;
       x.status = "run";
+      // 新しく届いた発言があれば、前の「終えた」は取り消す（また言うまで「待ち」）
+      if (r.says.length) x.finished = false;
       for (const id of r.says) {
         const s = state.said.find((p) => p.id === id);
         if (s) x.flow.push({ who: "human", text: s.fair ?? s.text, say: id });
@@ -258,7 +267,8 @@ export function step(state, r) {
         x.flow.push({ who: "note", text: "止めた" });
         break;
       }
-      x.status = r.error ? "fail" : "wait";
+      // 終えたと言ったターンは「終了」、ほかは人を「待ち」
+      x.status = r.error ? "fail" : x.finished ? "done" : "wait";
       // 返事が空のターン（裏でサブエージェントを待ったときなど）は、最後の本文を返事にする
       const said = x.flow.filter((f) => f.who === "ai").at(-1)?.text;
       x.last = r.error ? r.error : r.result?.trim() ? r.result : said ?? x.last;

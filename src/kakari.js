@@ -13,7 +13,7 @@ const CONTEXT = 6;
 
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
-const STATUS = { idle: "まだ", run: "実行中", wait: "待ち", fail: "失敗", stop: "止めた" };
+const STATUS = { idle: "まだ", run: "実行中", wait: "待ち", done: "終了", fail: "失敗", stop: "止めた" };
 
 export const SCHEMA = {
   type: "object",

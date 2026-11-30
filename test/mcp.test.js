@@ -18,7 +18,7 @@ test("MCP：始まりのあいさつと道具の一覧に答え、通知には�
   assert.deepEqual(init.result.capabilities, { tools: {} });
   assert.equal(answer(log, 1, { jsonrpc: "2.0", method: "notifications/initialized" }), null);
   const list = answer(log, 1, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "state"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "state", "done"]);
   assert.equal(answer(log, 1, { jsonrpc: "2.0", id: 3, method: "server/discover" }).error.code, -32601);
   assert.ok(TOOLS.every((t) => t.inputSchema.type === "object"));
 });
@@ -66,4 +66,19 @@ test("MCP の口：鍵の合うものだけ答える。答えると質問を一�
   assert.deepEqual(sent, [[1, say.id]]);
   assert.equal(log.state.sessions[0].asks, null);
   server.closeAll();
+});
+
+test("done：終えたと言ったターンは「終了」。また話しかけると動き、次のターンは言わなければ「待ち」", () => {
+  const log = setup();
+  const s = log.add("say", { text: "料金調べて", to: 1 }).seq;
+  log.add("turn", { session: 1, says: [s] });
+  assert.match(call(log, "done", {}).result.content[0].text, /終了/);
+  assert.equal(log.state.sessions[0].status, "run");
+  log.add("end", { session: 1, result: "調べた" });
+  assert.equal(log.state.sessions[0].status, "done");
+  const t = log.add("say", { text: "年払いも", to: 1 }).seq;
+  log.add("turn", { session: 1, says: [t] });
+  assert.equal(log.state.sessions[0].status, "run");
+  log.add("end", { session: 1, result: "どちらにする？" });
+  assert.equal(log.state.sessions[0].status, "wait");
 });
