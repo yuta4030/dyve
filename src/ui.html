@@ -44,6 +44,9 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #mode.normal { color: var(--run); }
 #input textarea.normal { caret-color: transparent; }
 .card.sel { border-color: var(--run); box-shadow: 0 0 0 1px var(--run); }
+#hints { position: fixed; inset: 0; pointer-events: none; z-index: 1000; }
+#hints span { position: absolute; padding: 0 3px; border-radius: 3px; font: 600 11px/16px ui-monospace, Menlo, monospace; text-transform: uppercase; background: var(--mark); color: #1d1d1b; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); }
+#hints span b { font-weight: 600; opacity: .4; }
 .pill.small { flex: none; padding: 0 7px 0 5px; font-size: 11px; max-width: 120px; align-self: center; }
 .pill.small svg { width: 11px; height: 11px; }
 /* 場所を選ぶ小さな欄：入力欄の上のチップのすぐ上に出る */
@@ -262,6 +265,7 @@ a.file code { color: inherit; }
   <div id="peek" hidden></div>
   <div id="history" hidden></div>
 </main>
+<div id="hints" hidden></div>
 <script type="module">
 const L = {
   emptyChat: "話すか書くと、ここに流れる。マイクを押して話すと、間があいたところでまとめて置かれる（歯車で変えられる）。打ったものは Enter で置かれる（改行は Shift+Enter）",
@@ -343,7 +347,7 @@ const L = {
   lost: "つながりが切れた。つなぎ直している",
   room: "作業する場所",
   modes: { normal: "NORMAL", insert: "INSERT", screen: "画面" },
-  modeTitle: "vim のモード（Esc でノーマル、もう一度 Esc で画面。画面では j/k で選び Enter で開く、i か / で入力欄へ）",
+  modeTitle: "vim のモード（Esc でノーマル、もう一度 Esc で画面。空なら Esc 一回で画面。画面では j/k で選び Enter で開く、i か / で入力欄へ。f で押せるものに札が出て、打つとそれを押す）",
   roomTitle: (p) => `これから起こすセッションの場所：${p}（押すと変える）`,
   roomHint: "フォルダの場所を書いて Enter。動いているセッションは元の場所のまま",
   roomBad: (m) => `場所を変えられなかった：${m}`,
@@ -956,6 +960,7 @@ function screenKey(e) {
     renderMode();
     return true;
   }
+  if (k === "f") { hintsOn(); return true; }
   if (k === "g") { screenPend = "g"; return true; }
   if (peek != null || hist) {
     const step = { j: 60, k: -60, d: main.clientHeight / 2, u: -main.clientHeight / 2 }[k];
@@ -980,6 +985,95 @@ function screenKey(e) {
   if ((k === "Enter" || k === "o") && ids.includes(sel)) { open(sel); return true; }
   return false;
 }
+
+// ジャンプ（vimium のように）：見えている押せるものに文字の札を付け、打った札のものを押す。
+// 押してもフォーカスは動かさない（入力欄にいたまま押せる）。欄を選んだときだけ、その欄へ移る
+const HINT_CHARS = "sadfjklewcmpgh";
+const HINT_SEL = "button, a[href], summary, [data-go], [data-era-go], textarea, input, select";
+// n 個の札：みな同じ長さにして、どれも別の札の頭にならないようにする
+function hintLabels(n, chars) {
+  let len = 1;
+  while (chars.length ** len < n) len++;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    let s = "";
+    for (let j = 0, x = i; j < len; j++, x = Math.floor(x / chars.length)) s = chars[x % chars.length] + s;
+    out.push(s);
+  }
+  return out;
+}
+let hints = null; // { list: [{ el, sig, nth, label }], typed }（画面の中だけ）
+// 描き直しで要素が替わっても同じものを探せるように、属性で見分ける
+const hintSig = (el) => el.tagName + [...el.attributes].filter((a) => a.name !== "class" && a.name !== "style").map((a) => ` ${a.name}=${a.value}`).join("");
+const hintFind = (h) => [...document.querySelectorAll(HINT_SEL)].filter((x) => hintSig(x) === h.sig)[h.nth];
+function hintTargets() {
+  const W = innerWidth, H = innerHeight;
+  return [...document.querySelectorAll(HINT_SEL)].filter((el) => {
+    if (el.disabled || el === document.activeElement) return false;
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height || r.bottom <= 0 || r.right <= 0 || r.top >= H || r.left >= W) return false;
+    // ほかのものに隠れているもの・スクロールの外のものは除く
+    const hit = document.elementFromPoint(Math.min(Math.max(r.left + r.width / 2, 0), W - 1), Math.min(Math.max(r.top + r.height / 2, 0), H - 1));
+    return !!hit && el.contains(hit);
+  });
+}
+function hintsOn() {
+  const els = hintTargets();
+  if (!els.length) return;
+  const labels = hintLabels(els.length, HINT_CHARS), seen = new Map();
+  hints = { typed: "", list: els.map((el, i) => { const sig = hintSig(el), nth = seen.get(sig) ?? 0; seen.set(sig, nth + 1); return { el, sig, nth, label: labels[i] }; }) };
+  $("#hints").innerHTML = hints.list.map((h) => `<span>${h.label}</span>`).join("");
+  $("#hints").hidden = false;
+  placeHints();
+}
+function hintsOff() {
+  hints = null;
+  $("#hints").hidden = true;
+  $("#hints").innerHTML = "";
+}
+// 札を今の場所に置き直す（スクロールや描き直しのあと）
+function placeHints() {
+  const spans = $("#hints").children;
+  hints.list.forEach((h, i) => {
+    if (!h.el.isConnected) h.el = hintFind(h) ?? h.el;
+    const r = h.el.getBoundingClientRect(), s = spans[i];
+    s.style.left = `${Math.max(0, r.left)}px`;
+    s.style.top = `${Math.max(0, r.top)}px`;
+    s.innerHTML = `<b>${hints.typed}</b>${h.label.slice(hints.typed.length)}`;
+    s.hidden = !h.el.isConnected || !r.width || !h.label.startsWith(hints.typed);
+  });
+}
+// 札が出ているあいだのキー（捕まえる側で聞くので、入力欄にも画面にも渡らない）
+function hintKey(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  const c = e.key.toLowerCase();
+  if (e.key === "Escape") return hintsOff();
+  if (e.key === "Backspace") hints.typed = hints.typed.slice(0, -1);
+  else if (e.key.length === 1 && HINT_CHARS.includes(c)) hints.typed += c;
+  else return;
+  const left = hints.list.filter((h) => h.label.startsWith(hints.typed));
+  if (!left.length) return hintsOff();
+  if (left.length === 1 && left[0].label === hints.typed) {
+    const el = left[0].el.isConnected ? left[0].el : hintFind(left[0]);
+    hintsOff();
+    return el && hintGo(el);
+  }
+  placeHints();
+}
+function hintGo(el) {
+  if (editable(el)) {
+    if (el === input.m) input.vs = { ...input.vs, mode: "insert" };
+    keyFocus(el);
+    return renderMode();
+  }
+  if (el.matches("#cards .card[data-go]")) sel = Number(el.dataset.go);
+  el.click();
+}
+document.addEventListener("keydown", (e) => { if (hints) hintKey(e); }, true);
+document.addEventListener("mousedown", () => { if (hints) hintsOff(); }, true);
+document.addEventListener("scroll", () => { if (hints) placeHints(); }, true);
+addEventListener("resize", () => { if (hints) placeHints(); });
 
 // 上の帯：これから起こすセッションの場所と、履歴の口
 function renderRoom() {
@@ -1029,6 +1123,7 @@ function render() {
   $("#cards").hidden = peek != null || hist;
   $("#history").hidden = peek != null || !hist;
   $("#peek").hidden = peek == null;
+  if (hints) placeHints();
 }
 
 function open(id) {
@@ -1258,6 +1353,22 @@ const input = {
     const m = this.m;
     // Shift+Enter は改行のまま（挿入のとき）
     if (e.key === "Enter" && (e.shiftKey || this.vs.mode === "insert")) return false;
+    // 空の欄なら、Esc 一回で画面へ（直すものがないので、ノーマルを飛ばす）
+    if (e.key === "Escape" && this.vs.mode === "insert" && !m.value) {
+      e.preventDefault();
+      e.stopPropagation();
+      this.vs = { ...this.vs, mode: "normal", pend: "" };
+      m.blur();
+      renderMode();
+      return true;
+    }
+    // ノーマルの f はジャンプ（入力欄にいたまま、札でものを押す）
+    if (e.key === "f" && this.vs.mode === "normal" && !this.vs.pend) {
+      e.preventDefault();
+      e.stopPropagation();
+      hintsOn();
+      return true;
+    }
     const r = vimKey({ ...this.vs, text: m.value, pos: m.selectionStart }, e.key);
     if (!r.handled) return false;
     e.preventDefault();

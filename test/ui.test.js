@@ -23,10 +23,10 @@ test("画面の言葉は L にまとめる", () => {
 
 test("ダイアログを出さない・フォーカスを奪わない・音を鳴らさない", () => {
   assert.doesNotMatch(script, /\b(alert|confirm|prompt)\s*\(/);
-  // フォーカスを動かすのは keyFocus の中だけで、それを呼ぶのは画面のモードで人が i か / を押したときだけ
+  // フォーカスを動かすのは keyFocus の中だけで、それを呼ぶのは画面のモードで人が i か / を押したときと、ジャンプで欄を選んだときだけ
   assert.deepEqual(script.match(/\.focus\s*\(/g), [".focus("]);
   assert.match(script, /^function keyFocus\(el\) \{\n  el\.focus\(\);\n\}$/m);
-  assert.equal(script.match(/keyFocus\(/g).length, 2);
+  assert.equal(script.match(/keyFocus\(/g).length, 3);
   assert.doesNotMatch(script, /autofocus/);
   assert.doesNotMatch(html, /autofocus/);
   assert.doesNotMatch(script, /new Audio|AudioContext|\.play\s*\(|speechSynthesis/);
@@ -42,6 +42,15 @@ test("ボタンは文字で作らない（アイコンか、チップ）", () =>
   const text = [...script.matchAll(/<button(?![^>]*class="[^"]*\b(?:pill|qref)\b)[^>]*>(\$\{esc\(L\.|[^<$\s])/g)].map((m) => m[0]);
   assert.deepEqual(text, []);
   assert.doesNotMatch(script, /\$\("\[data-(?:reset|undo|history)\]"\)\.textContent/);
+});
+
+test("ジャンプの札：同じ長さで、どれも別の札の頭にならない", () => {
+  const hintLabels = fn("hintLabels");
+  assert.deepEqual(hintLabels(3, "abc"), ["a", "b", "c"]);
+  const l = hintLabels(5, "abc");
+  assert.equal(new Set(l).size, 5);
+  assert.ok(l.every((x) => x.length === 2));
+  assert.deepEqual(hintLabels(0, "abc"), []);
 });
 
 test("vim の編集：動く・消す・変える・写す・戻す。日本語は文字の種類で単語を切る", () => {
