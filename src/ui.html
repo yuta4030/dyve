@@ -104,6 +104,13 @@ button.chip:hover { color: var(--ink); text-decoration: underline; }
 .ret .rs { font-weight: 700; margin-right: 4px; }
 #input { border-top: 1px solid var(--line); padding: 10px 12px; }
 #input .row { display: flex; align-items: flex-end; gap: 8px; }
+#attach { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+#attach .thumb { position: relative; }
+#attach .thumb button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; border-radius: 50%; background: var(--panel); border: 1px solid var(--line); }
+#attach .thumb button svg { width: 10px; height: 10px; }
+#input.drop textarea { border-color: var(--run); }
+.imgs { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.imgs img, #attach img { display: block; max-height: 72px; max-width: 120px; border-radius: 6px; border: 1px solid var(--line); object-fit: cover; }
 #mic { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); display: grid; place-items: center; color: var(--sub); background: var(--bg); text-align: center; }
 #mic:hover { color: var(--ink); }
 #mic[aria-pressed="true"] { color: #fff; background: var(--fail); border-color: var(--fail); animation: listen 1.6s infinite; }
@@ -256,7 +263,7 @@ a.file code { color: inherit; }
   <div id="top"><span class="brand">dyve</span><span id="quota" hidden></span><button data-gear aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button><button data-undo hidden></button><button data-history aria-pressed="false" hidden></button><button data-reset></button></div>
   <div id="settings" hidden></div>
   <div id="flow"></div>
-  <div id="input"><div id="roompick" hidden></div><div class="under"><button class="pill" data-roomchip aria-expanded="false"></button><span id="mode" hidden></span></div><div class="row"><textarea rows="1"></textarea><button id="mic" aria-pressed="false" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div><div id="note"></div></div><div class="split" data-split="chat"></div>
+  <div id="input"><div id="roompick" hidden></div><div id="attach" hidden></div><div class="under"><button class="pill" data-roomchip aria-expanded="false"></button><span id="mode" hidden></span></div><div class="row"><textarea rows="1"></textarea><button id="mic" aria-pressed="false" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div><div id="note"></div></div><div class="split" data-split="chat"></div>
 </section>
 <main>
   <div id="cards"></div>
@@ -307,6 +314,8 @@ const L = {
   openFile: "手元で開く",
   openBad: (m) => `開けなかった：${m}`,
   copyFail: "コピーできなかった（ブラウザが許していない）",
+  unattach: "この画像を外す",
+  imageBad: (m) => `画像を貼れなかった：${m}`,
   run: "ターミナルの新しい窓で実行する（終わると結果がこのセッションに届く）",
   running: "ターミナルで動いている…",
   exit: (c) => `終了コード ${c}`,
@@ -519,7 +528,7 @@ function turnsOf(x, opened, label) {
       out.push(f.who === "ai"
         ? `<div class="ai md"><button class="copy icon" data-copy-flow="${x.id}:${i}" title="${esc(L.copy)}" aria-label="${esc(L.copy)}">${ICON.copy}</button>${md(f.text)}</div>`
         : f.who === "human"
-          ? `<div class="human">${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}</div>` +
+          ? `<div class="human">${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}${imgsOf(state.said.find((s) => s.id === f.say))}</div>` +
             (rewinding === `${x.id}:${f.say}` ? rewindAsk(x, f.say) : "")
           : `<div class="${f.who}">${esc(f.text)}</div>`);
       i++;
@@ -580,6 +589,8 @@ const ICON = {
 };
 
 // ボタンは文字で作らない：アイコンだけ（説明はマウスを載せると出る）か、アイコンと短い名前のチップ
+// 発言に貼った画像：小さく並べ、押すと別の窓で大きく見る
+const imgsOf = (s) => (s?.images?.length ? `<div class="imgs">${s.images.map((n) => `<a href="/api/image/${esc(n)}" target="_blank" rel="noopener"><img src="/api/image/${esc(n)}" alt=""></a>`).join("")}</div>` : "");
 const iconBtn = (attrs, icon, label, cls = "") => `<button class="icon${cls ? ` ${cls}` : ""}" ${attrs} title="${esc(label)}" aria-label="${esc(label)}">${icon}</button>`;
 const chipBtn = (attrs, icon, label, title = label, cls = "") => `<button class="pill${cls ? ` ${cls}` : ""}" ${attrs} title="${esc(title)}">${icon ?? ""}<span>${esc(label)}</span></button>`;
 
@@ -661,7 +672,7 @@ function renderChat() {
     if (c.say != null) {
       const s = said.get(c.say);
       // 清書した文を出し、元の文は title に残す
-      return `<div class="say${s.canceled ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${actsOf(s)}</div>`;
+      return `<div class="say${s.canceled ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${actsOf(s)}</div>`;
     }
     const x = ses(c.reply);
     return `<button class="ret${c.error ? " fail" : ""}" data-go="${x.id}"><span class="rs">${esc(x.sym)}</span>${inline(headOf(c.text))}</button>`;
@@ -1082,6 +1093,7 @@ document.addEventListener("click", (e) => {
     const [sid, i] = t("[data-copy-flow]").dataset.copyFlow.split(":").map(Number);
     return void copyText(ses(sid)?.flow[i]?.text ?? "");
   }
+  if (t("[data-unattach]")) { input.images.splice(Number(t("[data-unattach]").dataset.unattach), 1); return input.renderAttach(); }
   if (t("[data-copy-code]")) return void copyText(t(".code").querySelector("code").textContent);
   // シェルを押したら、ターミナルの新しい窓で動かす。出力は流れてきたらその下に出す（run の知らせ）
   if (t("[data-run]")) {
@@ -1242,7 +1254,7 @@ async function post(url, body = {}) {
   }
 }
 
-const say = (text) => post("/api/say", { text, ...(peek != null ? { peek } : {}) });
+const say = (text, images = []) => post("/api/say", { text, ...(images.length ? { images } : {}), ...(peek != null ? { peek } : {}) });
 
 // 声と打鍵の見分け：入力の直前にキーが押されていればキーボード（OS の音声入力はキーを押さずに文字が入る）
 // 声だけなら、間があいたら置く。書きかけに一文字でも打ったら、その書きかけは Enter まで待つ。欄が空になったら声に戻る
@@ -1266,6 +1278,23 @@ const input = {
       else if (byKey()) this.typed = true;
       if (this.typed) clearTimeout(this.timer); else this.arm();
     });
+    // 画像を貼る：画像があれば添える（文も一緒にあれば、文はふつうに貼る）
+    m.addEventListener("paste", (e) => {
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+      if (!files.length) return;
+      if (!e.clipboardData.types.includes("text/plain")) e.preventDefault();
+      this.attach(files);
+    });
+    // 画像を落とす
+    const box = $("#input"), hasFiles = (e) => [...(e.dataTransfer?.types ?? [])].includes("Files");
+    box.addEventListener("dragover", (e) => { if (hasFiles(e)) { e.preventDefault(); box.classList.add("drop"); } });
+    box.addEventListener("dragleave", () => box.classList.remove("drop"));
+    box.addEventListener("drop", (e) => {
+      box.classList.remove("drop");
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      this.attach([...e.dataTransfer.files].filter((f) => f.type.startsWith("image/")));
+    });
     m.addEventListener("compositionstart", () => { this.composing = true; });
     m.addEventListener("compositionend", () => { this.composing = false; if (!byKey() && !this.typed) this.arm(); });
   },
@@ -1276,20 +1305,43 @@ const input = {
   async send() {
     const m = this.m;
     if (this.composing || this.sending) return this.arm();
-    const raw = m.value, text = raw.trim();
-    if (!text) return;
+    const raw = m.value, text = raw.trim(), images = [...this.images];
+    if (!text && !images.length) return;
     this.sending = true;
     const t0 = Date.now();
-    const ok = await say(text);
+    const ok = await say(text, images);
     this.sending = false;
     // 置けなかったら欄に残す（落とさない）。もう一度置くのは人が Enter で
     if (!ok) { $("#note").textContent = L.failed; return; }
     $("#note").textContent = "";
+    this.images = this.images.filter((n) => !images.includes(n));
+    this.renderAttach();
     // 置いているあいだに足されたぶんは残し、そのあいだにキーで打ったかで決め直す
     m.value = m.value.startsWith(raw) ? m.value.slice(raw.length).trimStart() : m.value;
     this.grow();
     this.typed = !!m.value.trim() && this.lastKey > t0;
     if (m.value.trim() && !this.typed) this.arm();
+  },
+  // 貼った画像（まだ置いていない発言に添えるもの）。名前はサーバーに置いたときのもの
+  images: [],
+  renderAttach() {
+    const el = $("#attach");
+    el.hidden = !this.images.length;
+    el.innerHTML = this.images.map((n, i) => `<span class="thumb"><img src="/api/image/${esc(n)}" alt="">${iconBtn(`data-unattach="${i}"`, ICON.close, L.unattach)}</span>`).join("");
+  },
+  // 画像のファイルをサーバーに置いて、添えるものに足す
+  async attach(files) {
+    for (const f of files) {
+      const data = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] ?? ""); r.onerror = () => ok(""); r.readAsDataURL(f); });
+      const r = await fetch("/api/image", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ type: f.type, data }) })
+        .then((x) => x.json()).catch((e) => ({ ok: false, message: String(e) }));
+      if (!r.ok) { $("#note").textContent = L.imageBad(r.message ?? ""); continue; }
+      if (!this.images.includes(r.name)) this.images.push(r.name);
+      // 声で話している途中なら、画像を貼ったことで書きかけになる（勝手に置かれないように、キーで打ったのと同じく Enter まで待つ）
+      this.typed = true;
+      clearTimeout(this.timer);
+    }
+    this.renderAttach();
   },
   // 入力欄は一行から、書いたぶんだけ伸びる
   grow() {

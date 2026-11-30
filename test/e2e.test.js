@@ -155,3 +155,24 @@ test("リセットした会話に履歴から戻ると、同じセッション�
   assert.match(s.sessions[0].last, /（続き）/);
   await stop();
 });
+
+test("貼った画像は記録と同じフォルダに置かれ、発言に添えてセッションに画像として届く", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-e2e-"));
+  const { base, stop } = await serve(dir);
+  // 1×1 の PNG
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+  const up = (body, origin = base) => fetch(`${base}/api/image`, { method: "POST", headers: origin ? { origin } : {}, body: JSON.stringify(body) });
+  assert.equal((await up({ type: "image/png", data: png }, null)).status, 403);
+  assert.equal((await up({ type: "text/html", data: png })).status, 400);
+  const { name } = await (await up({ type: "image/png", data: png })).json();
+  assert.ok(fs.existsSync(path.join(dir, "images", name)));
+  const got = await fetch(`${base}/api/image/${name}`);
+  assert.equal(got.headers.get("content-type"), "image/png");
+  assert.equal(Buffer.from(await got.arrayBuffer()).toString("base64"), png);
+  assert.equal((await fetch(`${base}/api/image/..%2Frecord.jsonl`)).status, 404);
+  await fetch(`${base}/api/say`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "", images: [name, "../x.png"] }) });
+  const s = await until(base, (s) => s.sessions[0]?.status === "wait");
+  assert.deepEqual(s.said[0].images, [name]);
+  assert.match(s.sessions[0].last, /（画像）［画像 1 枚］/);
+  await stop();
+});

@@ -1,6 +1,7 @@
 // セッション：一つの仕事を受け持つ Claude Code の会話。セッションごとに Claude Code を起こしっぱなしにし（-p と stream-json の入出力）、
 // 発言は届いたらすぐ流し込む。動いている途中に届いた発言も、Claude Code が道具の合間に読む（差し込み）。
 // しばらく使わなければ閉じ、次に話しかけられたら --resume で同じ会話を起こし直す。同時に動いている（答えている途中の）セッションは slots まで
+import { readImage } from "./images.js";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -36,7 +37,7 @@ export function claudeArgs({ prompt, resume = null, resumeAt = null, model = nul
 }
 
 // 本物の起こし方：job { args, cwd } と、出来事（stream-json の一行ずつ）を受ける emit
-// 返すもの：{ done: Promise<{ code, stderr }>, write(text)（発言を一通流す）, end()（閉じる）, kill() }
+// 返すもの：{ done: Promise<{ code, stderr }>, write(content)（発言を一通流す。文か、文と画像の並び）, end()（閉じる）, kill() }
 export function claudeSpawn(cmd = "claude") {
   return (job, emit) => {
     let child = null;
@@ -67,7 +68,7 @@ export function claudeSpawn(cmd = "claude") {
     });
     return {
       done,
-      write: (text) => child?.stdin.writable && child.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content: text } }) + "\n"),
+      write: (content) => child?.stdin.writable && child.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n"),
       end: () => child?.stdin.end(),
       kill: () => child?.kill("SIGTERM"),
     };
@@ -141,8 +142,8 @@ export class Sessions {
   // user：利用者の書き足し（用語.md とセッション.md）を置くフォルダ。起こすたびに読み直す
   // mcpUrl(session)：そのセッションに貸す道具の口の URL（サーバーが待ちはじめてから決まる）
   // restore(job)：ファイルを戻す（claudeRestore と同じ形）
-  constructor({ log, spawn, room, model = null, slots = 3, prompt = null, idle = IDLE, user = null, mcpUrl = null, restore = null }) {
-    Object.assign(this, { log, spawn, room, model, slots, idle, user, mcpUrl, restore });
+  constructor({ log, spawn, room, model = null, slots = 3, prompt = null, idle = IDLE, user = null, mcpUrl = null, restore = null, images = null }) {
+    Object.assign(this, { log, spawn, room, model, slots, idle, user, mcpUrl, restore, images });
     this.prompt = prompt ?? fs.readFileSync(PROMPT, "utf8").trim();
     this.pending = new Map(); // セッション -> 空きを待っている発言（動いているセッションが slots に達しているとき）
     this.procs = new Map(); // セッション -> 起きている Claude Code { h, busy, says（いまのターンで渡した発言）, stopped, quiet, timer }
@@ -192,7 +193,11 @@ export class Sessions {
     // セッションは dyve のことを知らないので、毎回一行で添える：自分の記号と名前、ほかのセッションの記号・名前・最後の一行
     // （「C の続き」「B のやつ」と呼ばれても通じるように）
     const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］`;
-    p.h.write(`${head}\n\n${text}`);
+    // 貼った画像は、文のあとに画像として添える
+    const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
+    p.h.write(images.length
+      ? [{ type: "text", text: `${head}\n\n${text}` }, ...images.map((m) => ({ type: "image", source: { type: "base64", media_type: m.type, data: m.data.toString("base64") } }))]
+      : `${head}\n\n${text}`);
   }
 
   // Claude Code を起こす（前の会話があれば --resume で引き継ぐ）

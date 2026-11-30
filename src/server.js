@@ -8,13 +8,14 @@ import crypto from "node:crypto";
 import { shown } from "./state.js";
 import { quick } from "./kakari.js";
 import { answer as mcpAnswer } from "./mcp.js";
+import { saveImage, readImage } from "./images.js";
 
 const UI = new URL("./ui.html", import.meta.url);
 // 画面は一枚。外のものを読まず、ほかのページに埋め込ませない
 const PAGE = {
   "content-type": "text/html; charset=utf-8",
   "cache-control": "no-store",
-  "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; frame-ancestors 'none'",
 };
 const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 const LOCAL_HOST = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -24,9 +25,10 @@ const BATCH = 50;
 // sessions：取り消す・止める・届け先を変える（なければその口は断る）
 // room：押したシェルを動かす場所（なければその口は断る）
 // opener：ファイルを開く関数（テストで差し替える）
+// imageDir：貼った画像を置く場所
 // terminal：押したシェルを動かすターミナルの窓を開く関数（テストで差し替える）。runDir：そのための小さなスクリプトと出力を置く場所
 // mcpKey：セッションに貸す道具の口の鍵（/mcp/<鍵>/<セッション>）。なければその口は開けない
-export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), mcpKey = null }) {
+export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), imageDir = path.join(os.tmpdir(), "dyve-images"), mcpKey = null }) {
   const clients = new Set();
   // 記録に残さない知らせ（ターミナルで動いているシェルの出力）。画面の中だけで使う
   const emit = (event, data) => { const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of clients) res.write(chunk); };
@@ -58,6 +60,19 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         return res.end(fs.readFileSync(UI));
       }
       if (route === "GET /api/state") return json(200, log.state);
+      // 貼った画像を置く（画面から貼ったときだけ）。名前を返し、発言にはその名前を添える
+      if (route === "POST /api/image") {
+        if (!origin) return json(403, { ok: false, message: "画面から貼ったときだけ" });
+        const b = await readJson(req, 8e6);
+        return json(200, { ok: true, name: saveImage(imageDir, String(b.type ?? ""), Buffer.from(String(b.data ?? ""), "base64")) });
+      }
+      const img = pathname.match(/^\/api\/image\/([^/]+)$/);
+      if (img && req.method === "GET") {
+        const r = readImage(imageDir, img[1]);
+        if (!r) return json(404, { ok: false, message: "ない" });
+        res.writeHead(200, { "content-type": r.type, "cache-control": "private, max-age=31536000, immutable", "x-content-type-options": "nosniff" });
+        return res.end(r.data);
+      }
       // セッションに貸す道具（MCP）。鍵の合うものだけ。返事は JSON で一通ずつ（SSE は使わない）
       const mcp = pathname.match(/^\/mcp\/([^/]+)\/(\d+)$/);
       if (mcp) {
@@ -93,7 +108,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         // 記号で別のセッションを呼んでいるときだけは係に任せる。違っていたら人が付け替える
         const live = shown(log.state);
         if (to == null && peek != null && sessions && live.some((x) => x.id === peek) && !quick(String(body.text ?? ""), live)) to = peek;
-        const record = log.add("say", { text: body.text, peek, ...(to ? { to } : {}) });
+        const record = log.add("say", { text: body.text, images: body.images, peek, ...(to ? { to } : {}) });
         if (to) sessions.send(to, record.seq);
         return json(200, { ok: true, record });
       }
@@ -364,13 +379,13 @@ export function runReport(cmd, code, out) {
   return `ターミナルで実行した結果（終了コード ${code}）\n\n\`\`\`\`sh\n${cmd}\n\`\`\`\`\n\n\`\`\`\`\n${body || "（出力なし）"}\n\`\`\`\`\n`;
 }
 
-function readJson(req) {
+function readJson(req, max = 1e6) {
   return new Promise((resolve, reject) => {
     let raw = "";
     req.setEncoding("utf8");
     req.on("data", (c) => {
       raw += c;
-      if (raw.length > 1e6) {
+      if (raw.length > max) {
         reject(new Error("大きすぎる"));
         req.destroy();
       }
