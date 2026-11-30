@@ -83,20 +83,24 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         if (!out) { res.writeHead(202); return res.end(); }
         return json(200, out);
       }
-      // 質問に答える：答えを一通の発言にしてそのセッションへ直に渡し、質問を下げる。answers が空なら下げるだけ
+      // 質問に答える：答えを一通の発言にしてそのセッションへ直に渡す。答えのない問いは画面に残し、そうと知らせる。answers が空なら下げるだけ
       if (route === "POST /api/answer") {
         const b = await readJson(req);
         const x = log.state.sessions.find((y) => y.id === b.session && !y.hidden);
         if (!x || !sessions) return json(404, { ok: false, message: "そのセッションはない" });
         const qs = x.asks?.questions ?? [];
-        const lines = (Array.isArray(b.answers) ? b.answers : [])
-          .filter((a) => Number.isInteger(a?.q) && qs[a.q] && String(a.a ?? "").trim())
-          .map((a) => `${a.q + 1}. ${qs[a.q].title}：${String(a.a).trim()}`);
-        if (lines.length) {
-          const record = log.add("say", { text: `質問への答え\n${lines.join("\n")}`, to: x.id });
-          sessions.send(x.id, record.seq);
+        const got = (Array.isArray(b.answers) ? b.answers : []).filter((a) => Number.isInteger(a?.q) && qs[a.q] && String(a.a ?? "").trim());
+        if (!got.length) {
+          log.add("asks", { session: x.id, questions: [] });
+          return json(200, { ok: true });
         }
-        log.add("asks", { session: x.id, questions: [] });
+        const lines = got.map((a) => `${a.q + 1}. ${qs[a.q].title}：${String(a.a).trim()}`);
+        const rest = qs.map((_, i) => i).filter((i) => !got.some((a) => a.q === i));
+        // 先に質問を残りだけにしてから渡す（ターンの頭に載せる「画面に出ている質問」が、残りになるように）
+        log.add("asks", { session: x.id, questions: rest.map((i) => qs[i]), keep: rest });
+        const left = rest.length ? `\n\nまだ答えていない問い（画面に残してある。番号は詰め直した）\n${rest.map((i, j) => `${j + 1}. ${qs[i].title}`).join("\n")}` : "";
+        const record = log.add("say", { text: `質問への答え\n${lines.join("\n")}${left}`, to: x.id });
+        sessions.send(x.id, record.seq);
         return json(200, { ok: true });
       }
       if (route === "POST /api/say") {

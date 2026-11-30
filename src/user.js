@@ -15,14 +15,19 @@ const read = (file) => {
   }
 };
 
-// base：dyve の指示。dir：利用者のファイルを置くフォルダ（null なら足さない）。name：読む者の名前
-export function withUser(base, dir, name) {
-  if (!dir) return base;
+// 利用者の書き足しの部分だけ（なければ空）。dir：利用者のファイルを置くフォルダ。name：読む者の名前
+export function userPart(dir, name) {
+  if (!dir) return "";
   const words = read(path.join(dir, `${GLOSSARY}.md`));
   const own = read(path.join(dir, `${name}.md`));
   return [
-    base,
     ...(words ? [`## 用語（利用者が書いたもの）\n人が使う言葉と、その書き方・意味です。発言を読むとき、書くときはこれに合わせます。\n\n${words}`] : []),
     ...(own ? [`## 利用者からの指示\n\n${own}`] : []),
   ].join("\n\n");
+}
+
+// base：dyve の指示。その後ろに利用者の書き足しを足す（dir が null なら足さない）
+export function withUser(base, dir, name) {
+  const part = userPart(dir, name);
+  return part ? `${base}\n\n${part}` : base;
 }

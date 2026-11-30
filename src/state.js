@@ -6,7 +6,8 @@
 //   cancel { say }                         人が発言を取り消した
 //   rewind { session, say, files }         人がセッションを、その発言の手前まで巻き戻した（say はターンの最初の発言。files ならファイルも戻した）
 //   prompt { session, say, uuid }          渡した発言の、Claude Code での ID（ファイルをその時点に戻すときの目印）
-//   asks  { session, questions }           セッションが dyve の道具（ask）で人に聞いた。前の質問は置き換わる。空なら質問を下げる
+//   asks  { session, questions, keep }     セッションが dyve の道具（ask）で人に聞いた。前の質問は置き換わる。空なら質問を下げる。
+//                                          keep は、人が一部だけ答えて残した問いの元の番号（0 から）。木の ask の番号をそれに合わせて付け直す（なければ外す）
 //   tree  { session, groups }              セッションが dyve の道具（state）で書いた、決まったこと・まだのことの木
 //   open  { session, name, room }          新しいセッション（room はそのセッションが起きる場所）
 //   room  { path }                         人が、これから起こすセッションの場所を変えた
@@ -63,6 +64,15 @@ const freeSym = (state) => {
   return symOf(n);
 };
 
+// 木の項目が指す質問の番号（1 から）を付け直す。keep[i] が元の番号（0 から）なら i + 1 に、keep にないものは外す
+function renumber(groups, keep) {
+  return groups.map((g) => ({ ...g, items: g.items.map((it) => {
+    if (!it.ask) return it;
+    const { ask, ...rest } = it, i = keep.indexOf(ask - 1);
+    return i >= 0 ? { ...rest, ask: i + 1 } : rest;
+  }) }));
+}
+
 const need = (v, what) => {
   if (v == null || v === "") throw new Error(`${what}がない`);
   return v;
@@ -98,7 +108,7 @@ export const KINDS = {
   prompt: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), uuid: String(need(b.uuid, "ID")) }),
   cancel: (b) => ({ say: need(b.say, "発言") }),
   fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
-  asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [] }),
+  asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(Array.isArray(b.keep) ? { keep: b.keep.filter(Number.isInteger) } : {}) }),
   tree: (b) => ({ session: need(b.session, "セッション"), groups: Array.isArray(b.groups) ? b.groups : [] }),
   reset: () => ({}),
   restore: (b) => ({ era: need(b.era, "区切り") }),
@@ -169,7 +179,13 @@ export function step(state, r) {
     }
     case "asks": {
       const x = ses(r.session);
-      if (x) x.asks = r.questions.length ? { questions: r.questions, at: r.at, seq: r.seq } : null;
+      if (!x) break;
+      x.asks = r.questions.length ? { questions: r.questions, at: r.at, seq: r.seq } : null;
+      // 木の ask の番号は、新しい並びに合わせる（残した問いは付け直し、ほかは外す）
+      if (x.tree) {
+        x.tree = renumber(x.tree, r.keep ?? []);
+        if (x.trees?.length) x.trees.at(-1).groups = x.tree;
+      }
       break;
     }
     case "tree": {

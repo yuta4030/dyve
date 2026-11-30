@@ -12,14 +12,16 @@ export const TOOLS = [
       "人に決めてもらうことがあるときに使う。人の画面の下に、質問が一問ずつ出て、人は選択肢を押して答える（自由に書くこともできる）。",
       "質問ごとに、なぜ聞くのか（背景）と、選択肢ごとにそれを選ぶと何が変わるか（効き目）を、人がそれだけ読んで決められるように文で書く。勧めるものがあれば recommended にする。",
       "答えは、人の次の発言として届く。呼んだあと、答えを待たずに進められることがなければ、そこでターンを終える。呼ぶたびに、前の質問は置き換わる。",
+      "人が文章で答えた・もう要らなくなったなど、画面の質問を下げたいときは、questions を空にして呼ぶ。出し直したり下げたりすると、state の木の ask の番号は外れるので、聞いている項目があれば state も書き直す。",
     ].join(""),
     inputSchema: {
       type: "object",
       properties: {
         questions: {
           type: "array",
-          minItems: 1,
+          minItems: 0,
           maxItems: 6,
+          description: "空なら、画面の質問を下げる",
           items: {
             type: "object",
             properties: {
@@ -52,7 +54,7 @@ export const TOOLS = [
     description: [
       "決まったことと、まだ決まっていないことを、話題ごとの木で書く。人は画面の右上でこれを見て、いまどこまで決まったかを知る。",
       "決まったことやまだのことが増えたり変わったりしたときに、木の全体を書き直して呼ぶ。項目ごとに、中身と、なぜそうなったか・どこで決まったかを一言添える。",
-      "まだのことが ask の質問で聞いているものなら、ask にその質問の番号（1 から）を書く。",
+      "まだのことが ask の質問で聞いているものなら、ask にその質問の番号（1 から。いま画面に出ている並び）を書く。",
     ].join(""),
     inputSchema: {
       type: "object",
@@ -129,10 +131,15 @@ export function answer(log, session, m) {
       if (!log.state.sessions.some((x) => x.id === session)) return fail(-32602, "そのセッションはない");
       const name = m.params?.name, args = m.params?.arguments ?? {};
       if (name === "ask") {
+        // 空の ask は、質問を下げる
+        if (!Array.isArray(args.questions) || !args.questions.length) {
+          log.add("asks", { session, questions: [] });
+          return ok({ content: [{ type: "text", text: "人の画面の質問を下げた" }] });
+        }
         const questions = questionsOf(args);
         if (!questions.length) return ok({ content: [{ type: "text", text: "質問が読めなかった。title と、2 つ以上の options（label）を書いて呼び直して" }], isError: true });
         log.add("asks", { session, questions });
-        return ok({ content: [{ type: "text", text: `${questions.length} 問を人の画面に出した。答えは人の次の発言で届く` }] });
+        return ok({ content: [{ type: "text", text: `${questions.length} 問を人の画面に出した。答えは人の次の発言で届く。state の木で聞いている項目があれば、この並びの番号で書き直して` }] });
       }
       if (name === "state") {
         log.add("tree", { session, groups: groupsOf(args) });

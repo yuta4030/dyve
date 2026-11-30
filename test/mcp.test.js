@@ -32,6 +32,11 @@ test("ask：質問を記録に置き、前の質問は置き換わる。読め�
   call(log, "ask", { questions: [{ title: "時期", options: [{ label: "今月" }, { label: "来月" }] }] });
   assert.equal(x.asks.questions[0].title, "時期");
   assert.equal(call(log, "ask", { questions: [{ title: "", options: [] }] }).result.isError, true);
+  // 空の ask は質問を下げる。木の ask の番号も外れる
+  call(log, "state", { groups: [{ name: "契約", items: [{ done: false, name: "時期", ask: 1 }] }] });
+  assert.match(call(log, "ask", { questions: [] }).result.content[0].text, /下げた/);
+  assert.equal(x.asks, null);
+  assert.equal(x.tree[0].items[0].ask, undefined);
   assert.equal(call(log, "ask", { questions: [] }, 9).error.code, -32602);
 });
 

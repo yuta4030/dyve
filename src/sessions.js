@@ -6,7 +6,7 @@ import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { cancelable, rewindable, shown } from "./state.js";
-import { withUser } from "./user.js";
+import { withUser, userPart } from "./user.js";
 
 const PROMPT = fileURLToPath(new URL("../prompts/セッション.md", import.meta.url));
 // 答え終えてから、この間だれも話しかけなければ閉じる（ミリ秒）
@@ -139,7 +139,7 @@ export function withPointed(state, q) {
 }
 
 export class Sessions {
-  // user：利用者の書き足し（用語.md とセッション.md）を置くフォルダ。起こすたびに読み直す
+  // user：利用者の書き足し（用語.md とセッション.md）を置くフォルダ。起こすたびに読み、ターンごとにも読み直す
   // mcpUrl(session)：そのセッションに貸す道具の口の URL（サーバーが待ちはじめてから決まる）
   // restore(job)：ファイルを戻す（claudeRestore と同じ形）
   constructor({ log, spawn, room, model = null, slots = 3, prompt = null, idle = IDLE, user = null, mcpUrl = null, restore = null, images = null }) {
@@ -192,7 +192,13 @@ export class Sessions {
     this.log.add("turn", { session, says });
     // セッションは dyve のことを知らないので、毎回一行で添える：自分の記号と名前、ほかのセッションの記号・名前・最後の一行
     // （「C の続き」「B のやつ」と呼ばれても通じるように）
-    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］`;
+    // 画面に出ている自分の質問も添える（人が文章で答えたとき、何を聞いていたかわかるように）
+    const asked = x.asks?.questions?.length ? `\n［dyve：画面に出ているあなたの質問（まだ答えがない）：${x.asks.questions.map((q, i) => `${i + 1}. ${q.title}（${q.options.map((o) => o.label).join("／")}）`).join("　")}］` : "";
+    // 利用者の書き足し（用語.md・セッション.md）が起きたときから変わっていたら、新しい中身を添える
+    const now = userPart(this.user, "セッション");
+    const renewed = now !== p.userNote ? `\n［dyve：利用者の書き足し（用語.md・セッション.md）が書き換わった。ここからは、起きたときに読んだものに代えて、次に従う］\n\n${now || "（書き足しはなくなった）"}\n` : "";
+    p.userNote = now;
+    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${asked}${renewed}`;
     // 貼った画像は、文のあとに画像として添える
     const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
     p.h.write(images.length
@@ -242,6 +248,8 @@ export class Sessions {
         this.pump();
       }
     };
+    // 起きたときに読んだ書き足し（ターンごとに読み直して、変わっていたら知らせる）
+    p.userNote = userPart(this.user, "セッション");
     p.h = this.spawn({ args: claudeArgs({ prompt: withUser(this.prompt, this.user, "セッション"), resume: x.claude, resumeAt: x.resumeAt, model: this.model, mcp: this.mcpUrl?.(session) ?? null }), cwd: x.room ?? this.room }, emit);
     this.procs.set(session, p);
     p.h.done.then(({ code, stderr }) => {
