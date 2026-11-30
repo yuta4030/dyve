@@ -58,8 +58,8 @@ async function session() {
   let turns = after("--resume") ? 1 : 0, buf = "", closed = false, working = false;
   const queue = [];
   const say = (text) => out({ type: "assistant", uuid: `${id}-m${++n}`, message: { role: "assistant", content: [{ type: "text", text }] }, parent_tool_use_id: null, session_id: id });
-  // dyve が頭に添える一行（記号と名前）は読み飛ばす
-  const take = () => queue.splice(0).map((t) => t.trim().replace(/^［dyve：[^\n]*］\n\n/, ""));
+  // dyve が頭に添える［dyve：…］の行（記号と名前・画面に出ている質問）は読み飛ばす
+  const take = () => queue.splice(0).map((t) => t.trim().replace(/^(［dyve：[^\n]*］\n)+\n/, ""));
   out({ type: "system", subtype: "init", session_id: id, cwd: process.cwd(), permissionMode: after("--permission-mode") });
   const work = async () => {
     if (working) return;

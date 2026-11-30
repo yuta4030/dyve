@@ -182,6 +182,7 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .asks .tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
 .asks .tab { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px; border: 1px solid transparent; border-radius: 999px; font-size: 12px; color: var(--sub); }
 .asks .tab.got { color: var(--ink); }
+.asks .opt.cur { outline: 2px solid var(--run); outline-offset: 1px; }
 .asks .tab.on { border-color: var(--run); background: color-mix(in srgb, var(--run) 8%, var(--panel)); color: var(--ink); font-weight: 600; }
 .asks .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--sub); }
 .asks .dot.got { background: var(--wait); border-color: var(--wait); }
@@ -355,7 +356,7 @@ const L = {
   lost: "つながりが切れた。つなぎ直している",
   room: "作業する場所",
   modes: { insert: "入力", screen: "画面" },
-  modeTitle: "vim のキー（入力欄で Esc を押すと画面へ。画面では j/k で選び Enter で開く、f で押せるものに札が出て打つとそれを押す、i か / で入力欄へ）",
+  modeTitle: "vim のキー（入力欄で Esc を押すと画面へ。画面では j/k で選び Enter で開く、Esc で一覧に戻る。質問は h/l で選び Enter で決め、もう一度 Enter で送る。f で押せるものに札が出て打つとそれを押す、i か / で入力欄へ）",
   roomTitle: (p) => `これから起こすセッションの場所：${p}（押すと変える）`,
   roomHint: "フォルダの場所を書いて Enter。動いているセッションは元の場所のまま",
   roomBad: (m) => `場所を変えられなかった：${m}`,
@@ -711,9 +712,25 @@ const closedGroups = new Set(); // 閉じた木の話題（セッション:名�
 const answerOf = (x) => {
   let a = answers.get(x.id);
   // 新しい質問が来たら、選んだものも小さくしていたのも忘れる
-  if (!a || a.seq !== x.asks?.seq) answers.set(x.id, (a = { seq: x.asks?.seq, at: 0, picked: {}, small: false }));
+  if (!a || a.seq !== x.asks?.seq) answers.set(x.id, (a = { seq: x.asks?.seq, at: 0, picked: {}, small: false, cur: null }));
   return a;
 };
+// キーで選んでいる選択肢：動かしていなければ、選んだもの・勧めるもの・先頭の順
+const curOf = (a, q) => {
+  const opts = q?.options ?? [];
+  if (a.cur != null && a.cur < opts.length) return a.cur;
+  const picked = opts.findIndex((o) => o.label === a.picked[a.at]), best = opts.findIndex((o) => o.recommended);
+  return picked >= 0 ? picked : best >= 0 ? best : 0;
+};
+// 選択肢を選ぶ：まだ答えていない次の質問へ進む
+function pickOpt(x, label) {
+  const a = answerOf(x), n = x.asks.questions.length;
+  a.picked[a.at] = label;
+  const next = [...Array(n).keys()].find((i) => i > a.at && !a.picked[i]);
+  if (next != null) { a.at = next; a.cur = null; }
+  renderPeek();
+}
+const sendAnswers = (x) => post("/api/answer", { session: x.id, answers: Object.entries(answerOf(x).picked).map(([q, v]) => ({ q: Number(q), a: v })) });
 
 // 見出しの帯の右の情報：見たページ・書いたファイル（道具から）と、返事に出てきたリンクの決まりの言葉（課題の番号など）
 function infoOf(x) {
@@ -769,7 +786,7 @@ function asksOf(x) {
   return `<section class="asks" aria-label="${esc(q.title)}">
     ${head}
     <div class="q"><div class="qt">${inline(q.title)}</div>${q.why ? `<div class="qw">${inline(q.why)}</div>` : ""}
-      <div class="opts">${q.options.map((o) => `<button class="opt${a.picked[a.at] === o.label ? " on" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${esc(o.label)}</b>${o.effect ? `<span>${inline(o.effect)}</span>` : ""}</button>`).join("")}</div>
+      <div class="opts">${q.options.map((o, i) => `<button class="opt${a.picked[a.at] === o.label ? " on" : ""}${vimOn() && i === curOf(a, q) ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${esc(o.label)}</b>${o.effect ? `<span>${inline(o.effect)}</span>` : ""}</button>`).join("")}</div>
     </div></section>`;
 }
 
@@ -890,11 +907,12 @@ function screenKey(e) {
   if (k === "f") { hintsOn(); return true; }
   if (k === "g") { screenPend = "g"; return true; }
   if (peek != null || hist) {
+    const x = peek != null ? ses(peek) : null;
+    if (x?.asks && !answerOf(x).small && askKey(x, k)) return true;
     const step = { j: 60, k: -60, d: main.clientHeight / 2, u: -main.clientHeight / 2 }[k];
     if (step) { main.scrollTop += step; return true; }
     if (k === "gg") { main.scrollTop = 0; return true; }
     if (k === "G") { main.scrollTop = main.scrollHeight; return true; }
-    if (k === "h" && peek != null) { open(null); return true; }
     return false;
   }
   // 一覧：開いているカードを並んでいる順に
@@ -910,6 +928,21 @@ function screenKey(e) {
     return true;
   }
   if ((k === "Enter" || k === "o") && ids.includes(sel)) { open(sel); return true; }
+  return false;
+}
+
+// 覗いた画面の質問：h/l で選択肢、H/L で質問を動き、Enter で選ぶ。選んであるものでもう一度 Enter なら、全部答えていれば送る
+function askKey(x, k) {
+  const a = answerOf(x), qs = x.asks.questions, q = qs[Math.min(a.at, qs.length - 1)], opts = q?.options ?? [];
+  if (!opts.length) return false;
+  const cur = curOf(a, q);
+  if (k === "h" || k === "l") { a.cur = (cur + (k === "l" ? 1 : opts.length - 1)) % opts.length; renderPeek(); return true; }
+  if ((k === "H" || k === "L") && qs.length > 1) { a.at = (a.at + (k === "L" ? 1 : qs.length - 1)) % qs.length; a.cur = null; renderPeek(); return true; }
+  if (k === "Enter") {
+    if (a.picked[a.at] !== opts[cur].label) { a.cur = null; pickOpt(x, opts[cur].label); }
+    else if (Object.keys(a.picked).length === qs.length) sendAnswers(x);
+    return true;
+  }
   return false;
 }
 
@@ -1110,23 +1143,19 @@ document.addEventListener("click", (e) => {
   // 質問：番号を押したら切り替え、選択肢を押したら選んでまだの次へ、送るでまとめて送る、× で下げる
   if (t("[data-qtab]")) {
     const b = t("[data-qtab]"), x = ses(Number(b.dataset.session));
-    if (x?.asks) { const a = answerOf(x); a.at = Number(b.dataset.qtab); a.small = false; }
+    if (x?.asks) { const a = answerOf(x); a.at = Number(b.dataset.qtab); a.small = false; a.cur = null; }
     return renderPeek();
   }
   if (t("[data-opt]")) {
     const b = t("[data-opt]"), x = ses(Number(b.dataset.session));
     if (!x?.asks) return;
-    const a = answerOf(x), n = x.asks.questions.length;
-    a.picked[a.at] = b.dataset.opt;
-    const next = [...Array(n).keys()].find((i) => i > a.at && !a.picked[i]);
-    if (next != null) a.at = next;
-    return renderPeek();
+    answerOf(x).cur = null;
+    return pickOpt(x, b.dataset.opt);
   }
   if (t("[data-send]")) {
     const x = ses(Number(t("[data-send]").dataset.send));
     if (!x?.asks) return;
-    const a = answerOf(x);
-    return void post("/api/answer", { session: x.id, answers: Object.entries(a.picked).map(([q, v]) => ({ q: Number(q), a: v })) });
+    return void sendAnswers(x);
   }
   if (t("[data-mini]")) {
     const x = ses(Number(t("[data-mini]").dataset.mini));

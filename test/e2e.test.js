@@ -78,8 +78,14 @@ test("セッションが dyve の道具で質問と木を出し、答えると�
   await fetch(`${base}/api/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: 1, answers: [{ q: 0, a: "甲" }] }) });
   s = await until(base, (s) => s.sessions[0].flow.filter((f) => f.who === "human").length === 2 && s.sessions[0].status === "wait");
   assert.equal(s.sessions.length, 1);
-  assert.equal(s.sessions[0].asks, null);
+  // 答えのない問いは画面に残り、番号を詰め直す。答えた問いを指していた木の番号は外れる
+  assert.deepEqual(s.sessions[0].asks.questions.map((q) => q.title), ["時期"]);
+  assert.equal(s.sessions[0].tree[0].items[1].ask, undefined);
   assert.match(s.said[1].text, /1\. 案：甲/);
+  assert.match(s.said[1].text, /まだ答えていない問い[^\n]*\n1\. 時期/);
+  // 何も選ばずに送ると、質問を下げる
+  await fetch(`${base}/api/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: 1, answers: [] }) });
+  s = await until(base, (s) => s.sessions[0].asks === null);
   await stop();
 });
 

@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Log } from "../src/log.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Sessions, claudeArgs, toolLine } from "../src/sessions.js";
 
 // 偽の起こし方：起こしたプロセスを覚える。writes は流し込んだ発言。answer(i) で i 番目のプロセスが一ターン答え、exit(i) で落ちる
@@ -30,7 +33,7 @@ function fakeSpawn() {
   return { spawn, procs, answer, tick };
 }
 // 流し込んだ文の、頭の一行（記号と名前）を除いた本文
-const body = (text) => text.replace(/^［dyve：[^\n]*］\n\n/, "");
+const body = (text) => text.replace(/^(［dyve：[^\n]*］\n)+\n/, "");
 const setup = ({ slots = 3, idle } = {}) => {
   const log = new Log(), f = fakeSpawn();
   const sessions = new Sessions({ log, spawn: f.spawn, room: "/room", slots, prompt: "P", ...(idle ? { idle } : {}) });
@@ -359,4 +362,36 @@ test("流し込むたびに、自分の記号と名前、ほかのセッショ�
   const head = procs[1].writes[0].split("\n")[0];
   assert.match(head, /このセッションは B「競合」/);
   assert.match(head, /ほかのセッション：A「料金」（最後：月 20 ドル 詳しくは…）/);
+});
+
+test("画面に出ている自分の質問を、ターンの頭に添える", async () => {
+  const { log, sessions, say, procs, answer } = setup();
+  const a = sessions.open("料金");
+  log.add("asks", { session: a, questions: [{ title: "案", options: [{ label: "甲" }, { label: "乙" }] }, { title: "時期", options: [{ label: "今月" }, { label: "来月" }] }] });
+  say("甲で", a);
+  assert.match(procs[0].writes[0], /^［dyve：このセッションは A「料金」。[^\n]*］\n［dyve：画面に出ているあなたの質問（まだ答えがない）：1\. 案（甲／乙）　2\. 時期（今月／来月）］\n\n甲で$/);
+  await answer(0);
+  log.add("asks", { session: a, questions: [] });
+  say("次", a);
+  assert.doesNotMatch(procs[0].writes[1], /画面に出ている/);
+});
+
+test("セッション.md を書き換えたら、動いているセッションにも次のターンの頭で新しい中身を渡す", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-user-"));
+  fs.writeFileSync(path.join(dir, "セッション.md"), "敬語で");
+  const log = new Log(), f = fakeSpawn();
+  const sessions = new Sessions({ log, spawn: f.spawn, room: "/room", prompt: "P", user: dir });
+  const say = (text, session) => { const r = log.add("say", { text }); log.add("route", { say: r.seq, session }); sessions.send(session, r.seq); };
+  const a = sessions.open("料金");
+  say("一つ目", a);
+  assert.doesNotMatch(f.procs[0].writes[0], /書き換わった/);
+  await f.answer(0);
+  fs.writeFileSync(path.join(dir, "セッション.md"), "常体で");
+  say("二つ目", a);
+  assert.match(f.procs[0].writes[1], /書き足し（用語\.md・セッション\.md）が書き換わった[^\n]*\n\n## 利用者からの指示\n\n常体で\n/);
+  assert.match(body(f.procs[0].writes[1]), /二つ目$/);
+  await f.answer(0);
+  say("三つ目", a);
+  assert.doesNotMatch(f.procs[0].writes[2], /書き換わった/);
+  assert.equal(f.procs.length, 1);
 });
