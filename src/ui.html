@@ -147,7 +147,9 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 #peek .bar { display: flex; align-items: baseline; gap: 10px; position: sticky; top: -14px; z-index: 1; margin: -14px -14px 12px; padding: 12px 14px 10px; background: var(--bg); border-bottom: 1px solid var(--line); }
 #peek .bar button { color: var(--sub); }
 #peek .bar button:hover { color: var(--ink); }
-#peek .bar [data-side] { flex: none; align-self: center; }
+#peek .bar { flex-wrap: wrap; row-gap: 6px; }
+#peek .bar .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#peek .bar [data-side] { flex: none; align-self: center; margin-left: auto; }
 #peek .bar [data-side][aria-pressed="true"] { color: var(--ink); }
 .body { display: grid; grid-template-columns: minmax(0, 860px) minmax(min(220px, var(--side, 300px)), var(--side, 300px)); gap: 16px; align-items: start; }
 .body.solo { grid-template-columns: minmax(0, 860px); }
@@ -158,8 +160,12 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 #peek .body { max-width: var(--w); margin-inline: auto; }
 #peek .bar { padding-inline: max(14px, calc((100% - var(--w)) / 2 + 14px)); }
 @media (max-width: 1100px) { .body { grid-template-columns: minmax(0, 1fr); } .side { position: static; order: -1; } .side > .split { display: none; } }
-/* 見出しの帯の右：情報の札（アイコンと短い名前） */
-.info { margin-left: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+/* 見出しの帯の二段め：情報の札（アイコンと短い名前） */
+/* 札が多くても見出しを狭めないよう、帯の二段めに一行で並べる（はみ出したら横に送る） */
+.info { order: 1; flex: 1 0 100%; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); }
+.info::-webkit-scrollbar { display: none; }
+.info a { flex: none; }
+#peek:has(.bar .info) .side { top: 84px; }
 .info a { display: inline-flex; align-items: center; gap: 4px; max-width: 180px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink); font-size: 12px; text-decoration: none; }
 .info a:hover { border-color: var(--sub); }
 .info a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
