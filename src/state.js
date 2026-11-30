@@ -1,6 +1,8 @@
 // 状態：記録を頭から一件ずつ当てて作る。データに持つのは記録だけで、状態はいつも作り直せる
-//   say   { id, text, peek, to, images }   人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
-//   route { say, session | null, error, fair, ref, from, quote } 届け先（null はどこにも届けない）。もう届け先がある発言なら、人が付け替えた
+//   say   { id, text, peek, to, images, of } 人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
+//                                          of は、係が分けて届けた発言の写し（元の発言の id）。チャットには元の発言の下に並ぶ
+//   route { say, session | null, error, fair, ref, from, quote, part } 届け先（null はどこにも届けない）。もう届け先がある発言なら、人が付け替えた
+//                                          part は、分けて届けたとき、その先が受け持つところ（係が付けた短い名前）
 //                                          ref・from・quote は発言の「それ」が指すもの（前の発言の id、セッションとそのときの最後の答え）
 //   fold  { session, on }                  人がカードを畳んだ（on）・広げた
 //   cancel { say }                         人が発言を取り消した
@@ -84,11 +86,12 @@ export const KINDS = {
   say: (b) => {
     const images = (Array.isArray(b.images) ? b.images : []).filter((n) => IMAGE_NAME.test(n)).slice(0, 10);
     const text = String(b.text ?? "").trim() || (images.length ? "（画像）" : "");
-    return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}) };
+    return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}), ...(Number.isInteger(b.of) ? { of: b.of } : {}) };
   },
   route: (b) => ({ say: need(b.say, "発言"), session: b.session ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.fair ? { fair: String(b.fair).trim() } : {}),
     ...(Array.isArray(b.ref) && b.ref.length ? { ref: b.ref.filter(Number.isInteger) } : {}),
-    ...(Number.isInteger(b.from) && b.quote ? { from: b.from, quote: String(b.quote) } : {}) }),
+    ...(Number.isInteger(b.from) && b.quote ? { from: b.from, quote: String(b.quote) } : {}),
+    ...(b.part ? { part: String(b.part).trim() } : {}) }),
   quota: (b) => {
     const n = (v) => (Number.isFinite(v) ? v : null);
     return { five: n(b.five), fiveAt: n(b.fiveAt), week: n(b.week), weekAt: n(b.weekAt), status: String(b.status ?? "allowed") };
@@ -156,9 +159,10 @@ export function step(state, r) {
   };
   switch (r.kind) {
     case "say": {
-      const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}) };
+      const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}), ...(r.of != null ? { of: r.of } : {}) };
       state.said.push(s);
-      state.chat.push({ say: s.id });
+      // 分けて届けた写しは、チャットでは元の発言の下に並べる
+      if (r.of == null) state.chat.push({ say: s.id });
       state.undo = null;
       break;
     }
@@ -174,6 +178,7 @@ export function step(state, r) {
       // 「それ」が指すもの。人が付け替えたとき（ref も from もない route）は、前のものを残す
       if (r.ref) s.ref = r.ref;
       if (r.from != null) Object.assign(s, { from: r.from, quote: r.quote });
+      if (r.part) s.part = r.part;
       if (old != null && old !== s.session) orphan(old);
       break;
     }

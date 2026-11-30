@@ -162,17 +162,33 @@ export class Kakari {
     for (const p of ask) {
       // 聞いているあいだに人が届け先を決めたり、取り消したりしたものは触らない
       if (p.session !== undefined || p.canceled) continue;
-      const d = r.json.says.find((s) => s.id === p.id) ?? { to: "new" };
-      const to = String(d.to ?? "new").trim();
-      // 清書は、清書する設定のときだけ受け取る
-      const fair = state.settings?.fair && typeof d.text === "string" && d.text.trim() ? d.text.trim() : null;
-      if (to === "none") { this.log.add("route", { say: p.id, session: null, fair }); continue; }
-      const x = shown(state).find((y) => y.sym === to);
-      // 知らない記号や形の崩れは、新しく起こすほうに倒す（落とさない）
-      const name = clip(oneLine(d.name) || oneLine(fair ?? p.text), 20);
-      if (!x && !made.has(name)) made.set(name, this.sessions.open(name));
-      const target = x ? x.id : made.get(name);
-      this.deliver(p.id, target, fair, pointed(this.log.state, p, d, target));
+      const ds = r.json.says.filter((s) => s.id === p.id);
+      if (!ds.length) ds.push({ to: "new" });
+      // 清書は、清書する設定のときだけ受け取る（分けたときも文は一つ）
+      const fairOf = (d) => (state.settings?.fair && typeof d.text === "string" && d.text.trim() ? d.text.trim() : null);
+      const fair = ds.map(fairOf).find(Boolean) ?? null;
+      if (ds.every((d) => String(d.to ?? "new").trim() === "none")) { this.log.add("route", { say: p.id, session: null, fair }); continue; }
+      // 届け先ごとに一つ。none と、同じ先へのものは一つにまとめる
+      const targets = [];
+      for (const d of ds) {
+        const t = String(d.to ?? "new").trim();
+        if (t === "none") continue;
+        const x = shown(state).find((y) => y.sym === t);
+        // 知らない記号や形の崩れは、新しく起こすほうに倒す（落とさない）
+        const name = clip(oneLine(d.name) || oneLine(fair ?? p.text), 20);
+        if (!x && !made.has(name)) made.set(name, this.sessions.open(name));
+        const target = x ? x.id : made.get(name);
+        if (!targets.some((u) => u.target === target)) targets.push({ target, d, part: oneLine(d.name) ? clip(oneLine(d.name), 20) : x?.name ?? name });
+      }
+      const split = targets.length > 1;
+      // 二つめからは写しの発言を作る（届け先・取り消し・巻き戻しを、届け先ごとに持てるように）
+      // 届けた先がほかの受け持ちを知れるように、先に全部の届け先を書いてから渡す
+      const sent = targets.map(({ target, d, part }, i) => {
+        const say = i === 0 ? p.id : this.log.add("say", { text: p.text, peek: p.peek, of: p.id, ...(p.images ? { images: p.images } : {}) }).seq;
+        this.log.add("route", { say, session: target, fair, ...pointed(this.log.state, p, d, target), ...(split ? { part } : {}) });
+        return [target, say];
+      });
+      for (const [target, say] of sent) this.sessions.send(target, say);
     }
   }
 

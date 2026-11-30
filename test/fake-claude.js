@@ -2,6 +2,7 @@
 // Claude Code のふりをする小さなスクリプト。外につながず、決まった返事を返す（serve --claude にこれを渡して、通しで確かめる）
 //   --version：版を出す
 //   --json-schema：係。発言ごとに届け先を返す（「独り言」「うーん」で始まれば none、「続き」を含めば最後のセッション、ほかは new）。
+//     「／」を含めば、区切りごとに new で分ける
 //     「新規…それ」は new で、直前の発言を ref に（「A の答え」を含めば A を from に）
 //   それ以外：セッション。発言は標準入力に stream-json で届く（下の session を見る）。答えには uuid を付ける。
 //     --resume-session-at で起きたら、最初の答えに「（<ID> から）」と付ける。--replay-user-messages なら、渡された発言を ID 付きで返す
@@ -41,6 +42,7 @@ async function kakari() {
       const from = text.match(/([A-Z]+) の答え/)?.[1];
       says.push({ id, to: "new", name: "それ", ...(prev && !from ? { ref: [prev] } : {}), ...(from ? { from } : {}) });
     }
+    else if (text.includes("／")) for (const part of text.split("／")) says.push({ id, to: "new", name: part.trim().slice(0, 10) });
     else says.push({ id, to: "new", name: text.slice(0, 10) });
   }
   await sleep(Number(process.env.FAKE_KAKARI_MS ?? 10));

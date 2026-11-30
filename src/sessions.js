@@ -123,19 +123,23 @@ export function toolLine(name, input = {}) {
   return clip(oneLine(`${name} ${typeof arg === "string" ? arg : ""}`), 120);
 }
 
-// 発言の文（清書したものがあればそれ）。「それ」が指すものがあれば、元の文のまま添える
+// 発言の文（清書したものがあれば）。「それ」が指すものがあれば元の文のまま添え、分けて届けたなら受け持つところを添える
 export function withPointed(state, q) {
   if (!q) return "";
   const text = q.fair ?? q.text;
   const refs = (q.ref ?? []).map((id) => state.said.find((r) => r.id === id)).filter((r) => r && !r.canceled);
   const from = q.quote ? state.sessions.find((x) => x.id === q.from) : null;
-  if (!refs.length && !from) return text;
-  return [
-    text, "",
-    "［dyve：この発言が指しているもの（人の言葉と、ほかのセッションの答えをそのまま写したもの）］",
+  const root = q.of ?? q.id;
+  const others = q.part ? state.said.filter((r) => r.id !== q.id && (r.id === root || r.of === root) && !r.canceled && r.part && r.session != null)
+    .map((r) => state.sessions.find((x) => x.id === r.session)).filter(Boolean) : [];
+  const out = [text];
+  if (others.length) out.push("", `［dyve：この発言はいくつかの頼みを含むので、分けて届けた。あなたが受け持つのは「${q.part}」。ほかは ${others.map((x) => `${x.sym}「${x.name}」`).join("・")} が受け持つので、そちらには手を出さない］`);
+  if (refs.length || from) out.push(
+    "", "［dyve：この発言が指しているもの（人の言葉と、ほかのセッションの答えをそのまま写したもの）］",
     ...refs.map((r) => `人の前の発言：${r.fair ?? r.text}`),
     ...(from ? [`${from.sym}「${from.name}」の最後の答え：`, q.quote] : []),
-  ].join("\n");
+  );
+  return out.join("\n");
 }
 
 export class Sessions {

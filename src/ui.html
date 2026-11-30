@@ -673,7 +673,9 @@ function renderChat() {
     if (c.say != null) {
       const s = said.get(c.say);
       // 清書した文を出し、元の文は title に残す
-      return `<div class="say${s.canceled ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${actsOf(s)}</div>`;
+      // 係が分けて届けた写しは、届け先ごとに元の発言の下に並べる（それぞれ付け替え・取り消しができる）
+      const copies = state.said.filter((r) => r.of === s.id);
+      return `<div class="say${s.canceled && copies.every((r) => r.canceled) ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${[s, ...copies].map(actsOf).join("")}</div>`;
     }
     const x = ses(c.reply);
     return `<button class="ret${c.error ? " fail" : ""}" data-go="${x.id}"><span class="rs">${esc(x.sym)}</span>${inline(headOf(c.text))}</button>`;

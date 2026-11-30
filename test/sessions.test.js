@@ -229,6 +229,20 @@ test("指しているものがあれば、元の文のまま添えて渡す。�
   assert.deepEqual(log.state.said.find((q) => q.id === s).ref, [p]);
 });
 
+test("分けて届けた発言は、受け持つところとほかの受け持ちを添えて渡す。取り消した先は外す", () => {
+  const { log, sessions, procs } = setup();
+  const a = sessions.open("料金"), b = sessions.open("Slack"), c = sessions.open("仕様");
+  const s = log.add("say", { text: "料金と Slack と仕様" }).seq;
+  const t = log.add("say", { text: "料金と Slack と仕様", of: s }).seq;
+  const u = log.add("say", { text: "料金と Slack と仕様", of: s }).seq;
+  log.add("route", { say: s, session: a, part: "料金" });
+  log.add("route", { say: t, session: b, part: "Slack" });
+  log.add("route", { say: u, session: c, part: "仕様" });
+  log.add("cancel", { say: u });
+  sessions.send(a, s);
+  assert.equal(body(procs[0].writes[0]), "料金と Slack と仕様\n\n［dyve：この発言はいくつかの頼みを含むので、分けて届けた。あなたが受け持つのは「料金」。ほかは B「Slack」 が受け持つので、そちらには手を出さない］");
+});
+
 // 偽のターン：渡した発言が ID 付きで返り、答えに ID が付く
 const turnOf = (procs) => (i, uuid, text, prompt = null) => {
   procs[i].emit({ type: "system", subtype: "init", session_id: "c0" });
