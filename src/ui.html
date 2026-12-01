@@ -157,13 +157,10 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 /* 二枚分のときは横に二つに分ける：左に答え、右に一枚分の幅の質問（質問を横に引き伸ばさない）。左は質問の高さに合わせてスクロール */
 .card.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 14px; row-gap: 6px; }
 .card.pair > .head { grid-column: 1; grid-row: 1; }
-/* カードは一覧の見えている高さぎりぎりまで縦に伸ばし（高さは fitPairs が決める）、右の質問をカードの下端まで広げる。
-   質問の中身が長ければ質問の中で、左の答えはカードの高さの中でスクロール。質問を小さくしているときは伸ばさない */
-.card.pair > .last, .card.pair > .steps { grid-column: 1; grid-row: 2; contain: size; min-height: 3lh; overflow-y: auto; }
-#cards.big .card.pair:has(> .asks.small) > .last, #cards.big .card.pair:has(> .asks.small) > .steps { min-height: calc(var(--lines, 4) * 1lh); }
-.card.pair > .asks { grid-column: 2; grid-row: 1 / span 2; margin-top: 0; align-self: stretch; display: flex; flex-direction: column; min-height: 0; }
-.card.pair > .asks .q { flex: 1; min-height: 0; overflow-y: auto; }
-.card.pair > .asks.small { align-self: start; }
+/* 左の答えは、中身に合わせて縦に伸び、一覧の見えている高さまで広がる（それより長ければスクロール。上限は fitPairs が決める） */
+.card.pair > .last, .card.pair > .steps { grid-column: 1; grid-row: 2; min-height: 3lh; overflow-y: auto; }
+#cards.big .card.pair > .last, #cards.big .card.pair > .steps { min-height: calc(var(--lines, 4) * 1lh); }
+.card.pair > .asks { grid-column: 2; grid-row: 1 / span 2; margin-top: 0; align-self: start; }
 .turns .note { color: var(--sub); font-size: 12px; }
 /* 大きいカードは、動いているあいだも答えが届いたあとと同じ高さを保つ（中身が一行でも縮めない。質問が出ているカードは質問の分だけ） */
 #cards.big .card:not(.asking) > .steps { min-height: calc(var(--lines, 4) * 1lh); }
@@ -917,11 +914,14 @@ function renderCards() {
   for (const [id, top] of scrolled) { const e = el.querySelector(`.card[data-go="${id}"] > .last`); if (e) e.scrollTop = top; }
 }
 
-// 質問が出ている二枚分のカードは、一覧の見えている高さぎりぎりまで縦に伸ばす（質問のパネルがその下端まで広がる）。質問を小さくしているときは伸ばさない
+// 質問が出ている二枚分のカードの左の答えは、一覧の見えている高さぎりぎりまで縦に広げてよい（カードが画面からはみ出さない高さ）
 function fitPairs() {
   const main = $("main"), pad = parseFloat(getComputedStyle(main).paddingTop) + parseFloat(getComputedStyle(main).paddingBottom);
   for (const card of document.querySelectorAll("#cards .card.pair")) {
-    card.style.height = card.querySelector(":scope > .asks.small") ? "" : `${Math.max(main.clientHeight - pad, 240)}px`;
+    const body = card.querySelector(":scope > .last, :scope > .steps");
+    if (!body) continue;
+    const over = body.getBoundingClientRect().top - card.getBoundingClientRect().top + parseFloat(getComputedStyle(card).paddingBottom) + 2;
+    body.style.maxHeight = `${Math.max(main.clientHeight - pad - over, 60)}px`;
   }
 }
 

@@ -194,8 +194,7 @@ test("カード：大きいカードの答えはスクロールして読め、�
   assert.match(html, /\.card\.pair > \.asks \{ grid-column: 2;/);
   assert.match(script, /asking\(x\) && wide > 1 \? " pair" : ""/);
   assert.match(script, /for \(const \[id, top\] of scrolled\)/);
-  // 質問のカードは一覧の見えている高さまで伸ばし、質問をその下端まで広げる（画面の大きさが変われば合わせ直す）
-  assert.match(html, /\.card\.pair > \.asks \{[^}]*align-self: stretch/);
+  // 左の答えは、一覧の見えている高さまで伸ばす（画面の大きさが変われば合わせ直す）
   assert.match(script, /^function fitPairs\(\) \{/m);
   assert.match(script, /addEventListener\("resize", \(\) => \{[^\n]*fitPairs\(\)/);
 });
