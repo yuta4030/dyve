@@ -127,6 +127,16 @@ test("マークダウン：塊", () => {
   assert.equal(md("> 引用\n\n---"), "<blockquote><p>引用</p></blockquote><hr>");
 });
 
+test("マークダウン：入れ子の箇条書き", () => {
+  const { md } = mdOf();
+  // 字下げが深い行は、すぐ上の項目の中に入る。浅くなれば戻る
+  assert.equal(md("- a\n  - a1\n    - a1x\n  - a2\n- b"), "<ul><li>a<ul><li>a1<ul><li>a1x</li></ul></li><li>a2</li></ul></li><li>b</li></ul>");
+  // 番号つきの下に箇条書き、タブの字下げ
+  assert.equal(md("1. 一\n\t- い\n2. 二"), "<ol><li>一<ul><li>い</li></ul></li><li>二</li></ol>");
+  // 項目の下の字下げた行は続き。空行をはさんでも、次が箇条書きなら同じ一覧
+  assert.equal(md("- a\n  続き\n\n- b\n\n本文"), "<ul><li>a<br>続き</li><li>b</li></ul><p>本文</p>");
+});
+
 test("シェルのコードの塊には実行のボタンを付け、押した結果をその下に出す", () => {
   const { md, runs } = mdOf();
   assert.match(md("```sh\nls -la\n```"), /data-run/);

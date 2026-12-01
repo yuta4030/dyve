@@ -231,6 +231,7 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .md h3, .md h4, .md h5, .md h6 { margin: .9em 0 .4em; font-size: 1em; }
 .md h3 { font-size: 1.12em; }
 .md ul, .md ol { padding-left: 1.4em; }
+.md li > ul, .md li > ol { margin: .15em 0 0; }
 .md code { font: .92em ui-monospace, Menlo, monospace; background: var(--soft); padding: 1px 4px; border-radius: 4px; }
 .md pre { background: var(--soft); padding: 8px 10px; border-radius: 6px; overflow-x: auto; }
 .turns .ai { position: relative; }
@@ -470,6 +471,31 @@ function md(src) {
   const LIST = /^\s*([-*+]|\d+[.)])\s+/;
   const START = /^(```|#{1,6}\s|>|\s*\||\s*([-*+]|\d+[.)])\s)/;
   const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  // 箇条書き：字下げが深い行は、すぐ上の項目の中の箇条書きにする。項目の下の字下げた行は続き。空行をはさんでも、次が箇条書きなら続ける
+  const indent = (t) => t.match(/^\s*/)[0].replace(/\t/g, "    ").length;
+  const kind = (t) => (/^\s*\d/.test(t) ? "ol" : "ul");
+  const list = (i) => {
+    const base = indent(lines[i]), tag = kind(lines[i]), items = [];
+    while (i < lines.length) {
+      const t = lines[i];
+      if (!t.trim()) {
+        let j = i + 1;
+        while (j < lines.length && !lines[j].trim()) j++;
+        if (j < lines.length && LIST.test(lines[j]) && indent(lines[j]) >= base && items.length) { i = j; continue; }
+        break;
+      }
+      const d = indent(t);
+      if (LIST.test(t) && d <= base) {
+        if (d < base || kind(t) !== tag) break;
+        items.push({ text: inline(t.replace(LIST, "")), kids: "" });
+        i++;
+      } else if (d > base && items.length) {
+        if (LIST.test(t)) { let html; [html, i] = list(i); items.at(-1).kids += html; }
+        else { items.at(-1).text += `<br>${inline(t.trim())}`; i++; }
+      } else break;
+    }
+    return [`<${tag}>${items.map((it) => `<li>${it.text}${it.kids}</li>`).join("")}</${tag}>`, i];
+  };
   const out = [];
   for (let i = 0; i < lines.length;) {
     const l = lines[i];
@@ -487,9 +513,9 @@ function md(src) {
       out.push("<hr>");
       i++;
     } else if (LIST.test(l)) {
-      const tag = /^\s*\d/.test(l) ? "ol" : "ul", items = [];
-      while (i < lines.length && LIST.test(lines[i])) items.push(lines[i++].replace(LIST, ""));
-      out.push(`<${tag}>${items.map((t) => `<li>${inline(t)}</li>`).join("")}</${tag}>`);
+      let html;
+      [html, i] = list(i);
+      out.push(html);
     } else if (/^\s*\|/.test(l) && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1] ?? "")) {
       const head = cells(l), rows = [];
       for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) rows.push(cells(lines[i]));
