@@ -24,7 +24,8 @@ export function tempName(text) {
 // 道具は絞らない。人に聞かずに進め、危ない操作だけを Claude Code の判定（auto）が止める
 // mcp：dyve が貸す道具の口の URL（あれば --mcp-config で足し、その道具だけは聞かずに使えるようにする）
 // resumeAt：巻き戻したとき、その答えまでで会話を切り、枝分かれさせて続ける
-export function claudeArgs({ prompt, resume = null, resumeAt = null, model = null, mcp = null }) {
+// effort：考える深さ（渡さなければ Claude Code の設定のまま）
+export function claudeArgs({ prompt, resume = null, resumeAt = null, model = null, effort = null, mcp = null }) {
   return [
     "-p",
     "--input-format", "stream-json",
@@ -36,6 +37,7 @@ export function claudeArgs({ prompt, resume = null, resumeAt = null, model = nul
     ...(resume && resumeAt ? ["--resume-session-at", resumeAt, "--fork-session"] : []),
     "--append-system-prompt", prompt,
     ...(model ? ["--model", model] : []),
+    ...(effort ? ["--effort", effort] : []),
     "--permission-mode", "auto",
     ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__state", "mcp__dyve__done", "mcp__dyve__name"] : []),
   ];
@@ -153,8 +155,8 @@ export class Sessions {
   // user：利用者の書き足し（用語.md とセッション.md）を置くフォルダ。起こすたびに読み、ターンごとにも読み直す
   // mcpUrl(session)：そのセッションに貸す道具の口の URL（サーバーが待ちはじめてから決まる）
   // restore(job)：ファイルを戻す（claudeRestore と同じ形）
-  constructor({ log, spawn, room, model = null, slots = 3, prompt = null, idle = IDLE, user = null, mcpUrl = null, restore = null, images = null }) {
-    Object.assign(this, { log, spawn, room, model, slots, idle, user, mcpUrl, restore, images });
+  constructor({ log, spawn, room, model = null, effort = null, slots = 3, prompt = null, idle = IDLE, user = null, mcpUrl = null, restore = null, images = null }) {
+    Object.assign(this, { log, spawn, room, model, effort, slots, idle, user, mcpUrl, restore, images });
     this.prompt = prompt ?? fs.readFileSync(PROMPT, "utf8").trim();
     this.pending = new Map(); // セッション -> 空きを待っている発言（動いているセッションが slots に達しているとき）
     this.procs = new Map(); // セッション -> 起きている Claude Code { h, busy, says（いまのターンで渡した発言）, stopped, quiet, timer }
@@ -311,7 +313,7 @@ export class Sessions {
     };
     // 起きたときに読んだ書き足し（ターンごとに読み直して、変わっていたら知らせる）
     p.userNote = userPart(this.user, "セッション");
-    p.h = this.spawn({ args: claudeArgs({ prompt: withUser(this.prompt, this.user, "セッション"), resume: x.claude, resumeAt: x.resumeAt, model: this.model, mcp: this.mcpUrl?.(session) ?? null }), cwd: x.room ?? this.room }, emit);
+    p.h = this.spawn({ args: claudeArgs({ prompt: withUser(this.prompt, this.user, "セッション"), resume: x.claude, resumeAt: x.resumeAt, model: this.model, effort: this.effort, mcp: this.mcpUrl?.(session) ?? null }), cwd: x.room ?? this.room }, emit);
     this.procs.set(session, p);
     p.h.done.then(({ code, stderr }) => {
       clearTimeout(p.timer);

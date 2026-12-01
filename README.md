@@ -76,6 +76,7 @@ Claude Code に設定してあるほかの MCP（Slack など）は、そのま�
 |---|---|
 | `--room DIR` | これから起こすセッションの場所（既定：前に画面で選んだ場所。なければいまの場所）。画面でも変えられる |
 | `--model NAME` | セッションのモデル（既定：Claude Code の既定） |
+| `--effort LEVEL` | セッションの考える深さ（`low`・`medium`・`high`・`xhigh`・`max`。既定：Claude Code の設定のまま） |
 | `--kakari NAME` | 係のモデル（既定：`haiku`） |
 | `--kakari-hard NAME` | 係が迷ったときだけ聞き直すモデル（既定：`sonnet`。`none` で聞き直さない） |
 | `--kakari-tools LIST` | 係に持たせる読む道具（Claude Code の `--tools` の形。既定：`Read,Grep,Glob`。`""` で持たせない）。係はこのほかに dyve の `session`・`ask` を持ち、ほかの道具は聞かずに断られる |

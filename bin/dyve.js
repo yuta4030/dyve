@@ -20,6 +20,7 @@ const USAGE = `使い方:
   --data FILE     記録（既定：~/.dyve/record.jsonl）
   --room DIR      セッションが起きる場所（既定：前に画面で選んだ場所。なければいまの場所）
   --model NAME    セッションのモデル（既定：Claude Code の既定）
+  --effort LEVEL  セッションの考える深さ（low・medium・high・xhigh・max。既定：Claude Code の設定のまま）
   --kakari NAME   係のモデル（既定：haiku）
   --kakari-hard NAME  係が迷ったときだけ聞き直すモデル（既定：sonnet。none で聞き直さない）
   --kakari-tools LIST 係に持たせる読む道具（Claude Code の --tools の形。既定：Read,Grep,Glob。"" で持たせない）
@@ -43,6 +44,7 @@ try {
       data: { type: "string", default: path.join(HOME, "record.jsonl") },
       room: { type: "string" },
       model: { type: "string" },
+      effort: { type: "string" },
       kakari: { type: "string", default: "haiku" },
       "kakari-hard": { type: "string", default: "sonnet" },
       "kakari-tools": { type: "string", default: KAKARI_TOOLS },
@@ -96,7 +98,7 @@ for (const x of log.state.sessions) if (x.agents?.length) log.add("agents", { se
 const place = path.dirname(file);
 // セッションに貸す道具の口の鍵（起動ごと）。口の URL はサーバーが待ちはじめてから決まる
 const mcpKey = crypto.randomBytes(16).toString("hex");
-const sessions = new Sessions({ log, room, model: v.model ?? null, slots, spawn: claudeSpawn(claude), restore: claudeRestore(claude), user: place, images: path.join(place, "images") });
+const sessions = new Sessions({ log, room, model: v.model ?? null, effort: v.effort ?? null, slots, spawn: claudeSpawn(claude), restore: claudeRestore(claude), user: place, images: path.join(place, "images") });
 // 係は読む道具と、dyve の session・ask だけを持つ。起きる場所は記録の隣の空のディレクトリ（リポジトリの CLAUDE.md などを読まないように）。
 // セッションが起きる場所は --add-dir で読めるようにする
 const kakariDir = path.join(path.dirname(file), "kakari");

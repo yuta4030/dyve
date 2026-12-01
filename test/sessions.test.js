@@ -52,6 +52,9 @@ test("起こしっぱなしで発言を流し込む形。道具を絞らず、�
   const b = claudeArgs({ prompt: "P", resume: "c1", model: "sonnet" });
   assert.equal(b[b.indexOf("--resume") + 1], "c1");
   assert.equal(b[b.indexOf("--model") + 1], "sonnet");
+  assert.ok(!a.includes("--effort"));
+  const e = claudeArgs({ prompt: "P", effort: "high" });
+  assert.equal(e[e.indexOf("--effort") + 1], "high");
   assert.ok(!b.includes("--resume-session-at"));
   // 巻き戻したあとは、その答えまでで切って枝分かれさせる
   const r = claudeArgs({ prompt: "P", resume: "c1", resumeAt: "m3" });
