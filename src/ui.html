@@ -157,7 +157,8 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 /* 二枚分のときは横に二つに分ける：左に答え、右に一枚分の幅の質問（質問を横に引き伸ばさない）。左は質問の高さに合わせてスクロール */
 .card.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 14px; row-gap: 6px; }
 .card.pair > .head { grid-column: 1; grid-row: 1; }
-.card.pair > .last, .card.pair > .steps { grid-column: 1; grid-row: 2; contain: size; min-height: 3lh; overflow-y: auto; }
+/* 左の答えは、中身に合わせて縦に伸び、一覧の見えている高さまで広がる（それより長ければスクロール。上限は fitPairs が決める） */
+.card.pair > .last, .card.pair > .steps { grid-column: 1; grid-row: 2; min-height: 3lh; overflow-y: auto; }
 #cards.big .card.pair > .last, #cards.big .card.pair > .steps { min-height: calc(var(--lines, 4) * 1lh); }
 .card.pair > .asks { grid-column: 2; grid-row: 1 / span 2; margin-top: 0; align-self: start; }
 .turns .note { color: var(--sub); font-size: 12px; }
@@ -909,7 +910,19 @@ function renderCards() {
       // 畳んだものは、一覧の下に小さな札で並べる
       (folded.length ? `<div class="shelf">${folded.map((x) => `<span class="tag${marked(x) ? " mark" : ""}" data-go="${x.id}" title="${esc(headOf(x.last))}"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${statusOf(x)}<button class="act icon" data-unfold="${x.id}" title="${esc(L.unfold)}" aria-label="${esc(L.unfold)}">${ICON.unfold}</button></span>`).join("")}</div>` : "")
     : `<div class="empty">${esc(L.emptyCards)}</div>`;
+  fitPairs();
   for (const [id, top] of scrolled) { const e = el.querySelector(`.card[data-go="${id}"] > .last`); if (e) e.scrollTop = top; }
+}
+
+// 質問が出ている二枚分のカードの左の答えは、一覧の見えている高さぎりぎりまで縦に広げてよい（カードが画面からはみ出さない高さ）
+function fitPairs() {
+  const main = $("main"), pad = parseFloat(getComputedStyle(main).paddingTop) + parseFloat(getComputedStyle(main).paddingBottom);
+  for (const card of document.querySelectorAll("#cards .card.pair")) {
+    const body = card.querySelector(":scope > .last, :scope > .steps");
+    if (!body) continue;
+    const over = body.getBoundingClientRect().top - card.getBoundingClientRect().top + parseFloat(getComputedStyle(card).paddingBottom) + 2;
+    body.style.maxHeight = `${Math.max(main.clientHeight - pad - over, 60)}px`;
+  }
 }
 
 // 質問への答え（送るまでは画面の中だけ）：セッション -> { seq（どの質問の束か）, at（いま見ている質問）, picked（質問 -> 選んだ名前）, small（小さくしているか） }
@@ -1297,7 +1310,7 @@ function hintGo(el) {
 document.addEventListener("keydown", (e) => { if (hints) hintKey(e); }, true);
 document.addEventListener("mousedown", () => { if (hints) hintsOff(); }, true);
 document.addEventListener("scroll", () => { if (hints) placeHints(); }, true);
-addEventListener("resize", () => { if (hints) placeHints(); });
+addEventListener("resize", () => { if (hints) placeHints(); fitPairs(); });
 
 // 上の帯：これから起こすセッションの場所と、履歴の口
 function renderRoom() {
