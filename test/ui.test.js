@@ -195,3 +195,15 @@ test("カード：大きいカードの答えはスクロールして読め、�
   assert.match(script, /asking\(x\) && wide > 1 \? " pair" : ""/);
   assert.match(script, /for \(const \[id, top\] of scrolled\)/);
 });
+
+test("カード：状態のアイコンはタイトルの左、計画の札はタイトルの右。札は全部済んでも残る", () => {
+  assert.match(script, /<div class="head">\$\{statusOf\(x\)\}<span class="sym">\$\{esc\(x\.sym\)\}<\/span>\$\{nameOf\(x\)\}\$\{planChip\(x\)\}/);
+  const planChip = fn("planChip");
+  globalThis.L = { planCount: "計画", planMark: { done: "v", doing: ">", plan: "-" } };
+  globalThis.ICON = { st: { done: "D", run: "R" } };
+  globalThis.esc = (s) => s;
+  assert.equal(planChip({ plan: [] }), "");
+  assert.match(planChip({ plan: [{ text: "a", status: "done" }, { text: "b", status: "done" }] }), /class="pc all"[^>]*>D<span>2\/2<\/span>/);
+  assert.match(planChip({ plan: [{ text: "a", status: "done" }, { text: "b", status: "doing" }] }), /title="計画\nv a\n> b"/);
+  delete globalThis.L; delete globalThis.ICON; delete globalThis.esc;
+});
