@@ -42,7 +42,7 @@ export function claudeArgs({ prompt, resume = null, resumeAt = null, model = nul
 }
 
 // 本物の起こし方：job { args, cwd } と、出来事（stream-json の一行ずつ）を受ける emit
-// 返すもの：{ done: Promise<{ code, stderr }>, write(content)（発言を一通流す。文か、文と画像の並び）, end()（閉じる）, kill() }
+// 返すもの：{ done: Promise<{ code, stderr }>, write(content)（発言を一通流す。文か、文と画像の並び）, control(id, request)（制御の頼みを一通流す。MCP をつなぎ直すなど）, end()（閉じる）, kill() }
 export function claudeSpawn(cmd = "claude") {
   return (job, emit) => {
     let child = null;
@@ -74,6 +74,7 @@ export function claudeSpawn(cmd = "claude") {
     return {
       done,
       write: (content) => child?.stdin.writable && child.stdin.write(JSON.stringify({ type: "user", message: { role: "user", content } }) + "\n"),
+      control: (id, request) => child?.stdin.writable && child.stdin.write(JSON.stringify({ type: "control_request", request_id: id, request }) + "\n"),
       end: () => child?.stdin.end(),
       kill: () => child?.kill("SIGTERM"),
     };
@@ -222,7 +223,7 @@ export class Sessions {
   wake(session) {
     const x = this.log.state.sessions.find((y) => y.id === session);
     // live：裏で動いているもの（サブエージェント・裏のシェルなど）。鍵は道具の呼び出しの ID か、タスクの ID
-    const p = { busy: false, says: [], sent: [], stopped: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map() };
+    const p = { busy: false, says: [], sent: [], stopped: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map(), ctrl: new Map() };
     const sync = () => {
       const now = [...p.live.values()], was = this.log.state.sessions.find((y) => y.id === session)?.agents ?? [];
       if (now.length !== was.length || now.some((n, i) => n !== was[i])) this.log.add("agents", { session, live: now });
@@ -285,10 +286,12 @@ export class Sessions {
         }
       }
       // 起きたときの MCP のつながり（どれがつながり、どれが落ちたか）。変わったときだけ記録に置く
-      if (ev.type === "system" && ev.subtype === "init" && Array.isArray(ev.mcp_servers)) {
-        const now = ev.mcp_servers.map((m) => ({ name: String(m?.name ?? ""), status: String(m?.status ?? "") })).filter((m) => m.name);
-        const was = this.log.state.sessions.find((y) => y.id === session)?.mcp;
-        if (JSON.stringify(now) !== JSON.stringify(was ?? null)) this.log.add("mcp", { session, servers: now });
+      if (ev.type === "system" && ev.subtype === "init" && Array.isArray(ev.mcp_servers)) this.noteMcp(session, ev.mcp_servers);
+      // 制御の頼み（MCP をつなぎ直すなど）への返事
+      if (ev.type === "control_response" && ev.response?.request_id) {
+        const cb = p.ctrl.get(ev.response.request_id);
+        p.ctrl.delete(ev.response.request_id);
+        cb?.(ev.response);
       }
       // 利用枠は、変わったときだけ記録に置く
       if (ev.type === "rate_limit_event") {
@@ -330,6 +333,38 @@ export class Sessions {
     // 裏でサブエージェントなどが動いているあいだは閉じない（閉じると止まる）
     p.timer = setTimeout(() => { if (!p.busy && !p.live.size) { p.quiet = true; p.h.end(); } }, this.idle);
     p.timer.unref?.();
+  }
+
+  // MCP のつながりを記録に置く（変わったときだけ）。servers は Claude Code の形（{ name, status, error }）
+  noteMcp(session, servers) {
+    const now = servers.map((m) => ({ name: String(m?.name ?? ""), status: String(m?.status ?? ""), ...(m?.error ? { error: String(m.error) } : {}) })).filter((m) => m.name);
+    const was = this.log.state.sessions.find((y) => y.id === session)?.mcp;
+    if (JSON.stringify(now) !== JSON.stringify(was ?? null)) this.log.add("mcp", { session, servers: now });
+  }
+
+  // 起きているプロセスに制御の頼みを流す。返事が来たら cb(response)
+  control(session, request, cb) {
+    const p = this.procs.get(session);
+    if (!p?.h.control) return false;
+    const id = `dyve-${(this.ctrlSeq = (this.ctrlSeq ?? 0) + 1)}`;
+    p.ctrl.set(id, cb);
+    p.h.control(id, request);
+    return true;
+  }
+
+  // MCP をつなぎ直す：一覧のセッションのうち、その MCP がつながっていないものに頼む
+  // 起きているプロセスには mcp_reconnect を流し、終わったら mcp_status で今のつながりを読み直す
+  // 眠っているセッションは、次に起きたときにつなぐ（later にしておく）。返すもの：{ ok, live（頼んだプロセスの数）, later }
+  mcpReconnect(name) {
+    let live = 0, later = 0;
+    const mark = (x, status) => this.log.add("mcp", { session: x.id, servers: x.mcp.map((m) => (m.name === name ? { name, status } : m)) });
+    for (const x of shown(this.log.state)) {
+      if (!x.mcp?.some((m) => m.name === name && m.status !== "connected")) continue;
+      const reread = () => this.control(x.id, { subtype: "mcp_status" }, (r) => { if (Array.isArray(r.response?.mcpServers)) this.noteMcp(x.id, r.response.mcpServers); });
+      if (this.control(x.id, { subtype: "mcp_reconnect", serverName: name }, reread)) { live++; mark(x, "pending"); }
+      else { later++; mark(x, "later"); }
+    }
+    return { ok: live + later > 0, live, later };
   }
 
   // いまそのセッションの裏で動いているもの（サブエージェントなど）の名前

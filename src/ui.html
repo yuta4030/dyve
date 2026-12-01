@@ -189,11 +189,15 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 #mcp.warn { color: var(--mark); }
 #mcp > b { font-size: 10px; font-weight: 600; }
 #mcp .tip { display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 5; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); box-shadow: 0 4px 16px rgba(0, 0, 0, .12); font-size: 12px; line-height: 1.8; white-space: nowrap; }
-#mcp:hover .tip { display: block; }
+#mcp:hover .tip, #mcp.open .tip { display: block; }
+#mcp .tip::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }
+#mcp .tip button.icon { width: 20px; height: 20px; margin-left: auto; }
+#mcp .tip .err { color: var(--sub); font-size: 11px; white-space: normal; max-width: 320px; padding-left: 18px; }
 #mcp .tip div { display: flex; align-items: center; gap: 5px; }
 #mcp .tip .connected svg { color: var(--wait); }
 #mcp .tip .failed svg { color: var(--fail); }
-#mcp .tip .needs-auth svg, #mcp .tip .pending svg { color: var(--mark); }
+#mcp .tip .needs-auth svg, #mcp .tip .pending svg, #mcp .tip .later svg { color: var(--mark); }
+#mcp .tip .pending > svg { animation: blink 1.2s infinite; }
 #mcp .tip .sub { color: var(--sub); }
 /* 右：決まったこと・まだのことの木 */
 .tree { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
@@ -329,7 +333,9 @@ const L = {
   kaskOpt: (effect) => (effect ? `係にこう答える：${effect}` : "係にこう答える"),
   kaskLeave: "答えずに係に任せる",
   tempName: "名前は仮（セッションが中身から付け直す）",
-  mcpState: { connected: "つながっている", failed: "つながらなかった", "needs-auth": "ログインが要る", pending: "つないでいるところ" },
+  mcpState: { connected: "つながっている", failed: "つながらなかった", "needs-auth": "ログインが要る", pending: "つないでいるところ", disabled: "切ってある", later: "次に起きたときにつなぐ" },
+  mcpRe: (name) => `${name} をつなぎ直す`,
+  mcpAuth: "ログインは、ターミナルで claude を起こして /mcp から。済んだらつなぎ直す",
   mcpHead: "MCP",
   mcpSyms: (syms) => `（${syms.join("・")}）`,
   mcpUsed: (n) => `${n} 回`,
@@ -664,6 +670,8 @@ const ICON = {
   best: svg('<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>'),
   // MCP：差し込みのプラグ
   plug: svg('<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>'),
+  // つなぎ直す：回る二本の矢印
+  reconnect: svg('<path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/>'),
   // 係の問い：吹き出しに？
   kask: svg('<path d="M4 5h16v11H9l-5 4z"/><path d="M10 9a2 2 0 1 1 2 2v1M12 14.5v.01"/>'),
   // 止める：四角
@@ -1009,22 +1017,28 @@ function saveLinks() {
 // タイトルの横の利用枠：使った割合。8 割を超えたら目立たせ、止められていたら赤
 // MCP：一覧のセッションの、いちばん新しいつながりをサーバーごとにまとめて、見出しにプラグ一つで出す
 // どれかのセッションでつながっていなければ、そのサーバーはつながっていないとし、そのセッションの記号を添える
+let mcpOpen = false; // プラグを押して吹き出しを開いたままにしている（画面の中だけ）
 function renderMcp() {
-  const el = $("#mcp"), rank = { failed: 0, "needs-auth": 1, pending: 2, connected: 3 };
+  const el = $("#mcp"), rank = { failed: 0, "needs-auth": 1, later: 2, pending: 2, connected: 3, disabled: 4 };
   const by = new Map();
   for (const x of state.sessions.filter((y) => !y.hidden && y.mcp?.length)) for (const m of x.mcp) {
-    const e = by.get(m.name) ?? { name: m.name, status: "connected", syms: [], uses: 0 };
+    const e = by.get(m.name) ?? { name: m.name, status: "connected", syms: [], uses: 0, error: null };
     if ((rank[m.status] ?? 2) < (rank[e.status] ?? 2)) e.status = m.status;
-    if (m.status !== "connected") e.syms.push(x.sym);
+    if (m.error) e.error = m.error;
+    if (m.status !== "connected" && m.status !== "disabled") e.syms.push(x.sym);
     e.uses += mcpUses(x, m.name);
     by.set(m.name, e);
   }
   const all = [...by.values()].sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || a.name.localeCompare(b.name));
   el.hidden = !all.length;
   if (el.hidden) return;
-  const bad = all.filter((m) => m.status !== "connected");
-  el.className = bad.some((m) => m.status === "failed") ? "failed" : bad.length ? "warn" : "";
-  const rows = all.map((m) => `<div class="${esc(m.status)}">${ICON.plug}<b>${esc(m.name)}</b><span class="sub">${esc(L.mcpState[m.status] ?? m.status)}${m.syms.length ? esc(L.mcpSyms(m.syms)) : ""}${m.uses ? ` · ${esc(L.mcpUsed(m.uses))}` : ""}</span></div>`);
+  const bad = all.filter((m) => m.status !== "connected" && m.status !== "disabled");
+  el.className = (bad.some((m) => m.status === "failed") ? "failed" : bad.length ? "warn" : "") + (mcpOpen ? " open" : "");
+  // つながっていないものには、つなぎ直すボタンを付ける（つないでいるところ・切ってあるものは除く）。理由があれば下に添える
+  const canRe = (m) => !["connected", "pending", "disabled"].includes(m.status);
+  const rows = all.map((m) => `<div class="${esc(m.status)}">${ICON.plug}<b>${esc(m.name)}</b><span class="sub">${esc(L.mcpState[m.status] ?? m.status)}${m.syms.length ? esc(L.mcpSyms(m.syms)) : ""}${m.uses ? ` · ${esc(L.mcpUsed(m.uses))}` : ""}</span>` +
+    (canRe(m) ? iconBtn(`data-mcp-re="${esc(m.name)}"`, ICON.reconnect, L.mcpRe(m.name)) : "") + `</div>` +
+    (m.status === "needs-auth" ? `<div class="err">${esc(L.mcpAuth)}</div>` : m.status === "failed" && m.error ? `<div class="err">${esc(m.error)}</div>` : ""));
   el.setAttribute("aria-label", bad.length ? L.mcpBad(bad.length) : L.mcpHead);
   el.innerHTML = `${ICON.plug}${bad.length ? `<b>${bad.length}</b>` : ""}<span class="tip"><span class="sub">${esc(L.mcpHead)}</span>${rows.join("")}</span>`;
 }
@@ -1302,6 +1316,10 @@ document.addEventListener("click", (e) => {
   const t = (sel) => e.target.closest(sel);
   if (dragged) return; // カードの境目を引いたあとの押下は、カードを開かない
   // カードの中のボタンは、カードを開くより先に見る
+  if (t("[data-mcp-re]")) return void post("/api/mcp/reconnect", { name: t("[data-mcp-re]").dataset.mcpRe });
+  // プラグを押すと、吹き出しを開いたままにする（もう一度押すか、ほかを押すと閉じる）
+  if (t("#mcp")) { mcpOpen = !mcpOpen; return renderMcp(); }
+  if (mcpOpen) { mcpOpen = false; renderMcp(); }
   if (t("[data-stop-quit]")) { stopping = null; return render(); }
   // 止める：裏でサブエージェントなどが動いていれば、止めずに名前が返る。その場で見せて、もう一度押したら止める（ダイアログは出さない）
   if (t("[data-stop]")) {

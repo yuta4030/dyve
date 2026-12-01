@@ -12,11 +12,12 @@ function fakeSpawn() {
   const spawn = (job, emit) => {
     let close;
     const done = new Promise((r) => (close = r));
-    const p = { job, emit, writes: [], killed: false, ended: false, exit: (r) => close(r) };
+    const p = { job, emit, writes: [], controls: [], killed: false, ended: false, exit: (r) => close(r) };
     procs.push(p);
     return {
       done,
       write: (text) => p.writes.push(text),
+      control: (id, request) => p.controls.push({ id, request }),
       end: () => { p.ended = true; close({ code: 0, stderr: "" }); },
       kill: () => { p.killed = true; close({ code: 143, stderr: "" }); },
     };
@@ -507,4 +508,31 @@ test("MCP のつながり：起きたときの一覧を記録に置く。変わ�
   init([{ name: "dyve", status: "connected" }, { name: "slack", status: "connected" }]);
   assert.equal(log.state.seq, n + 1);
   assert.deepEqual(log.state.sessions[0].mcp.map((m) => m.status), ["connected", "connected"]);
+});
+
+test("MCP をつなぎ直す：起きているプロセスには mcp_reconnect を流し、返事のあと mcp_status で読み直す。眠っているものは次に起きたときにつなぐ", async () => {
+  const { log, sessions, say, procs, answer } = setup({ idle: 5 });
+  const a = sessions.open("a"), b = sessions.open("b");
+  say("一つめ", a);
+  say("二つめ", b);
+  const servers = [{ name: "dyve", status: "connected" }, { name: "slack", status: "failed" }];
+  procs[0].emit({ type: "system", subtype: "init", session_id: "c0", mcp_servers: servers });
+  procs[1].emit({ type: "system", subtype: "init", session_id: "c1", mcp_servers: servers });
+  await answer(1);
+  // b はしばらく使わず閉じる
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(sessions.mcpReconnect("slack"), { ok: true, live: 1, later: 1 });
+  const st = (id) => log.state.sessions.find((x) => x.id === id).mcp.find((m) => m.name === "slack").status;
+  assert.equal(st(a), "pending");
+  assert.equal(st(b), "later");
+  const [re] = procs[0].controls;
+  assert.deepEqual(re.request, { subtype: "mcp_reconnect", serverName: "slack" });
+  procs[0].emit({ type: "control_response", response: { subtype: "success", request_id: re.id } });
+  const status = procs[0].controls[1];
+  assert.deepEqual(status.request, { subtype: "mcp_status" });
+  procs[0].emit({ type: "control_response", response: { subtype: "success", request_id: status.id, response: { mcpServers: [{ name: "dyve", status: "connected" }, { name: "slack", status: "failed", error: "401" }] } } });
+  assert.equal(st(a), "failed");
+  assert.equal(log.state.sessions.find((x) => x.id === a).mcp[1].error, "401");
+  // つながっていないものがなければ、何もしない
+  assert.equal(sessions.mcpReconnect("dyve").ok, false);
 });

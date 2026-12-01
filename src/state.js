@@ -16,7 +16,8 @@
 //   kanswer { say, answer }                人が係の問いに答えた（空ならおまかせ）。係がその答えを添えて読み直す
 //   agents { session, live }               セッションの中で裏で動いているもの（サブエージェントなど）の名前。変わったときだけ
 //   name  { session, name }                セッションが dyve の道具（name）で自分の名前を付けた
-//   mcp   { session, servers }             セッションが起きたときの MCP のつながり（{ name, status }。status は connected・failed・needs-auth・pending など）。変わったときだけ
+//   mcp   { session, servers }             セッションが起きたときの MCP のつながり（{ name, status, error }。status は connected・failed・needs-auth・pending・disabled と、
+//                                          dyve が置く later（眠っているので、次に起きたときにつなぐ））。変わったときだけ
 //   tree  { session, groups }              セッションが dyve の道具（state）で書いた、決まったこと・まだのことの木
 //   done  { session }                      セッションが dyve の道具（done）で、頼まれたことを終えたと言った。そのターンが終わると「終了」
 //   open  { session, name, room, temp }    新しいセッション（room はそのセッションが起きる場所。temp は名前が仮：発言の頭から付けた）
@@ -113,7 +114,7 @@ export const KINDS = {
   open: (b) => ({ session: need(b.session, "セッション"), name: String(b.name ?? "").trim() || "頼まれたこと", ...(b.room ? { room: String(b.room) } : {}), ...(b.temp ? { temp: true } : {}) }),
   name: (b) => ({ session: need(b.session, "セッション"), name: need(String(b.name ?? "").trim().slice(0, 30), "名前") }),
   mcp: (b) => ({ session: need(b.session, "セッション"), servers: (Array.isArray(b.servers) ? b.servers : []).slice(0, 40)
-    .map((m) => ({ name: String(m?.name ?? "").slice(0, 60), status: String(m?.status ?? "").slice(0, 30) })).filter((m) => m.name) }),
+    .map((m) => ({ name: String(m?.name ?? "").slice(0, 60), status: String(m?.status ?? "").slice(0, 30), ...(m?.error ? { error: String(m.error).slice(0, 300) } : {}) })).filter((m) => m.name) }),
   agents: (b) => ({ session: need(b.session, "セッション"), live: (Array.isArray(b.live) ? b.live : []).map(String) }),
   kask: (b) => ({ say: need(b.say, "発言"), title: need(String(b.title ?? "").trim(), "問い"), why: String(b.why ?? ""),
     options: need(Array.isArray(b.options) && b.options.length ? b.options : null, "選択肢") }),
