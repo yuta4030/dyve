@@ -7,10 +7,10 @@
 Node 20 以上と、入れてログインした [Claude Code](https://docs.claude.com/en/docs/claude-code/setup)（`claude`）が要る。依存はない。
 
 ```sh
-npm i -g github:yuta4030/dyve#v0.18.1     # 版はタグで固定する
+npm i -g github:yuta4030/dyve#v0.19.0     # 版はタグで固定する
 ```
 
-入れずに試すだけなら `npx github:yuta4030/dyve#v0.18.1 serve`。
+入れずに試すだけなら `npx github:yuta4030/dyve#v0.19.0 serve`。
 
 ## 立てる
 
@@ -77,6 +77,8 @@ Claude Code に設定してあるほかの MCP（Slack など）は、そのま�
 | `--room DIR` | これから起こすセッションの場所（既定：前に画面で選んだ場所。なければいまの場所）。画面でも変えられる |
 | `--model NAME` | セッションのモデル（既定：Claude Code の既定） |
 | `--kakari NAME` | 係のモデル（既定：`haiku`） |
+| `--kakari-hard NAME` | 係が迷ったときだけ聞き直すモデル（既定：`sonnet`。`none` で聞き直さない） |
+| `--kakari-tools LIST` | 係に持たせる読む道具（Claude Code の `--tools` の形。既定：`Read,Grep,Glob`。`""` で持たせない）。係はこのほかに dyve の `session`・`ask` を持ち、ほかの道具は聞かずに断られる |
 | `--slots N` | 同時に答えていられるセッションの数（既定：3）。答えている途中のセッションへの言い直しは、空きを待たずに差し込まれる |
 | `--data FILE` | 記録（既定：`~/.dyve/record.jsonl`） |
 | `--port N` | 待つポート（既定：4750） |

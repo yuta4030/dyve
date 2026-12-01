@@ -4,7 +4,7 @@ import { Log } from "../src/log.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Sessions, claudeArgs, toolLine } from "../src/sessions.js";
+import { Sessions, claudeArgs, toolLine, tempName } from "../src/sessions.js";
 
 // 偽の起こし方：起こしたプロセスを覚える。writes は流し込んだ発言。answer(i) で i 番目のプロセスが一ターン答え、exit(i) で落ちる
 function fakeSpawn() {
@@ -59,7 +59,7 @@ test("起こしっぱなしで発言を流し込む形。道具を絞らず、�
   // dyve の道具の口を足すときは、その道具だけ聞かずに使える
   const c = claudeArgs({ prompt: "P", mcp: "http://127.0.0.1:1/mcp/k/3" });
   assert.deepEqual(JSON.parse(c[c.indexOf("--mcp-config") + 1]), { mcpServers: { dyve: { type: "http", url: "http://127.0.0.1:1/mcp/k/3" } } });
-  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__state", "mcp__dyve__done"]);
+  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__state", "mcp__dyve__done", "mcp__dyve__name"]);
 });
 
 test("一ターン：出来事を記録し、結果で待ちになる。中で呼ばれたものは出さない。プロセスは起きたまま", async () => {
@@ -148,7 +148,7 @@ test("止める：答えている途中を止め、空きを待っていた発�
   const { log, sessions, say, procs, tick } = setup();
   const id = sessions.open("料金");
   say("料金を調べて", id);
-  assert.ok(sessions.stop(id));
+  assert.ok(sessions.stop(id).ok);
   await tick();
   assert.ok(procs[0].killed);
   assert.equal(log.state.sessions[0].status, "stop");
@@ -157,7 +157,7 @@ test("止める：答えている途中を止め、空きを待っていた発�
   assert.equal(procs.length, 2);
 });
 
-test("取り消す：空きを待っているなら渡さず、答えているところなら止める。答え終えたものは取り消せない", async () => {
+test("取り消す：空きを待っているなら渡さず、答えているところなら止めずに、進めないよう知らせる。答え終えたものは取り消せない", async () => {
   const { log, sessions, say, procs, answer, tick } = setup({ slots: 1 });
   const a = sessions.open("a"), b = sessions.open("b");
   const x = say("一つめ", a);
@@ -170,8 +170,10 @@ test("取り消す：空きを待っているなら渡さず、答えている�
   const z = say("税込みも", a);
   assert.ok(sessions.cancel(z));
   await tick();
-  assert.ok(procs[0].killed);
-  assert.equal(log.state.sessions[0].status, "stop");
+  assert.ok(!procs[0].killed);
+  assert.match(procs[0].writes.at(-1), /^［dyve：人が、さっき届いた発言「税込みも」を取り消した。その頼みは進めない/);
+  assert.equal(log.state.sessions[0].status, "run");
+  assert.equal(log.state.sessions[0].flow.at(-1).text, "取り消した");
 });
 
 test("取り消して発言が一つもなくなったセッションは、一覧から外す", async () => {
@@ -183,7 +185,7 @@ test("取り消して発言が一つもなくなったセッションは、一�
   assert.equal(log.state.sessions[0].hidden, true);
 });
 
-test("届け先を変える：前のセッションで答えていれば止め、新しい先へ渡す。間違って起きたセッションは外す", async () => {
+test("届け先を変える：前のセッションは止めずに、その発言は進めないよう知らせ、新しい先へ渡す。間違って起きたセッションは外す", async () => {
   const { log, sessions, say, procs, answer, tick } = setup();
   const a = sessions.open("料金");
   say("料金を調べて", a);
@@ -192,7 +194,8 @@ test("届け先を変える：前のセッションで答えていれば止め�
   const s = say("年払いも", wrong);
   assert.ok(sessions.move(s, a));
   await tick();
-  assert.ok(procs[1].killed);
+  assert.ok(!procs[1].killed);
+  assert.match(procs[1].writes.at(-1), /「年払いも」を A「料金」へ付け替えた。その頼みは進めない/);
   assert.equal(body(procs[0].writes.at(-1)), "年払いも");
   const st = log.state;
   assert.equal(st.said.find((p) => p.id === s).session, a);
@@ -201,6 +204,9 @@ test("届け先を変える：前のセッションで答えていれば止め�
   await answer(0);
   assert.ok(sessions.move(s, "new"));
   assert.equal(log.state.sessions.at(-1).name, "年払いも");
+  assert.equal(log.state.sessions.at(-1).temp, true);
+  // 名前が仮なら、セッションに付け直すよう添える
+  assert.match(procs.at(-1).writes[0], /名前は仮/);
   assert.equal(procs.length, 3);
   assert.ok(!log.state.sessions.find((x) => x.id === a).hidden);
 });
@@ -211,7 +217,72 @@ test("清書したものがあれば、セッションにはそれを渡す", ()
   const s = log.add("say", { text: "えー料金を" }).seq;
   log.add("route", { say: s, session: id, fair: "料金を" });
   sessions.send(id, s);
-  assert.equal(body(procs[0].writes[0]), "料金を");
+  // 元の文も削らずに添える（貼り付けた材料が清書で落ちても届くように）
+  assert.equal(body(procs[0].writes[0]), "料金を\n\n［dyve：上は係が清書した文。人が言った・貼った元の文はそのまま次に写す］\nえー料金を");
+});
+
+test("仮の名前：URL はホストだけにし、20 字で切る", () => {
+  assert.equal(tempName("https://github.com/a/b/pull/3 を見て"), "github.com を見て");
+  assert.equal(tempName("   "), "頼まれたこと");
+  assert.equal(tempName("あ".repeat(30)).length, 20);
+});
+
+test("裏で動いているサブエージェント：始まりと終わりを記録し、止めるときは名前を返して確かめる。止めたら何が止まったか書く", async () => {
+  const { log, sessions, say, procs, tick } = setup();
+  const id = sessions.open("調べ");
+  say("調べて", id);
+  const p = procs[0];
+  p.emit({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "a1", name: "Agent", input: { description: "料金を調べる", run_in_background: true } }, { type: "tool_use", id: "a2", name: "Agent", input: { description: "仕様を読む" } }] } });
+  p.emit({ type: "system", subtype: "task_started", task_id: "t1", tool_use_id: "a1", description: "料金を調べる" });
+  p.emit({ type: "system", subtype: "task_started", task_id: "t9", description: "npm test" });
+  assert.deepEqual(log.state.sessions[0].agents, ["料金を調べる", "仕様を読む", "npm test"]);
+  // 裏で動かしたものは、呼び出しの答えが返っても動いている。前で動かしたものは、答えが返ったら終わり
+  p.emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "a1" }, { type: "tool_result", tool_use_id: "a2" }] } });
+  p.emit({ type: "system", subtype: "task_notification", task_id: "t9", status: "completed" });
+  assert.deepEqual(log.state.sessions[0].agents, ["料金を調べる"]);
+  // 本体のターンが終わっても、裏で動いているあいだは閉じない。止めるには確かめが要る
+  p.emit({ type: "result", is_error: false, result: "待っている" });
+  assert.equal(log.state.sessions[0].status, "wait");
+  assert.deepEqual(sessions.stop(id), { ok: false, agents: ["料金を調べる"] });
+  assert.ok(!p.killed);
+  log.add("ask" + "s", { session: id, questions: [{ title: "案", options: [{ label: "甲" }, { label: "乙" }] }] });
+  assert.ok(sessions.stop(id, true).ok);
+  await tick();
+  assert.ok(p.killed);
+  const x = log.state.sessions[0];
+  assert.equal(x.status, "stop");
+  assert.equal(x.flow.at(-1).text, "止めた。裏で動いていた 料金を調べる も止まった。質問は画面に残してある");
+  assert.deepEqual(x.agents, []);
+});
+
+test("裏のものが終わりを知らせたら、動いていないことにする", () => {
+  const { log, sessions, say, procs } = setup();
+  const id = sessions.open("調べ");
+  say("調べて", id);
+  const p = procs[0];
+  p.emit({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "a1", name: "Task", input: { description: "下調べ", run_in_background: true } }] } });
+  p.emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "a1" }] } });
+  p.emit({ type: "result", is_error: false, result: "待つ" });
+  assert.deepEqual(log.state.sessions[0].agents, ["下調べ"]);
+  p.emit({ type: "system", subtype: "task_notification", tool_use_id: "a1", status: "completed" });
+  assert.deepEqual(log.state.sessions[0].agents, []);
+});
+
+test("届け間違いの発言で質問が変わっていたら、付け替えたときにターンの前の質問へ戻す", () => {
+  const { log, sessions, say, procs } = setup();
+  const a = sessions.open("料金");
+  const q = [{ title: "案", options: [{ label: "甲" }, { label: "乙" }] }];
+  log.add("asks", { session: a, questions: q, by: "session" });
+  const s = say("年払いも", a);
+  // 届け間違いの発言を答えと読んで、質問を下げた
+  log.add("asks", { session: a, questions: [], by: "session" });
+  const b = sessions.open("年払い");
+  assert.ok(sessions.move(s, b));
+  const x = log.state.sessions.find((y) => y.id === a);
+  assert.deepEqual(x.asks.questions, q);
+  assert.ok(x.flow.some((f) => f.text === "質問を元に戻した"));
+  assert.ok(x.flow.some((f) => f.text === "→ B「年払い」へ付け替えた"));
+  assert.ok(!procs[0].killed);
 });
 
 test("指しているものがあれば、元の文のまま添えて渡す。付け替えても残る", () => {

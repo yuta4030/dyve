@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { shown } from "./state.js";
 import { quick } from "./kakari.js";
-import { answer as mcpAnswer } from "./mcp.js";
+import { answer as mcpAnswer, answerKakari } from "./mcp.js";
 import { saveImage, readImage } from "./images.js";
 
 const UI = new URL("./ui.html", import.meta.url);
@@ -74,12 +74,13 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         return res.end(r.data);
       }
       // セッションに貸す道具（MCP）。鍵の合うものだけ。返事は JSON で一通ずつ（SSE は使わない）
-      const mcp = pathname.match(/^\/mcp\/([^/]+)\/(\d+)$/);
+      // 係には /mcp/<鍵>/kakari を渡す
+      const mcp = pathname.match(/^\/mcp\/([^/]+)\/(\d+|kakari)$/);
       if (mcp) {
         if (!mcpKey || mcp[1] !== mcpKey) return json(404, { ok: false, message: "ない" });
         if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }); return res.end(); }
         const m = await readJson(req);
-        const out = mcpAnswer(log, Number(mcp[2]), m);
+        const out = mcp[2] === "kakari" ? answerKakari(log, m) : mcpAnswer(log, Number(mcp[2]), m);
         if (!out) { res.writeHead(202); return res.end(); }
         return json(200, out);
       }
@@ -91,13 +92,13 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const qs = x.asks?.questions ?? [];
         const got = (Array.isArray(b.answers) ? b.answers : []).filter((a) => Number.isInteger(a?.q) && qs[a.q] && String(a.a ?? "").trim());
         if (!got.length) {
-          log.add("asks", { session: x.id, questions: [] });
+          log.add("asks", { session: x.id, questions: [], by: "human" });
           return json(200, { ok: true });
         }
         const lines = got.map((a) => `${a.q + 1}. ${qs[a.q].title}：${String(a.a).trim()}`);
         const rest = qs.map((_, i) => i).filter((i) => !got.some((a) => a.q === i));
         // 先に質問を残りだけにしてから渡す（ターンの頭に載せる「画面に出ている質問」が、残りになるように）
-        log.add("asks", { session: x.id, questions: rest.map((i) => qs[i]), keep: rest });
+        log.add("asks", { session: x.id, questions: rest.map((i) => qs[i]), keep: rest, by: "human" });
         const left = rest.length ? `\n\nまだ答えていない問い（画面に残してある。番号は詰め直した）\n${rest.map((i, j) => `${j + 1}. ${qs[i].title}`).join("\n")}` : "";
         const record = log.add("say", { text: `質問への答え\n${lines.join("\n")}${left}`, to: x.id });
         sessions.send(x.id, record.seq);
@@ -202,10 +203,21 @@ export function createServer({ log, sessions = null, room = null, shell = proces
       if (route === "POST /api/cancel" || route === "POST /api/stop" || route === "POST /api/move") {
         if (!sessions) return json(409, { ok: false, message: "セッションがない" });
         const b = await readJson(req);
-        const ok = route === "POST /api/cancel" ? sessions.cancel(Number(b.say))
-          : route === "POST /api/stop" ? sessions.stop(Number(b.session))
-          : sessions.move(Number(b.say), b.to === "new" ? "new" : Number(b.to));
+        // 止める：裏でサブエージェントなどが動いていれば、force でなければ止めずにその名前を返す（画面で確かめてから、もう一度押す）
+        if (route === "POST /api/stop") {
+          const r = sessions.stop(Number(b.session), !!b.force);
+          return json(r.ok ? 200 : 409, r);
+        }
+        const ok = route === "POST /api/cancel" ? sessions.cancel(Number(b.say)) : sessions.move(Number(b.say), b.to === "new" ? "new" : Number(b.to));
         return json(ok ? 200 : 409, { ok });
+      }
+      // 係の問いに答える（answer が空ならおまかせ）。係が答えを添えて読み直す
+      if (route === "POST /api/kanswer") {
+        const b = await readJson(req);
+        const s = log.state.said.find((p) => p.id === Number(b.say));
+        if (!s?.kask) return json(409, { ok: false, message: "その問いはもうない" });
+        log.add("kanswer", { say: s.id, answer: b.answer });
+        return json(200, { ok: true });
       }
       if (route === "GET /api/events") {
         // つないだときに、いまの状態をまるごと送る。あとは増えるたびにまるごと

@@ -1,20 +1,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Log } from "../src/log.js";
-import { Kakari, quick, routePrompt } from "../src/kakari.js";
+import { Kakari, quick, routePrompt, kakariArgs } from "../src/kakari.js";
+import { answerKakari } from "../src/mcp.js";
 
 // セッションの代わり：開いたものと、届いた発言を覚えるだけ
 function fakeSessions(log) {
   const sent = [];
   return {
     sent,
-    open(name) { const id = log.state.sessions.length + 1; log.add("open", { session: id, name }); return id; },
+    open(name, temp) { const id = log.state.sessions.length + 1; log.add("open", { session: id, name, temp }); return id; },
     send(session, say) { sent.push([session, say]); return true; },
   };
 }
-const setup = (answer) => {
+const setup = (answer, hard = null) => {
   const log = new Log(), sessions = fakeSessions(log), asked = [];
-  const kakari = new Kakari({ log, sessions, ask: async (t) => { asked.push(t); return answer(t); } });
+  const kakari = new Kakari({ log, sessions, ask: async (t) => { asked.push(t); return answer(t); }, hard });
   return { log, sessions, asked, kakari };
 };
 
@@ -180,6 +181,89 @@ test("頼みがいくつも入った発言は、分けて届け、写しの発�
   assert.deepEqual(sessions.sent.map(([x]) => x), [2, 3, 1]);
   // チャットには一つだけ
   assert.deepEqual(log.state.chat, [{ say: a }]);
+});
+
+test("係が人に聞いた発言は、答えるまで届けず読み直さない。答えたら答えを添えて読み直す", async () => {
+  let n = 0;
+  const { log, sessions, asked, kakari } = setup((t) => {
+    n++;
+    // 一回めは dyve の ask で聞いて to: ask を返す。二回めは答えを読んで届ける
+    if (!/人の答え/.test(t)) {
+      answerKakari(log, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ask", arguments: { say: 1, title: "分ける？", options: [{ label: "3 つに分ける", recommended: true }, { label: "一つで" }] } } });
+      return { ok: true, json: { says: [{ id: 1, to: "ask" }] } };
+    }
+    return { ok: true, json: { says: [{ id: 1, to: "new", name: "パネル" }] } };
+  });
+  kakari.start();
+  log.add("say", { text: "これをそれぞれパネル化して" });
+  await kakari.idle;
+  assert.equal(log.state.said[0].kask.title, "分ける？");
+  assert.equal(log.state.said[0].session, undefined);
+  await kakari.kick();
+  assert.equal(n, 1, "答えるまで読み直さない");
+  log.add("kanswer", { say: 1, answer: "一つで" });
+  await kakari.idle;
+  kakari.stop();
+  assert.equal(n, 2);
+  assert.match(asked.at(-1), /（係の問い「分ける？」への人の答え：一つで）/);
+  assert.deepEqual(sessions.sent, [[1, 1]]);
+  assert.equal(log.state.said[0].kask, undefined);
+});
+
+test("ask と返したのに聞いていなければ、新しく起こすほうに倒す", async () => {
+  const { log, sessions, kakari } = setup(() => ({ ok: true, json: { says: [{ id: 1, to: "ask" }] } }));
+  log.add("say", { text: "料金調べて" });
+  await kakari.kick();
+  assert.deepEqual(sessions.sent, [[1, 1]]);
+});
+
+test("係の引数：読む道具と dyve の道具だけを許し、ほかは聞かずに断る。セッションの場所を読めるようにする", () => {
+  const a = kakariArgs({ mcp: "http://127.0.0.1:1/mcp/k/kakari", dirs: ["/r1", "/r2", "/r1", null] });
+  assert.equal(a[a.indexOf("--tools") + 1], "Read,Grep,Glob");
+  assert.equal(a[a.indexOf("--permission-mode") + 1], "dontAsk");
+  assert.deepEqual(a.slice(a.indexOf("--allowedTools") + 1, a.indexOf("--allowedTools") + 6), ["Read", "Grep", "Glob", "mcp__dyve__session", "mcp__dyve__ask"]);
+  assert.equal(JSON.parse(a[a.indexOf("--mcp-config") + 1]).mcpServers.dyve.url, "http://127.0.0.1:1/mcp/k/kakari");
+  assert.deepEqual(a.filter((x, i) => a[i - 1] === "--add-dir"), ["/r1", "/r2"]);
+  assert.ok(a.includes("--strict-mcp-config"));
+  // 道具の口がまだなければ、dyve の道具は貸さない
+  const b = kakariArgs({ tools: "" });
+  assert.ok(!b.includes("--mcp-config") && !b.includes("--allowedTools"));
+});
+
+test("迷った（sure が false の）回だけ、上のモデルに聞き直す。読めなければ、はじめの答えを使う", async () => {
+  let hardAsked = 0;
+  const { log, kakari } = setup(
+    (t) => ({ ok: true, json: { says: [{ id: Number(t.match(/^- (\d+)：/m)[1]), to: "A", sure: /迷う/.test(t) ? false : true }] } }),
+    async (t) => { hardAsked++; return /読めない/.test(t) ? { ok: false, error: "x" } : { ok: true, json: { says: [{ id: Number(t.match(/^- (\d+)：/m)[1]), to: "B" }] } }; });
+  log.add("open", { session: 1, name: "料金" });
+  log.add("open", { session: 2, name: "請求" });
+  log.add("say", { text: "これ" });
+  await kakari.kick();
+  assert.equal(hardAsked, 0);
+  assert.equal(log.state.said[0].session, 1);
+  log.add("say", { text: "迷うやつ" });
+  await kakari.kick();
+  assert.equal(hardAsked, 1);
+  assert.equal(log.state.said[1].session, 2);
+  log.add("say", { text: "迷う読めない" });
+  await kakari.kick();
+  assert.equal(hardAsked, 2);
+  assert.equal(log.state.said[2].session, 1);
+});
+
+test("係には、セッションごとの近ごろの頼みと、扱っているもの、裏で動いている数も見せる", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "料金" });
+  const s = log.add("say", { text: "料金表を直して" }).seq;
+  log.add("route", { say: s, session: 1 });
+  log.add("turn", { session: 1, says: [s] });
+  log.add("step", { session: 1, what: "tool", text: "Edit /repo/src/price.js" });
+  log.add("agents", { session: 1, live: ["調べもの"] });
+  log.add("end", { session: 1, result: "直した" });
+  const t = routePrompt(log.state, [{ id: 9, text: "次" }]);
+  assert.match(t, /A「料金」実行中（裏で 1 件）/);
+  assert.match(t, /近ごろの頼み：「料金表を直して」/);
+  assert.match(t, /扱っているもの：price\.js/);
 });
 
 test("一つの届け先なら分けず、受け持ちも付けない", async () => {

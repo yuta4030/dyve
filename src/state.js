@@ -9,16 +9,22 @@
 //   cancel { say }                         人が発言を取り消した
 //   rewind { session, say, files }         人がセッションを、その発言の手前まで巻き戻した（say はターンの最初の発言。files ならファイルも戻した）
 //   prompt { session, say, uuid }          渡した発言の、Claude Code での ID（ファイルをその時点に戻すときの目印）
-//   asks  { session, questions, keep }     セッションが dyve の道具（ask）で人に聞いた。前の質問は置き換わる。空なら質問を下げる。
+//   asks  { session, questions, keep, by } セッションが dyve の道具（ask）で人に聞いた。前の質問は置き換わる。空なら質問を下げる。
 //                                          keep は、人が一部だけ答えて残した問いの元の番号（0 から）。木の ask の番号をそれに合わせて付け直す（なければ外す）
+//                                          by は、だれが置き換えたか（session・human・dyve。dyve は付け替えたときに元へ戻したもの）
+//   kask  { say, title, why, options }     係が、その発言の届け先を人に聞いた（発言の下に選択肢が出る）。人が答えるまで届けない
+//   kanswer { say, answer }                人が係の問いに答えた（空ならおまかせ）。係がその答えを添えて読み直す
+//   agents { session, live }               セッションの中で裏で動いているもの（サブエージェントなど）の名前。変わったときだけ
+//   name  { session, name }                セッションが dyve の道具（name）で自分の名前を付けた
 //   tree  { session, groups }              セッションが dyve の道具（state）で書いた、決まったこと・まだのことの木
 //   done  { session }                      セッションが dyve の道具（done）で、頼まれたことを終えたと言った。そのターンが終わると「終了」
-//   open  { session, name, room }          新しいセッション（room はそのセッションが起きる場所）
+//   open  { session, name, room, temp }    新しいセッション（room はそのセッションが起きる場所。temp は名前が仮：発言の頭から付けた）
 //   room  { path }                         人が、これから起こすセッションの場所を変えた
 //   turn  { session, says }                セッションに発言を渡した（答えている途中なら差し込み）。says が空なら、差し込まれた発言でまた動きだした
 //   bind  { session, claude }              Claude Code の会話の ID が届いた（立て直しても続きを頼めるように、すぐ書く）
 //   step  { session, what, text, sub }     ターンの中の出来事（what は text か tool。sub はサブエージェントの中の道具のとき、その名前）
-//   end   { session, claude, result, error, stopped, mark } ターンが終わった（stopped は人が止めた。mark はそのターンの最後の答えの ID）
+//   end   { session, claude, result, error, stopped, mark, lost } ターンが終わった（stopped は人が止めた。mark はそのターンの最後の答えの ID。
+//                                          lost は、止めたときにいっしょに止まった裏のもの（サブエージェントなど）の名前）
 //   quota { five, fiveAt, week, weekAt, status } Claude の利用枠（使った割合 0〜1 と、戻る時刻の秒）。変わったときだけ
 //   links { rules }                        リンクの決まり（当てはまる言葉を押せるようにする）。まるごと置き換える
 //   set   { key, value }                   設定を変えた（SETTINGS にあるものだけ）
@@ -103,18 +109,25 @@ export const KINDS = {
     if (!Object.hasOwn(SETTINGS, b.key) || !SETTINGS[b.key].includes(b.value)) throw new Error(`変えられない設定：${b.key}=${b.value}`);
     return { key: b.key, value: b.value };
   },
-  open: (b) => ({ session: need(b.session, "セッション"), name: String(b.name ?? "").trim() || "頼まれたこと", ...(b.room ? { room: String(b.room) } : {}) }),
+  open: (b) => ({ session: need(b.session, "セッション"), name: String(b.name ?? "").trim() || "頼まれたこと", ...(b.room ? { room: String(b.room) } : {}), ...(b.temp ? { temp: true } : {}) }),
+  name: (b) => ({ session: need(b.session, "セッション"), name: need(String(b.name ?? "").trim().slice(0, 30), "名前") }),
+  agents: (b) => ({ session: need(b.session, "セッション"), live: (Array.isArray(b.live) ? b.live : []).map(String) }),
+  kask: (b) => ({ say: need(b.say, "発言"), title: need(String(b.title ?? "").trim(), "問い"), why: String(b.why ?? ""),
+    options: need(Array.isArray(b.options) && b.options.length ? b.options : null, "選択肢") }),
+  kanswer: (b) => ({ say: need(b.say, "発言"), answer: String(b.answer ?? "").trim() }),
   room: (b) => ({ path: need(String(b.path ?? "").trim(), "場所") }),
   turn: (b) => ({ session: need(b.session, "セッション"), says: b.says ?? [] }),
   bind: (b) => ({ session: need(b.session, "セッション"), claude: need(b.claude, "会話") }),
   step: (b) => ({ session: need(b.session, "セッション"), what: b.what === "tool" ? "tool" : "text", text: String(b.text ?? ""), ...(b.sub ? { sub: String(b.sub) } : {}) }),
-  end: (b) => ({ session: need(b.session, "セッション"), claude: b.claude ?? null, result: b.result ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.stopped ? { stopped: true } : {}), ...(b.mark ? { mark: String(b.mark) } : {}) }),
+  end: (b) => ({ session: need(b.session, "セッション"), claude: b.claude ?? null, result: b.result ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.stopped ? { stopped: true } : {}), ...(b.mark ? { mark: String(b.mark) } : {}),
+    ...(Array.isArray(b.lost) && b.lost.length ? { lost: b.lost.map(String) } : {}) }),
   rewind: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), ...(b.files ? { files: true } : {}) }),
   prompt: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), uuid: String(need(b.uuid, "ID")) }),
   cancel: (b) => ({ say: need(b.say, "発言") }),
   fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
   low: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
-  asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(Array.isArray(b.keep) ? { keep: b.keep.filter(Number.isInteger) } : {}) }),
+  asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(Array.isArray(b.keep) ? { keep: b.keep.filter(Number.isInteger) } : {}),
+    ...(["session", "human", "dyve"].includes(b.by) ? { by: b.by } : {}) }),
   tree: (b) => ({ session: need(b.session, "セッション"), groups: Array.isArray(b.groups) ? b.groups : [] }),
   done: (b) => ({ session: need(b.session, "セッション") }),
   reset: () => ({}),
@@ -183,12 +196,46 @@ export function step(state, r) {
       if (r.ref) s.ref = r.ref;
       if (r.from != null) Object.assign(s, { from: r.from, quote: r.quote });
       if (r.part) s.part = r.part;
-      if (old != null && old !== s.session) orphan(old);
+      delete s.kask;
+      // 答えている途中のセッションから付け替えたら、そのセッションの流れにそうと書く（セッションは止めない）
+      if (old != null && old !== s.session) {
+        const x = ses(old), to = ses(s.session);
+        if (x?.status === "run" && (x.turn ?? []).includes(s.id)) x.flow.push({ who: "note", text: to ? `→ ${to.sym}「${to.name}」へ付け替えた` : "どこにも届けないことにした" });
+        orphan(old);
+      }
+      break;
+    }
+    case "kask": {
+      const s = state.said.find((p) => p.id === r.say);
+      if (!s || s.session !== undefined) break;
+      s.kask = { title: r.title, why: r.why, options: r.options };
+      s.error = null;
+      break;
+    }
+    case "kanswer": {
+      const s = state.said.find((p) => p.id === r.say);
+      if (!s?.kask) break;
+      // 何を聞かれて何と答えたかを残し、係に読み直させる
+      s.answer = { title: s.kask.title, answer: r.answer };
+      delete s.kask;
+      break;
+    }
+    case "name": {
+      const x = ses(r.session);
+      if (x) { x.name = r.name; x.temp = false; }
+      break;
+    }
+    case "agents": {
+      const x = ses(r.session);
+      if (x) x.agents = r.live;
       break;
     }
     case "asks": {
       const x = ses(r.session);
       if (!x) break;
+      // 質問がだれの手で消えたか、流れに残す（人が答えていないのに消えたとき、あとでわかるように）
+      if (x.asks && !r.questions.length) x.flow.push({ who: "note", text: r.by === "session" ? "セッションが質問を下げた" : r.by === "dyve" ? "質問を元に戻した" : "質問を下げた" });
+      if (r.by === "dyve" && r.questions.length) x.flow.push({ who: "note", text: "質問を元に戻した" });
       x.asks = r.questions.length ? { questions: r.questions, at: r.at, seq: r.seq } : null;
       // 木の ask の番号は、新しい並びに合わせる（残した問いは付け直し、ほかは外す）
       if (x.tree) {
@@ -222,11 +269,13 @@ export function step(state, r) {
       const s = state.said.find((p) => p.id === r.say);
       if (!s) break;
       s.canceled = true;
+      const x = s.session != null ? ses(s.session) : null;
+      if (x?.status === "run" && (x.turn ?? []).includes(s.id)) x.flow.push({ who: "note", text: "取り消した" });
       if (s.session != null) orphan(s.session);
       break;
     }
     case "open":
-      state.sessions.push({ id: r.session, sym: freeSym(state), name: r.name, at: r.at, status: "idle", claude: null, flow: [], last: "", room: r.room ?? null });
+      state.sessions.push({ id: r.session, sym: freeSym(state), name: r.name, at: r.at, status: "idle", claude: null, flow: [], last: "", room: r.room ?? null, ...(r.temp ? { temp: true } : {}) });
       break;
     case "turn": {
       const x = ses(r.session);
@@ -234,6 +283,8 @@ export function step(state, r) {
       // 答えている途中に届いた発言（差し込み）は、いまのターンに足す
       // 止まっているところから発言で始まったターンは、巻き戻せる区切りとして覚える
       if (x.status !== "run" && r.says.length) (x.turns ??= []).push({ say: r.says[0], seq: r.seq, flowAt: x.flow.length, mark: null });
+      // ターンが始まったときの質問（届け間違いの発言を付け替えたとき、元に戻すため）
+      if (x.status !== "run") x.turnAsks = x.asks ?? null;
       x.turn = x.status === "run" ? [...(x.turn ?? []), ...r.says] : r.says;
       // 畳んでいたものも、また動きだしたら広げる（もう終わっていないので）
       x.folded = false;
@@ -271,7 +322,9 @@ export function step(state, r) {
       if (r.stopped) {
         // 人が止めたものは、チャットに返さない（止めたのは人なので知っている）
         x.status = "stop";
-        x.flow.push({ who: "note", text: "止めた" });
+        // いっしょに止まったものと、画面に残した質問を書く
+        x.flow.push({ who: "note", text: `止めた${r.lost?.length ? `。裏で動いていた ${r.lost.join("・")} も止まった` : ""}${x.asks ? "。質問は画面に残してある" : ""}` });
+        x.agents = [];
         break;
       }
       // 終えたと言ったターンは「終了」、ほかは人を「待ち」

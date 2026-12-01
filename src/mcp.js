@@ -1,7 +1,9 @@
-// dyve がセッションに貸す道具（MCP の口）。セッションごとに /mcp/<鍵>/<セッション> を渡し、Streamable HTTP の最小限で答える
+// dyve がセッションと係に貸す道具（MCP の口）。セッションごとに /mcp/<鍵>/<セッション> を渡し、Streamable HTTP の最小限で答える
 //   ask：人に聞く（質問・背景・選択肢ごとの効き目・おすすめ）。画面の下に一問ずつ出る
 //   state：決まったこと・まだのことの木を書く。画面の右上に出る
 //   done：頼まれたことを終えたと言う。ターンが終わるとカードが「終了」になる（畳まない。人が話しかければまた動く）
+//   name：セッションの名前を付ける。一覧のカードに出る
+// 係には /mcp/<鍵>/kakari を渡す（session：セッションのやり取りを読む。ask：届け先を人に聞く）
 // 鍵は起動ごとに作る（ほかのプロセスから書かれないように）
 
 const clip = (s, n) => { s = String(s ?? "").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -98,6 +100,14 @@ export const TOOLS = [
     ].join(""),
     inputSchema: { type: "object", properties: {} },
   },
+  {
+    name: "name",
+    description: [
+      "このセッションの名前を付ける。人の画面の一覧のカードに出て、人はこれで仕事を見分ける。",
+      "何の仕事かわかる短い名詞（10 字くらい）にする。dyve が名前は仮だと知らせたときと、話の中身が名前から離れたときに呼ぶ。",
+    ].join(""),
+    inputSchema: { type: "object", properties: { name: { type: "string", description: "短い名前（10 字くらい）" } }, required: ["name"] },
+  },
 ];
 
 // 受け取ったものを、記録に置ける形に整える（長すぎるものは切る）
@@ -124,8 +134,8 @@ export function groupsOf(args) {
   })).filter((g) => g.name);
 }
 
-// JSON-RPC の一通に答える。返すのは送り返すもの（通知なら null）
-export function answer(log, session, m) {
+// JSON-RPC の一通に答える（道具の口に共通のところ）。call(name, args, ok) が道具を動かす（知らない道具なら null）
+function rpc(m, tools, call) {
   const ok = (result) => ({ jsonrpc: "2.0", id: m.id, result });
   const fail = (code, message) => ({ jsonrpc: "2.0", id: m.id ?? null, error: { code, message } });
   if (m?.id === undefined) return null; // 通知（notifications/initialized など）
@@ -135,32 +145,115 @@ export function answer(log, session, m) {
     case "ping":
       return ok({});
     case "tools/list":
-      return ok({ tools: TOOLS });
+      return ok({ tools });
     case "tools/call": {
-      if (!log.state.sessions.some((x) => x.id === session)) return fail(-32602, "そのセッションはない");
-      const name = m.params?.name, args = m.params?.arguments ?? {};
-      if (name === "ask") {
-        // 空の ask は、質問を下げる
-        if (!Array.isArray(args.questions) || !args.questions.length) {
-          log.add("asks", { session, questions: [] });
-          return ok({ content: [{ type: "text", text: "人の画面の質問を下げた" }] });
-        }
-        const questions = questionsOf(args);
-        if (!questions.length) return ok({ content: [{ type: "text", text: "質問が読めなかった。title と、2 つ以上の options（label）を書いて呼び直して" }], isError: true });
-        log.add("asks", { session, questions });
-        return ok({ content: [{ type: "text", text: `${questions.length} 問を人の画面に出した。答えは人の次の発言で届く。state の木で聞いている項目があれば、この並びの番号で書き直して` }] });
-      }
-      if (name === "state") {
-        log.add("tree", { session, groups: groupsOf(args) });
-        return ok({ content: [{ type: "text", text: "人の画面の右上に出した" }] });
-      }
-      if (name === "done") {
-        log.add("done", { session });
-        return ok({ content: [{ type: "text", text: "ターンが終わると、人の画面のカードが「終了」になる" }] });
-      }
-      return fail(-32602, `知らない道具：${name}`);
+      const name = m.params?.name;
+      return call(name, m.params?.arguments ?? {}, ok, fail) ?? fail(-32602, `知らない道具：${name}`);
     }
     default:
       return fail(-32601, `知らない呼び出し：${m.method}`);
   }
+}
+
+// セッションの道具の口に答える。返すのは送り返すもの（通知なら null）
+export function answer(log, session, m) {
+  return rpc(m, TOOLS, (name, args, ok, fail) => {
+    if (!log.state.sessions.some((x) => x.id === session)) return fail(-32602, "そのセッションはない");
+    if (name === "ask") {
+      // 空の ask は、質問を下げる
+      if (!Array.isArray(args.questions) || !args.questions.length) {
+        log.add("asks", { session, questions: [], by: "session" });
+        return ok({ content: [{ type: "text", text: "人の画面の質問を下げた" }] });
+      }
+      const questions = questionsOf(args);
+      if (!questions.length) return ok({ content: [{ type: "text", text: "質問が読めなかった。title と、2 つ以上の options（label）を書いて呼び直して" }], isError: true });
+      log.add("asks", { session, questions, by: "session" });
+      return ok({ content: [{ type: "text", text: `${questions.length} 問を人の画面に出した。答えは人の次の発言で届く。state の木で聞いている項目があれば、この並びの番号で書き直して` }] });
+    }
+    if (name === "state") {
+      log.add("tree", { session, groups: groupsOf(args) });
+      return ok({ content: [{ type: "text", text: "人の画面の右上に出した" }] });
+    }
+    if (name === "done") {
+      log.add("done", { session });
+      return ok({ content: [{ type: "text", text: "ターンが終わると、人の画面のカードが「終了」になる" }] });
+    }
+    if (name === "name") {
+      const n = clip(String(args.name ?? "").replace(/\s+/g, " "), 20);
+      if (!n) return ok({ content: [{ type: "text", text: "名前が空。name に短い名前を書いて呼び直して" }], isError: true });
+      log.add("name", { session, name: n });
+      return ok({ content: [{ type: "text", text: `名前を「${n}」にした` }] });
+    }
+    return null;
+  });
+}
+
+// 係に貸す道具。係は届け先を決めるだけなので、読むことと、人に聞くことだけ
+export const KAKARI_TOOLS = [
+  {
+    name: "session",
+    description: [
+      "セッション一つの、近ごろのやり取り（人の発言・答え・使った道具）と、扱っているファイル・ページを読む。",
+      "似た話題のセッションが並んでいて、どれの続きか一覧だけではわからないときに使う。明らかなときは使わない（使うほど届くのが遅れる）。",
+    ].join(""),
+    inputSchema: {
+      type: "object",
+      properties: { sym: { type: "string", description: "セッションの記号（A など）" }, n: { type: "integer", description: "読む出来事の数（既定 20、50 まで）" } },
+      required: ["sym"],
+    },
+  },
+  {
+    name: "ask",
+    description: [
+      "届け先を人に決めてもらう。人の画面の、その発言の下に選択肢が出て、人は押すだけで答える。答えは、その発言を読み直すときに添えて届く。",
+      "新しいセッションを二つ以上起こす分け方をしたいとき（「n つに分ける」「一つで」など）と、読んでも届け先がわからないときに使う。呼んだ発言は、返す JSON で to を ask にする。",
+      "一つの発言に一問だけ。選択肢は、人が選べば届け先が決まるものにする。",
+    ].join(""),
+    inputSchema: {
+      type: "object",
+      properties: {
+        say: { type: "integer", description: "聞く発言の id" },
+        title: { type: "string", description: "短い問い（20 字くらい）" },
+        why: { type: "string", description: "なぜ聞くのか" },
+        options: {
+          type: "array", minItems: 2, maxItems: 6,
+          items: { type: "object", properties: { label: { type: "string" }, effect: { type: "string", description: "選ぶとどう届けるか" }, recommended: { type: "boolean" } }, required: ["label"] },
+        },
+      },
+      required: ["say", "title", "options"],
+    },
+  },
+];
+
+// セッション一つの、近ごろのやり取りを文にする（係が読むもの）
+export function sessionText(state, x, n = 20) {
+  const line = (f) => (f.who === "human" ? `人：${clip(f.text, 600)}` : f.who === "ai" ? `答え：${clip(f.text, 600)}` : f.who === "tool" ? `道具：${f.sub ? `${f.sub}：` : ""}${clip(f.text, 120)}` : `（${clip(f.text, 120)}）`);
+  return [
+    `${x.sym}「${x.name}」${x.room ? `（場所：${x.room}）` : ""}`,
+    ...(x.info?.length ? [`扱っているもの：${x.info.map((i) => i.ref).join("、")}`] : []),
+    ...(x.agents?.length ? [`裏で動いているもの：${x.agents.join("、")}`] : []),
+    "",
+    ...x.flow.slice(-Math.min(Math.max(1, n), 50)).map(line),
+  ].join("\n");
+}
+
+// 係の道具の口に答える
+export function answerKakari(log, m) {
+  return rpc(m, KAKARI_TOOLS, (name, args, ok) => {
+    const state = log.state;
+    if (name === "session") {
+      const x = state.sessions.find((y) => !y.hidden && y.sym === String(args.sym ?? "").trim());
+      if (!x) return ok({ content: [{ type: "text", text: `その記号のセッションはない：${args.sym}` }], isError: true });
+      return ok({ content: [{ type: "text", text: sessionText(state, x, Number.isInteger(args.n) ? args.n : 20) }] });
+    }
+    if (name === "ask") {
+      const s = state.said.find((p) => p.id === args.say);
+      if (!s || s.session !== undefined || s.canceled) return ok({ content: [{ type: "text", text: "その発言は、もう届け先が決まっているか、ない" }], isError: true });
+      const [q] = questionsOf({ questions: [args] });
+      if (!q) return ok({ content: [{ type: "text", text: "問いが読めなかった。title と、2 つ以上の options（label）を書いて呼び直して" }], isError: true });
+      log.add("kask", { say: s.id, ...q });
+      return ok({ content: [{ type: "text", text: "人の画面のその発言の下に出した。返す JSON では、この発言の to を ask にする" }] });
+    }
+    return null;
+  });
 }

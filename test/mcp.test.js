@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Log } from "../src/log.js";
-import { answer, TOOLS, questionsOf, groupsOf } from "../src/mcp.js";
+import { answer, answerKakari, TOOLS, questionsOf, groupsOf } from "../src/mcp.js";
 import { createServer } from "../src/server.js";
 
 const setup = () => {
@@ -18,7 +18,7 @@ test("MCP：始まりのあいさつと道具の一覧に答え、通知には�
   assert.deepEqual(init.result.capabilities, { tools: {} });
   assert.equal(answer(log, 1, { jsonrpc: "2.0", method: "notifications/initialized" }), null);
   const list = answer(log, 1, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "state", "done"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "state", "done", "name"]);
   assert.equal(answer(log, 1, { jsonrpc: "2.0", id: 3, method: "server/discover" }).error.code, -32601);
   assert.ok(TOOLS.every((t) => t.inputSchema.type === "object"));
 });
@@ -38,6 +38,45 @@ test("ask：質問を記録に置き、前の質問は置き換わる。読め�
   assert.equal(x.asks, null);
   assert.equal(x.tree[0].items[0].ask, undefined);
   assert.equal(call(log, "ask", { questions: [] }, 9).error.code, -32602);
+});
+
+test("name：セッションの名前を付ける（仮の名前でなくなる）。空なら断る。質問はだれが下げたか残す", () => {
+  const log = setup();
+  log.add("open", { session: 2, name: "https://exa…", temp: true });
+  assert.match(call(log, "name", { name: "  見積もり   の比較 " }, 2).result.content[0].text, /見積もり の比較/);
+  const x = log.state.sessions.find((y) => y.id === 2);
+  assert.equal(x.name, "見積もり の比較");
+  assert.equal(x.temp, false);
+  assert.equal(call(log, "name", { name: " " }, 2).result.isError, true);
+  call(log, "ask", { questions: [{ title: "案", options: [{ label: "甲" }, { label: "乙" }] }] }, 2);
+  call(log, "ask", { questions: [] }, 2);
+  assert.equal(x.flow.at(-1).text, "セッションが質問を下げた");
+});
+
+test("係の道具：session でセッションの近ごろのやり取りを読み、ask で届け先を人に聞く（届け先が決まった発言には聞けない）", () => {
+  const log = setup();
+  const s1 = log.add("say", { text: "料金表を直して" }).seq;
+  log.add("route", { say: s1, session: 1 });
+  log.add("turn", { session: 1, says: [s1] });
+  log.add("step", { session: 1, what: "tool", text: "Edit src/price.js" });
+  log.add("step", { session: 1, what: "text", text: "直した" });
+  log.add("end", { session: 1, result: "直した" });
+  const k = (name, args) => answerKakari(log, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+  assert.deepEqual(answerKakari(log, { jsonrpc: "2.0", id: 1, method: "tools/list" }).result.tools.map((t) => t.name), ["session", "ask"]);
+  const text = k("session", { sym: "A" }).result.content[0].text;
+  assert.match(text, /扱っているもの：src\/price\.js/);
+  assert.match(text, /人：料金表を直して\n道具：Edit src\/price\.js\n答え：直した/);
+  assert.equal(k("session", { sym: "Z" }).result.isError, true);
+  assert.equal(k("ask", { say: s1, title: "どこ", options: [{ label: "A" }, { label: "新規" }] }).result.isError, true);
+  const s2 = log.add("say", { text: "それぞれパネル化して" }).seq;
+  assert.match(k("ask", { say: s2, title: "分ける？", why: "済んだ報告に見える", options: [{ label: "3 つに分ける" }, { label: "一つで", recommended: true }] }).result.content[0].text, /to を ask/);
+  const s = log.state.said.find((p) => p.id === s2);
+  assert.equal(s.kask.title, "分ける？");
+  assert.equal(s.kask.options[1].recommended, true);
+  log.add("kanswer", { say: s2, answer: "一つで" });
+  assert.deepEqual(s.answer, { title: "分ける？", answer: "一つで" });
+  assert.equal(s.kask, undefined);
+  assert.equal(k("nope", {}).error.code, -32602);
 });
 
 test("state：木を記録に置く。長すぎるものや形の崩れは整える", () => {

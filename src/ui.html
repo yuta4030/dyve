@@ -149,6 +149,12 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .turns .note { color: var(--sub); font-size: 12px; }
 .last { color: var(--sub); display: -webkit-box; -webkit-line-clamp: var(--lines, 4); -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .status.run svg { animation: blink 1.2s infinite; }
+.status .n { font-size: 10px; font-weight: 600; margin-left: 1px; align-self: flex-end; }
+.pill.warn { color: var(--fail); border-color: var(--fail); }
+.name.temp { color: var(--sub); font-style: italic; }
+.plan { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
+.plan .part { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink); }
+.plan .part svg { color: var(--mark); }
 @keyframes blink { 50% { opacity: .2; } }
 
 #peek .bar { display: flex; align-items: baseline; gap: 10px; position: sticky; top: -14px; z-index: 1; margin: -14px -14px 12px; padding: 12px 14px 10px; background: var(--bg); border-bottom: 1px solid var(--line); }
@@ -304,6 +310,13 @@ const L = {
   sideShow: "右のパネルを出す",
   sideHide: "右のパネルを隠す",
   status: { idle: "まだ", run: "実行中", wait: "待ち", done: "終了", fail: "失敗", stop: "止めた" },
+  back: (n, names) => `実行中（裏で ${n} 件：${names.join("・")}）`,
+  stopAlso: (n) => `裏の ${n} 件も`,
+  stopAlsoTitle: (names) => `裏で動いているものもいっしょに止まる：${names.join("・")}`,
+  stopQuit: "止めるのをやめる",
+  kaskOpt: (effect) => (effect ? `係にこう答える：${effect}` : "係にこう答える"),
+  kaskLeave: "答えずに係に任せる",
+  tempName: "名前は仮（セッションが中身から付け直す）",
   cancel: "取り消す",
   canceled: "取り消した",
   move: "送り先を変える",
@@ -630,6 +643,10 @@ const ICON = {
   history: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>'),
   // 一覧に戻る：左向きの矢印
   back: svg('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
+  // おすすめ：星
+  best: svg('<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>'),
+  // 係の問い：吹き出しに？
+  kask: svg('<path d="M4 5h16v11H9l-5 4z"/><path d="M10 9a2 2 0 1 1 2 2v1M12 14.5v.01"/>'),
   // 止める：四角
   stop: svg('<rect x="6" y="6" width="12" height="12" rx="2"/>'),
   // 足す：十字
@@ -657,7 +674,13 @@ const ICON = {
   },
 };
 // 状態の印：アイコンだけ。名前はマウスを載せると出る
-const statusOf = (x) => `<span class="status ${x.status}" role="img" title="${esc(L.status[x.status])}" aria-label="${esc(L.status[x.status])}">${ICON.st[x.status] ?? ""}</span>`;
+// 本体は人を待っていても、裏でサブエージェントなどが動いていれば「実行中」の点に数を添える（人の番の「待ち」と分ける）
+const statusOf = (x) => {
+  const n = x.status !== "run" && x.status !== "stop" ? x.agents?.length ?? 0 : 0;
+  const st = n ? "run" : x.status, label = n ? L.back(n, x.agents) : L.status[x.status];
+  return `<span class="status ${st}" role="img" title="${esc(label)}" aria-label="${esc(label)}">${ICON.st[st] ?? ""}${n ? `<span class="n">${n}</span>` : ""}</span>`;
+};
+const nameOf = (x) => `<span class="name${x.temp ? " temp" : ""}"${x.temp ? ` title="${esc(L.tempName)}"` : ""}>${esc(x.name)}</span>`;
 
 // ボタンは文字で作らない：アイコンだけ（説明はマウスを載せると出る）か、アイコンと短い名前のチップ
 // 発言に貼った画像：小さく並べ、押すと別の窓で大きく見る
@@ -729,12 +752,18 @@ document.addEventListener("dblclick", (e) => {
 // 取り消せるか（サーバーの cancelable と同じ決まり）
 const cancelable = (s) => !!s && !s.canceled && !s.done && s.session !== null;
 const busy = (x) => x.status === "run" || x.status === "idle";
+// 止められるもの：答えているか、裏で何かが動いている
+const stoppable = (x) => busy(x) || !!x.agents?.length;
+let stopping = null; // 止める前に確かめている { session, agents }（裏でサブエージェントなどが動いているとき。画面の中だけ）
+const stopBtn = (x) => (stopping?.session === x.id
+  ? chipBtn(`data-stop="${x.id}" data-force="1"`, ICON.stop, L.stopAlso(stopping.agents.length), L.stopAlsoTitle(stopping.agents), "small warn") + iconBtn("data-stop-quit", ICON.close, L.stopQuit, "act")
+  : iconBtn(`data-stop="${x.id}"`, ICON.stop, L.stop, "act"));
 let moving = null; // 送り先を選び直している発言（画面の中だけ）
 
 function actsOf(s) {
   if (s.canceled) return `<span class="chip">${esc(L.canceled)}</span>`;
   // 係が読んでいるあいだは付け替えさせない（係の答えとぶつかるため）
-  const movable = s.session !== undefined || s.error;
+  const movable = s.session !== undefined || s.error || s.kask;
   return `<div class="acts">${chipOf(s)}` +
     (movable ? `<button class="act icon" data-move="${s.id}" title="${esc(L.move)}" aria-label="${esc(L.move)}">${ICON.move}</button>` : "") +
     (cancelable(s) ? `<button class="act icon" data-cancel="${s.id}" title="${esc(L.cancel)}" aria-label="${esc(L.cancel)}">${ICON.cancel}</button>` : "") +
@@ -748,6 +777,13 @@ function moveTo(s) {
 }
 
 function chipOf(s) {
+  // 係が届け先を人に聞いたら、発言の下に問いと選択肢を出す（押すと係が読み直す。× は答えずに任せる）
+  if (s.session === undefined && s.kask) {
+    const k = s.kask;
+    return `<div class="plan"><span class="part" title="${esc(k.why)}">${ICON.kask}${esc(k.title)}</span>` +
+      k.options.map((o) => chipBtn(`data-kanswer="${s.id}" data-answer="${esc(o.label)}"`, o.recommended ? ICON.best : null, o.label, L.kaskOpt(o.effect), "small")).join("") +
+      iconBtn(`data-kanswer="${s.id}" data-answer=""`, ICON.close, L.kaskLeave) + `</div>`;
+  }
   if (s.session === undefined) return s.error ? `<span class="chip">${esc(L.missed(s.error))}</span>` : `<span class="chip">${L.pending}</span>`;
   if (s.session === null) return `<span class="chip">${esc(L.aside)}</span>`;
   const x = ses(s.session);
@@ -784,13 +820,13 @@ function renderCards() {
   // 後回しにしたものは、開いたまま後ろへ
   const open = [...live.filter((x) => !x.folded && !x.low), ...live.filter((x) => !x.folded && x.low)], folded = live.filter((x) => x.folded);
   const lowBtn = (x) => `<button class="act icon" data-low="${x.id}" aria-pressed="${!!x.low}" title="${esc(x.low ? L.unlow : L.low)}" aria-label="${esc(x.low ? L.unlow : L.low)}">${ICON.low}</button>`;
-  const btn = (x) => busy(x)
-    ? iconBtn(`data-stop="${x.id}"`, ICON.stop, L.stop, "act")
+  const btn = (x) => stoppable(x)
+    ? stopBtn(x)
     : `<button class="act icon" data-fold="${x.id}" title="${esc(L.fold)}" aria-label="${esc(L.fold)}">${ICON.fold}</button>`;
   el.innerHTML = live.length
     ? open.map((x) => `
     <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${vimOn() && sel === x.id ? " sel" : ""}" data-go="${x.id}">
-      <div class="head"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${lowBtn(x)}${btn(x)}${statusOf(x)}</div>
+      <div class="head"><span class="sym">${esc(x.sym)}</span>${nameOf(x)}${roomTag(x)}${lowBtn(x)}${btn(x)}${statusOf(x)}</div>
       <div class="last">${bigCard() ? excerptOf(x.last) : inline(headOf(x.last))}</div>
       <div class="split" data-split="card" title="${esc(L.split)}"></div>
     </div>`).join("") +
@@ -889,7 +925,7 @@ function renderPeek() {
   seen.set(x.id, x.endedAt);
   const main = $("main"), keep = atBottom(main), side = x.tree?.length && !layout.sideOff;
   el.innerHTML = `
-    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}<span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${busy(x) ? iconBtn(`data-stop="${x.id}"`, ICON.stop, L.stop, "act") : ""}${statusOf(x)}${infoOf(x)}${x.tree?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
+    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${statusOf(x)}${infoOf(x)}${x.tree?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
     <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${treeOf(x)}</aside>` : ""}</div>`;
   if (keep) main.scrollTop = main.scrollHeight;
 }
@@ -1218,7 +1254,16 @@ document.addEventListener("click", (e) => {
   const t = (sel) => e.target.closest(sel);
   if (dragged) return; // カードの境目を引いたあとの押下は、カードを開かない
   // カードの中のボタンは、カードを開くより先に見る
-  if (t("[data-stop]")) return void post("/api/stop", { session: Number(t("[data-stop]").dataset.stop) });
+  if (t("[data-stop-quit]")) { stopping = null; return render(); }
+  // 止める：裏でサブエージェントなどが動いていれば、止めずに名前が返る。その場で見せて、もう一度押したら止める（ダイアログは出さない）
+  if (t("[data-stop]")) {
+    const b = t("[data-stop]"), session = Number(b.dataset.stop);
+    stopping = null;
+    return void fetch("/api/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session, force: !!b.dataset.force }) })
+      .then((r) => r.json()).then((r) => { if (!r.ok && r.agents?.length) stopping = { session, agents: r.agents }; render(); })
+      .catch(() => render());
+  }
+  if (t("[data-kanswer]")) { const b = t("[data-kanswer]"); return void post("/api/kanswer", { say: Number(b.dataset.kanswer), answer: b.dataset.answer }); }
   if (t("[data-link-add]")) { linkRows.push({ pattern: "", url: "" }); return renderSettings(); }
   if (t("[data-link-del]")) { linkRows.splice(Number(t("[data-link-del]").dataset.linkDel), 1); renderSettings(); return saveLinks(); }
   // AI の返事を、描く前のマークダウンのままコピーする
