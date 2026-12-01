@@ -103,8 +103,8 @@ const runs = new Map();
 const SHELL = ${html.match(/^const SHELL = (.*);$/m)[1]};
 const FILE = ${html.match(/^const FILE = (.*);$/m)[1]};
 let LINK_RULES = [];
-${["linkify", "fileLink", "inline", "codeBlock", "md"].map(grab).join("\n")};
-return (rules) => { LINK_RULES = rules; return { inline, md, linkify, runs }; };`)()(rules);
+${["linkify", "fileLink", "inline", "codeBlock", "md", "excerptOf"].map(grab).join("\n")};
+return (rules) => { LINK_RULES = rules; return { inline, md, linkify, runs, excerptOf }; };`)()(rules);
 
 test("マークダウン：一行の中", () => {
   const { inline } = mdOf();
@@ -125,6 +125,13 @@ test("マークダウン：塊", () => {
   assert.doesNotMatch(md("```js\nx\n```"), /data-run/);
   assert.equal(md("| 名前 | 数 |\n|---|---:|\n| 甲 | 3 |"), "<table><thead><tr><th>名前</th><th>数</th></tr></thead><tbody><tr><td>甲</td><td>3</td></tr></tbody></table>");
   assert.equal(md("> 引用\n\n---"), "<blockquote><p>引用</p></blockquote><hr>");
+});
+
+test("大きいカードの中身：はじめの何行か", () => {
+  const { excerptOf } = mdOf();
+  // 見出しは太く、箇条書きは「•」で字下げを残し、コードの塊と表の区切りは外す
+  assert.equal(excerptOf("## 結論\n**月払い**にする\n- 安い\n  - 年 2 割\n1. 決める\n```js\nx()\n```\n|a|\n|---|\n> 引用"),
+    "<b>結論</b>\n<b>月払い</b>にする\n• 安い\n　• 年 2 割\n1. 決める\n|a|\n引用");
 });
 
 test("マークダウン：入れ子の箇条書き", () => {
