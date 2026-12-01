@@ -8,13 +8,13 @@ function fakeSessions(log) {
   const sent = [];
   return {
     sent,
-    open(name) { const id = log.state.sessions.length + 1; log.add("open", { session: id, name }); return id; },
+    open(name, temp) { const id = log.state.sessions.length + 1; log.add("open", { session: id, name, temp }); return id; },
     send(session, say) { sent.push([session, say]); return true; },
   };
 }
-const setup = (answer) => {
+const setup = (answer, hard = null) => {
   const log = new Log(), sessions = fakeSessions(log), asked = [];
-  const kakari = new Kakari({ log, sessions, ask: async (t) => { asked.push(t); return answer(t); } });
+  const kakari = new Kakari({ log, sessions, ask: async (t) => { asked.push(t); return answer(t); }, hard });
   return { log, sessions, asked, kakari };
 };
 
@@ -165,12 +165,21 @@ test("指しているものが届く先と同じなら、添えない", async ()
   assert.deepEqual([s.session, s.ref, s.from], [1, undefined, undefined]);
 });
 
-test("頼みがいくつも入った発言は、分けて届け、写しの発言を届け先ごとに作る", async () => {
+test("頼みがいくつも入った発言は、分けて届け、写しの発言を届け先ごとに作る。新しいセッションが二つ以上なら、先に案を見せて人が決める", async () => {
   const { log, sessions, kakari } = setup(() => ({ ok: true, json: { says: [{ id: 2, to: "new", name: "料金" }, { id: 2, to: "new", name: "Slack" }, { id: 2, to: "A", name: "仕様" }, { id: 2, to: "none" }] } }));
   log.add("open", { session: 1, name: "API" });
   const a = log.add("say", { text: "料金調べて、Slack の件まとめて、API の仕様も" }).seq;
   await kakari.kick();
+  // まだ起こさず、届けない。もう一度読んでも聞き直さない
+  assert.equal(log.state.sessions.length, 1);
+  assert.deepEqual(log.state.said[0].proposal.parts.map((d) => [d.to, d.name]), [["new", "料金"], ["new", "Slack"], ["A", "仕様"]]);
+  assert.equal(log.state.said[0].session, undefined);
+  await kakari.kick();
+  assert.equal(log.state.sessions.length, 1);
+  assert.ok(kakari.accept(a, "split"));
+  assert.equal(kakari.accept(a, "split"), false);
   const said = log.state.said;
+  assert.equal(said[0].proposal, undefined);
   assert.equal(log.state.sessions.length, 3);
   assert.equal(said.length, 3);
   const copies = said.filter((s) => s.of === a);
@@ -180,6 +189,54 @@ test("頼みがいくつも入った発言は、分けて届け、写しの発�
   assert.deepEqual(sessions.sent.map(([x]) => x), [2, 3, 1]);
   // チャットには一つだけ
   assert.deepEqual(log.state.chat, [{ say: a }]);
+});
+
+test("案を一つにまとめると、新しいセッションを一つだけ仮の名前で起こして届ける", async () => {
+  const { log, sessions, kakari } = setup(() => ({ ok: true, json: { says: [{ id: 1, to: "new", name: "料金" }, { id: 1, to: "new", name: "Slack" }] } }));
+  log.add("say", { text: "https://example.com/report/1 これをパネル化して" });
+  await kakari.kick();
+  assert.ok(kakari.accept(1, "one"));
+  assert.equal(log.state.sessions.length, 1);
+  assert.equal(log.state.sessions[0].name, "example.com これをパネル化…");
+  assert.equal(log.state.sessions[0].temp, true);
+  assert.deepEqual(sessions.sent, [[1, 1]]);
+  assert.equal(log.state.said[0].part, undefined);
+});
+
+test("迷った（sure が false の）回だけ、上のモデルに聞き直す。読めなければ、はじめの答えを使う", async () => {
+  let hardAsked = 0;
+  const { log, kakari } = setup(
+    (t) => ({ ok: true, json: { says: [{ id: Number(t.match(/^- (\d+)：/m)[1]), to: "A", sure: /迷う/.test(t) ? false : true }] } }),
+    async (t) => { hardAsked++; return /読めない/.test(t) ? { ok: false, error: "x" } : { ok: true, json: { says: [{ id: Number(t.match(/^- (\d+)：/m)[1]), to: "B" }] } }; });
+  log.add("open", { session: 1, name: "料金" });
+  log.add("open", { session: 2, name: "請求" });
+  log.add("say", { text: "これ" });
+  await kakari.kick();
+  assert.equal(hardAsked, 0);
+  assert.equal(log.state.said[0].session, 1);
+  log.add("say", { text: "迷うやつ" });
+  await kakari.kick();
+  assert.equal(hardAsked, 1);
+  assert.equal(log.state.said[1].session, 2);
+  log.add("say", { text: "迷う読めない" });
+  await kakari.kick();
+  assert.equal(hardAsked, 2);
+  assert.equal(log.state.said[2].session, 1);
+});
+
+test("係には、セッションごとの近ごろの頼みと、扱っているもの、裏で動いている数も見せる", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "料金" });
+  const s = log.add("say", { text: "料金表を直して" }).seq;
+  log.add("route", { say: s, session: 1 });
+  log.add("turn", { session: 1, says: [s] });
+  log.add("step", { session: 1, what: "tool", text: "Edit /repo/src/price.js" });
+  log.add("agents", { session: 1, live: ["調べもの"] });
+  log.add("end", { session: 1, result: "直した" });
+  const t = routePrompt(log.state, [{ id: 9, text: "次" }]);
+  assert.match(t, /A「料金」実行中（裏で 1 件）/);
+  assert.match(t, /近ごろの頼み：「料金表を直して」/);
+  assert.match(t, /扱っているもの：price\.js/);
 });
 
 test("一つの届け先なら分けず、受け持ちも付けない", async () => {

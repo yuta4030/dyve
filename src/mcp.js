@@ -2,6 +2,7 @@
 //   ask：人に聞く（質問・背景・選択肢ごとの効き目・おすすめ）。画面の下に一問ずつ出る
 //   state：決まったこと・まだのことの木を書く。画面の右上に出る
 //   done：頼まれたことを終えたと言う。ターンが終わるとカードが「終了」になる（畳まない。人が話しかければまた動く）
+//   name：セッションの名前を付ける。一覧のカードに出る
 // 鍵は起動ごとに作る（ほかのプロセスから書かれないように）
 
 const clip = (s, n) => { s = String(s ?? "").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -98,6 +99,14 @@ export const TOOLS = [
     ].join(""),
     inputSchema: { type: "object", properties: {} },
   },
+  {
+    name: "name",
+    description: [
+      "このセッションの名前を付ける。人の画面の一覧のカードに出て、人はこれで仕事を見分ける。",
+      "何の仕事かわかる短い名詞（10 字くらい）にする。dyve が名前は仮だと知らせたときと、話の中身が名前から離れたときに呼ぶ。",
+    ].join(""),
+    inputSchema: { type: "object", properties: { name: { type: "string", description: "短い名前（10 字くらい）" } }, required: ["name"] },
+  },
 ];
 
 // 受け取ったものを、記録に置ける形に整える（長すぎるものは切る）
@@ -142,12 +151,12 @@ export function answer(log, session, m) {
       if (name === "ask") {
         // 空の ask は、質問を下げる
         if (!Array.isArray(args.questions) || !args.questions.length) {
-          log.add("asks", { session, questions: [] });
+          log.add("asks", { session, questions: [], by: "session" });
           return ok({ content: [{ type: "text", text: "人の画面の質問を下げた" }] });
         }
         const questions = questionsOf(args);
         if (!questions.length) return ok({ content: [{ type: "text", text: "質問が読めなかった。title と、2 つ以上の options（label）を書いて呼び直して" }], isError: true });
-        log.add("asks", { session, questions });
+        log.add("asks", { session, questions, by: "session" });
         return ok({ content: [{ type: "text", text: `${questions.length} 問を人の画面に出した。答えは人の次の発言で届く。state の木で聞いている項目があれば、この並びの番号で書き直して` }] });
       }
       if (name === "state") {
@@ -157,6 +166,12 @@ export function answer(log, session, m) {
       if (name === "done") {
         log.add("done", { session });
         return ok({ content: [{ type: "text", text: "ターンが終わると、人の画面のカードが「終了」になる" }] });
+      }
+      if (name === "name") {
+        const n = clip(String(args.name ?? "").replace(/\s+/g, " "), 20);
+        if (!n) return ok({ content: [{ type: "text", text: "名前が空。name に短い名前を書いて呼び直して" }], isError: true });
+        log.add("name", { session, name: n });
+        return ok({ content: [{ type: "text", text: `名前を「${n}」にした` }] });
       }
       return fail(-32602, `知らない道具：${name}`);
     }

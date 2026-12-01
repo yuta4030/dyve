@@ -15,6 +15,11 @@ const IDLE = 10 * 60 * 1000;
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
+// 発言から仮の名前を付ける（セッションが dyve の name で付け直すまで）。URL はホストだけにする
+export function tempName(text) {
+  return clip(oneLine(text).replace(/https?:\/\/([^/\s]+)\S*/g, "$1").trim() || "頼まれたこと", 20);
+}
+
 // 起こすときの引数。発言は標準入力に stream-json で一通ずつ流す
 // 道具は絞らない。人に聞かずに進め、危ない操作だけを Claude Code の判定（auto）が止める
 // mcp：dyve が貸す道具の口の URL（あれば --mcp-config で足し、その道具だけは聞かずに使えるようにする）
@@ -32,7 +37,7 @@ export function claudeArgs({ prompt, resume = null, resumeAt = null, model = nul
     "--append-system-prompt", prompt,
     ...(model ? ["--model", model] : []),
     "--permission-mode", "auto",
-    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__state", "mcp__dyve__done"] : []),
+    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__state", "mcp__dyve__done", "mcp__dyve__name"] : []),
   ];
 }
 
@@ -126,7 +131,8 @@ export function toolLine(name, input = {}) {
 // 発言の文（清書したものがあれば）。「それ」が指すものがあれば元の文のまま添え、分けて届けたなら受け持つところを添える
 export function withPointed(state, q) {
   if (!q) return "";
-  const text = q.fair ?? q.text;
+  // 清書したものは頼みとして渡し、元の文も削らずに添える（貼り付けた材料が清書で落ちても、届くように）
+  const text = q.fair && q.fair !== q.text ? `${q.fair}\n\n［dyve：上は係が清書した文。人が言った・貼った元の文はそのまま次に写す］\n${q.text}` : q.text;
   const refs = (q.ref ?? []).map((id) => state.said.find((r) => r.id === id)).filter((r) => r && !r.canceled);
   const from = q.quote ? state.sessions.find((x) => x.id === q.from) : null;
   const root = q.of ?? q.id;
@@ -154,10 +160,11 @@ export class Sessions {
   }
 
   // 新しいセッション。返すのはその番号
-  open(name) {
+  // temp：名前が仮（発言の頭から付けた）。セッションに、中身から付け直すよう頼む
+  open(name, temp = false) {
     const id = Math.max(0, ...this.log.state.sessions.map((x) => x.id)) + 1;
     // 起きる場所は、開いたときの場所で決める（あとで人が場所を変えても、続きは同じ場所で）
-    this.log.add("open", { session: id, name, room: this.log.state.room ?? this.room });
+    this.log.add("open", { session: id, name, room: this.log.state.room ?? this.room, ...(temp ? { temp: true } : {}) });
     return id;
   }
 
@@ -202,7 +209,8 @@ export class Sessions {
     const now = userPart(this.user, "セッション");
     const renewed = now !== p.userNote ? `\n［dyve：利用者の書き足し（用語.md・セッション.md）が書き換わった。ここからは、起きたときに読んだものに代えて、次に従う］\n\n${now || "（書き足しはなくなった）"}\n` : "";
     p.userNote = now;
-    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${asked}${renewed}`;
+    const temp = x.temp ? "\n［dyve：このセッションの名前は仮（発言の頭を切ったもの）。何の仕事かわかったら、dyve の name で短い名前を付ける］" : "";
+    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${asked}${temp}${renewed}`;
     // 貼った画像は、文のあとに画像として添える
     const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
     p.h.write(images.length
@@ -213,7 +221,14 @@ export class Sessions {
   // Claude Code を起こす（前の会話があれば --resume で引き継ぐ）
   wake(session) {
     const x = this.log.state.sessions.find((y) => y.id === session);
-    const p = { busy: false, says: [], sent: [], stopped: false, quiet: false, timer: null, claude: x.claude };
+    // live：裏で動いているもの（サブエージェント・裏のシェルなど）。鍵は道具の呼び出しの ID か、タスクの ID
+    const p = { busy: false, says: [], sent: [], stopped: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map() };
+    const sync = () => {
+      const now = [...p.live.values()], was = this.log.state.sessions.find((y) => y.id === session)?.agents ?? [];
+      if (now.length !== was.length || now.some((n, i) => n !== was[i])) this.log.add("agents", { session, live: now });
+      // 裏のものが終わって、答えてもいなければ、しばらく待って閉じる
+      if (!now.length && !p.busy && !p.quiet && this.procs.get(session) === p) this.rest(session, p);
+    };
     const emit = (ev) => {
       if (ev.session_id && ev.session_id !== p.claude) {
         p.claude = ev.session_id;
@@ -225,6 +240,24 @@ export class Sessions {
         const isResult = Array.isArray(content) && content.some((c) => c?.type === "tool_result");
         const says = isResult ? null : p.sent.shift();
         if (says?.length) this.log.add("prompt", { session, say: says[0], uuid: ev.uuid });
+      }
+      // サブエージェントの答えが返ったら、もう動いていない（裏で動かしたものは、終わりの知らせまで待つ）
+      if (ev.type === "user" && !ev.parent_tool_use_id && Array.isArray(ev.message?.content)) {
+        let changed = false;
+        for (const c of ev.message.content) if (c?.type === "tool_result" && p.live.has(c.tool_use_id) && !p.bg.has(c.tool_use_id)) { p.live.delete(c.tool_use_id); changed = true; }
+        if (changed) sync();
+      }
+      // 裏で動くもの（タスク）の始まりと終わり。サブエージェントの呼び出しと同じものなら、その名前のまま
+      if (ev.type === "system" && ev.subtype === "task_started" && ev.task_id) {
+        const key = ev.tool_use_id && p.live.has(ev.tool_use_id) ? ev.tool_use_id : ev.task_id;
+        p.tasks.set(ev.task_id, key);
+        if (ev.tool_use_id && key === ev.tool_use_id) p.bg.add(key);
+        if (!p.live.has(key)) p.live.set(key, clip(oneLine(ev.description || "裏の作業"), 30));
+        sync();
+      }
+      if (ev.type === "system" && ev.subtype === "task_notification" && (ev.task_id || ev.tool_use_id)) {
+        const key = p.tasks.get(ev.task_id) ?? ev.tool_use_id ?? ev.task_id;
+        if (p.live.delete(key)) sync();
       }
       // サブエージェントの中の出来事：道具だけを、呼んだ側の一行の下に出す（文は返事ではないので出さない）
       // 動いているあいだも画面が止まって見えないように
@@ -240,7 +273,13 @@ export class Sessions {
           if (c.type === "text" && c.text.trim()) this.log.add("step", { session, what: "text", text: c.text.trim() });
           if (c.type === "tool_use") {
             // サブエージェントを呼んだら、その中の出来事に付ける名前を覚える
-            if ((c.name === "Agent" || c.name === "Task") && c.id) (p.agents ??= new Map()).set(c.id, clip(oneLine(c.input?.description || c.input?.subagent_type || "サブエージェント"), 30));
+            if ((c.name === "Agent" || c.name === "Task") && c.id) {
+              const name = clip(oneLine(c.input?.description || c.input?.subagent_type || "サブエージェント"), 30);
+              (p.agents ??= new Map()).set(c.id, name);
+              p.live.set(c.id, name);
+              if (c.input?.run_in_background) p.bg.add(c.id);
+              sync();
+            }
             this.log.add("step", { session, what: "tool", text: toolLine(c.name, c.input) });
           }
         }
@@ -268,7 +307,10 @@ export class Sessions {
     p.h.done.then(({ code, stderr }) => {
       clearTimeout(p.timer);
       if (this.procs.get(session) === p) this.procs.delete(session);
-      if (p.stopped) this.log.add("end", { session, claude: p.claude, stopped: true, mark: p.mark });
+      const lost = [...p.live.values()];
+      p.live.clear();
+      if (p.stopped) this.log.add("end", { session, claude: p.claude, stopped: true, mark: p.mark, lost });
+      else if (lost.length) sync();
       // 答えている途中で落ちたら、そうとわかるように終わらせる（しばらく使わなくて閉じたときは何も書かない）
       else if (p.busy && !p.quiet) this.log.add("end", { session, claude: p.claude, error: stderr?.trim() ? clip(oneLine(stderr.trim().split("\n").at(-1)), 200) : `結果を出さずに終わった（終了コード ${code}）` });
       this.pump();
@@ -279,26 +321,38 @@ export class Sessions {
   // 答え終えたら、しばらく待って閉じる（次に話しかけられたら起こし直す）
   rest(session, p) {
     clearTimeout(p.timer);
-    p.timer = setTimeout(() => { if (!p.busy) { p.quiet = true; p.h.end(); } }, this.idle);
+    // 裏でサブエージェントなどが動いているあいだは閉じない（閉じると止まる）
+    p.timer = setTimeout(() => { if (!p.busy && !p.live.size) { p.quiet = true; p.h.end(); } }, this.idle);
     p.timer.unref?.();
   }
 
-  // 人が止める：答えている途中なら止め、待たせていた発言も渡さない。続きを話せば --resume で起き直す
-  stop(session) {
-    this.pending.delete(session);
+  // いまそのセッションの裏で動いているもの（サブエージェントなど）の名前
+  live(session) {
+    return [...(this.procs.get(session)?.live.values() ?? [])];
+  }
+
+  // 人が止める：答えている途中か、裏で何かが動いていれば止め、待たせていた発言も渡さない。続きを話せば --resume で起き直す
+  // 裏でサブエージェントなどが動いているときは、force でなければ止めずに、その名前を返す（人に見せて確かめる）
+  // 返すもの：{ ok, agents? }
+  stop(session, force = false) {
     const p = this.procs.get(session);
-    if (p?.busy) {
+    const agents = this.live(session);
+    if (agents.length && !force) return { ok: false, agents };
+    this.pending.delete(session);
+    if (p && (p.busy || agents.length)) {
       p.stopped = true;
       p.h.kill();
-      return true;
+      return { ok: true };
     }
     const x = this.log.state.sessions.find((y) => y.id === session);
     if (x?.status === "idle") this.log.add("end", { session, stopped: true });
-    return !!x;
+    return { ok: !!x };
   }
 
-  // 発言をセッションから引き上げる：空きを待っているなら外し、いま答えているところなら止める
-  withdraw(say) {
+  // 発言をセッションから引き上げる：空きを待っているなら外す。いま答えているところなら、セッションは止めずに、その発言は進めないよう知らせる
+  // （止めると、ほかの発言のために動いているサブエージェントや、出していた質問までなくなるため）
+  // why：知らせに書く、人がしたこと
+  withdraw(say, why = "取り消した") {
     for (const [session, q] of this.pending) {
       const i = q.indexOf(say);
       if (i < 0) continue;
@@ -306,14 +360,25 @@ export class Sessions {
       if (!q.length) this.pending.delete(session);
       return;
     }
-    for (const [session, p] of this.procs) if (p.busy && p.says.includes(say)) return void this.stop(session);
+    for (const [session, p] of this.procs) {
+      if (!p.busy || !p.says.includes(say)) continue;
+      const x = this.log.state.sessions.find((y) => y.id === session);
+      const s = this.log.state.said.find((r) => r.id === say);
+      const only = p.says.every((id) => id === say);
+      p.says = p.says.filter((id) => id !== say);
+      // その発言だけで始まったターンの間に質問が変わっていたら、ターンの前の質問に戻す（届け間違いの発言で下げた・出し直したもの）
+      const back = only && x && (x.asks ?? null) !== (x.turnAsks ?? null);
+      if (back) this.log.add("asks", { session, questions: x.turnAsks?.questions ?? [], by: "dyve" });
+      p.h.write(`［dyve：人が、さっき届いた発言「${clip(oneLine(s?.fair ?? s?.text), 60)}」を${/^[A-Z]/.test(why) ? " " : ""}${why}。その頼みは進めない。そのために始めたことがあれば、そこでやめる。${back ? "そのあと出し直したり下げたりした質問は、dyve が元に戻した。" : ""}ほかの頼みや、裏で動いているサブエージェントは、そのまま続ける］`);
+      return;
+    }
   }
 
   // 取り消す：まだ答え終えていない発言だけ
   cancel(say) {
     const s = this.log.state.said.find((p) => p.id === say);
     if (!cancelable(s)) return false;
-    this.withdraw(say);
+    this.withdraw(say, "取り消した");
     this.log.add("cancel", { say });
     return true;
   }
@@ -324,10 +389,13 @@ export class Sessions {
     if (!s || s.canceled) return false;
     if (to !== "new" && !shown(this.log.state).some((x) => x.id === to)) return false;
     if (to === s.session) return true;
-    if (s.session != null && !s.done) this.withdraw(say);
-    const target = to === "new" ? this.open(clip(oneLine(s.text), 20)) : to;
-    this.log.add("route", { say, session: target });
-    this.send(target, say);
+    // 名前は仮に発言の頭から付け、セッションが中身から付け直す
+    const target = to === "new" ? null : to;
+    const fresh = target ?? this.open(tempName(s.fair ?? s.text), true);
+    const x = this.log.state.sessions.find((y) => y.id === fresh);
+    if (s.session != null && !s.done) this.withdraw(say, `${x.sym}「${x.name}」へ付け替えた`);
+    this.log.add("route", { say, session: fresh });
+    this.send(fresh, say);
     return true;
   }
 

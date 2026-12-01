@@ -28,7 +28,7 @@ const BATCH = 50;
 // imageDir：貼った画像を置く場所
 // terminal：押したシェルを動かすターミナルの窓を開く関数（テストで差し替える）。runDir：そのための小さなスクリプトと出力を置く場所
 // mcpKey：セッションに貸す道具の口の鍵（/mcp/<鍵>/<セッション>）。なければその口は開けない
-export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), imageDir = path.join(os.tmpdir(), "dyve-images"), mcpKey = null }) {
+export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), imageDir = path.join(os.tmpdir(), "dyve-images"), mcpKey = null, kakari = null }) {
   const clients = new Set();
   // 記録に残さない知らせ（ターミナルで動いているシェルの出力）。画面の中だけで使う
   const emit = (event, data) => { const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of clients) res.write(chunk); };
@@ -91,13 +91,13 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const qs = x.asks?.questions ?? [];
         const got = (Array.isArray(b.answers) ? b.answers : []).filter((a) => Number.isInteger(a?.q) && qs[a.q] && String(a.a ?? "").trim());
         if (!got.length) {
-          log.add("asks", { session: x.id, questions: [] });
+          log.add("asks", { session: x.id, questions: [], by: "human" });
           return json(200, { ok: true });
         }
         const lines = got.map((a) => `${a.q + 1}. ${qs[a.q].title}：${String(a.a).trim()}`);
         const rest = qs.map((_, i) => i).filter((i) => !got.some((a) => a.q === i));
         // 先に質問を残りだけにしてから渡す（ターンの頭に載せる「画面に出ている質問」が、残りになるように）
-        log.add("asks", { session: x.id, questions: rest.map((i) => qs[i]), keep: rest });
+        log.add("asks", { session: x.id, questions: rest.map((i) => qs[i]), keep: rest, by: "human" });
         const left = rest.length ? `\n\nまだ答えていない問い（画面に残してある。番号は詰め直した）\n${rest.map((i, j) => `${j + 1}. ${qs[i].title}`).join("\n")}` : "";
         const record = log.add("say", { text: `質問への答え\n${lines.join("\n")}${left}`, to: x.id });
         sessions.send(x.id, record.seq);
@@ -202,9 +202,19 @@ export function createServer({ log, sessions = null, room = null, shell = proces
       if (route === "POST /api/cancel" || route === "POST /api/stop" || route === "POST /api/move") {
         if (!sessions) return json(409, { ok: false, message: "セッションがない" });
         const b = await readJson(req);
-        const ok = route === "POST /api/cancel" ? sessions.cancel(Number(b.say))
-          : route === "POST /api/stop" ? sessions.stop(Number(b.session))
-          : sessions.move(Number(b.say), b.to === "new" ? "new" : Number(b.to));
+        // 止める：裏でサブエージェントなどが動いていれば、force でなければ止めずにその名前を返す（画面で確かめてから、もう一度押す）
+        if (route === "POST /api/stop") {
+          const r = sessions.stop(Number(b.session), !!b.force);
+          return json(r.ok ? 200 : 409, r);
+        }
+        const ok = route === "POST /api/cancel" ? sessions.cancel(Number(b.say)) : sessions.move(Number(b.say), b.to === "new" ? "new" : Number(b.to));
+        return json(ok ? 200 : 409, { ok });
+      }
+      // 係が出した案（新しいセッションをいくつも起こす）を決める：split なら案のとおり分けて、one なら一つの新しいセッションへ
+      if (route === "POST /api/accept") {
+        if (!kakari) return json(409, { ok: false, message: "係がいない" });
+        const b = await readJson(req);
+        const ok = kakari.accept(Number(b.say), b.how === "one" ? "one" : "split");
         return json(ok ? 200 : 409, { ok });
       }
       if (route === "GET /api/events") {

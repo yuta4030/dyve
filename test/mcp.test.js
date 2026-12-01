@@ -18,7 +18,7 @@ test("MCP：始まりのあいさつと道具の一覧に答え、通知には�
   assert.deepEqual(init.result.capabilities, { tools: {} });
   assert.equal(answer(log, 1, { jsonrpc: "2.0", method: "notifications/initialized" }), null);
   const list = answer(log, 1, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "state", "done"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "state", "done", "name"]);
   assert.equal(answer(log, 1, { jsonrpc: "2.0", id: 3, method: "server/discover" }).error.code, -32601);
   assert.ok(TOOLS.every((t) => t.inputSchema.type === "object"));
 });
@@ -38,6 +38,19 @@ test("ask：質問を記録に置き、前の質問は置き換わる。読め�
   assert.equal(x.asks, null);
   assert.equal(x.tree[0].items[0].ask, undefined);
   assert.equal(call(log, "ask", { questions: [] }, 9).error.code, -32602);
+});
+
+test("name：セッションの名前を付ける（仮の名前でなくなる）。空なら断る。質問はだれが下げたか残す", () => {
+  const log = setup();
+  log.add("open", { session: 2, name: "https://exa…", temp: true });
+  assert.match(call(log, "name", { name: "  見積もり   の比較 " }, 2).result.content[0].text, /見積もり の比較/);
+  const x = log.state.sessions.find((y) => y.id === 2);
+  assert.equal(x.name, "見積もり の比較");
+  assert.equal(x.temp, false);
+  assert.equal(call(log, "name", { name: " " }, 2).result.isError, true);
+  call(log, "ask", { questions: [{ title: "案", options: [{ label: "甲" }, { label: "乙" }] }] }, 2);
+  call(log, "ask", { questions: [] }, 2);
+  assert.equal(x.flow.at(-1).text, "セッションが質問を下げた");
 });
 
 test("state：木を記録に置く。長すぎるものや形の崩れは整える", () => {
