@@ -142,6 +142,12 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .card.low.mark::after { background: var(--sub); }
 .card .act[aria-pressed="true"] { opacity: 1; color: var(--ink); }
 .head { display: flex; align-items: baseline; gap: 8px; }
+.head .name { flex: 0 1 auto; }
+.head .grow { flex: 1; }
+/* 計画の札：済んだ数 / 全部。全部済んだら済んだ色 */
+.pc { display: inline-flex; align-items: center; gap: 3px; align-self: center; flex: none; font-size: 11px; color: var(--sub); font-variant-numeric: tabular-nums; border: 1px solid var(--line); border-radius: 999px; padding: 0 6px 0 4px; }
+.pc svg { width: 11px; height: 11px; }
+.pc.all { color: var(--wait); border-color: color-mix(in srgb, var(--wait) 40%, var(--line)); }
 .sym { font-weight: 700; font-size: 18px; }
 .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 /* 状態はアイコンだけ（名前は title）。形で見分け、色を添える */
@@ -154,7 +160,18 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 /* 質問が出ているカード：二枚分の幅で前に並べ、その場で答えられる */
 .card.asking { border-color: color-mix(in srgb, var(--run) 45%, var(--line)); }
 .card .asks { position: static; margin-top: 2px; box-shadow: none; cursor: default; }
+/* 二枚分のときは横に二つに分ける：左に答え、右に一枚分の幅の質問（質問を横に引き伸ばさない）。左は質問の高さに合わせてスクロール */
+.card.pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); column-gap: 14px; row-gap: 6px; }
+.card.pair > .head { grid-column: 1; grid-row: 1; }
+.card.pair > .last, .card.pair > .steps { grid-column: 1; grid-row: 2; contain: size; min-height: 3lh; overflow-y: auto; }
+#cards.big .card.pair > .last, #cards.big .card.pair > .steps { min-height: calc(var(--lines, 4) * 1lh); }
+.card.pair > .asks { grid-column: 2; grid-row: 1 / span 2; margin-top: 0; align-self: start; }
 .turns .note { color: var(--sub); font-size: 12px; }
+/* 大きいカードは、動いているあいだも答えが届いたあとと同じ高さを保つ（中身が一行でも縮めない。質問が出ているカードは質問の分だけ） */
+#cards.big .card:not(.asking) > .steps { min-height: calc(var(--lines, 4) * 1lh); }
+/* 大きいカードの答えは、行の数で切らずにスクロールして読める */
+#cards.big .card:not(.pair) > .last { height: calc(var(--lines, 4) * 1lh); }
+#cards.big .card > .last, .card.pair > .last { display: block; -webkit-line-clamp: none; overflow-y: auto; overscroll-behavior: contain; }
 .last { color: var(--sub); display: -webkit-box; -webkit-line-clamp: var(--lines, 4); -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .status.run svg { animation: blink 1.2s infinite; }
 .status .n { font-size: 10px; font-weight: 600; margin-left: 1px; align-self: flex-end; }
@@ -169,7 +186,8 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 #peek .bar button { color: var(--sub); }
 #peek .bar button:hover { color: var(--ink); }
 #peek .bar { flex-wrap: wrap; row-gap: 6px; }
-#peek .bar .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#peek .bar .grow { flex: 1; }
+#peek .bar .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #peek .bar [data-side] { flex: none; align-self: center; margin-left: auto; }
 #peek .bar [data-side][aria-pressed="true"] { color: var(--ink); }
 .body { display: grid; grid-template-columns: minmax(0, 860px) minmax(min(220px, var(--side, 300px)), var(--side, 300px)); gap: 16px; align-items: start; }
@@ -226,7 +244,6 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .steps .step { display: flex; gap: 6px; align-items: flex-start; min-width: 0; }
 .steps .step > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .steps .step.s-doing { color: var(--ink); }
-.steps .c { font-size: 11px; }
 /* 下：答えを待っている質問（会話の下に留まる） */
 .asks { position: sticky; bottom: 0; margin-top: 12px; background: var(--panel); border: 1px solid color-mix(in srgb, var(--run) 40%, var(--line)); border-radius: 12px; box-shadow: 0 -6px 16px rgba(0, 0, 0, .06); }
 .asks .tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
@@ -420,7 +437,8 @@ const L = {
   askOpen: "広げる",
   askRef: (n) => `Q${n}`,
   plan: { plan: "これから", doing: "やっている", done: "済んだ" },
-  planCount: "済んだ項目 / 全部",
+  planCount: "計画（済んだ項目 / 全部）",
+  planMark: { done: "✓", doing: "▸", plan: "・" },
   best: "★ ",
   lost: "つながりが切れた。つなぎ直している",
   room: "作業する場所",
@@ -480,7 +498,7 @@ function excerptOf(s) {
     out.push(/^#+\s/.test(l) ? `<b>${inline(l.replace(/^#+\s+/, ""))}</b>`
       : m ? `${"　".repeat(Math.min(Math.floor(m[1].replace(/\t/g, "    ").length / 2), 3))}${/\d/.test(m[2]) ? esc(m[2]) + " " : "• "}${inline(m[3])}`
       : inline(l.replace(/^>\s?/, "").trim()));
-    if (out.length >= 30) break;
+    if (out.length >= 400) break;
   }
   return out.join("\n");
 }
@@ -884,17 +902,21 @@ function renderCards() {
   const btn = (x) => stoppable(x)
     ? stopBtn(x)
     : `<button class="act icon" data-fold="${x.id}" title="${esc(L.fold)}" aria-label="${esc(L.fold)}">${ICON.fold}</button>`;
+  el.classList.toggle("big", bigCard());
+  // 描き直してもスクロールした位置は保つ
+  const scrolled = new Map([...el.querySelectorAll(".card[data-go] > .last")].filter((e) => e.scrollTop).map((e) => [e.parentElement.dataset.go, e.scrollTop]));
   el.innerHTML = live.length
     ? open.map((x) => `
-    <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${asking(x) ? " asking" : ""}${answering === x.id ? " answering" : ""}${vimOn() && sel === x.id ? " sel" : ""}${x.room && manyRooms() ? " roomed" : ""}" data-go="${x.id}" style="${x.room && manyRooms() ? `--rh:${roomHue(x.room)};` : ""}${asking(x) && wide > 1 ? `grid-column: span ${wide}` : ""}">
-      <div class="head"><span class="sym">${esc(x.sym)}</span>${nameOf(x)}${roomTag(x)}${lowBtn(x)}${btn(x)}${statusOf(x)}</div>
-      ${stepsOf(x) || `<div class="last">${bigCard() ? excerptOf(x.last) : inline(headOf(x.last))}</div>`}
+    <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${asking(x) ? " asking" : ""}${asking(x) && wide > 1 ? " pair" : ""}${answering === x.id ? " answering" : ""}${vimOn() && sel === x.id ? " sel" : ""}${x.room && manyRooms() ? " roomed" : ""}" data-go="${x.id}" style="${x.room && manyRooms() ? `--rh:${roomHue(x.room)};` : ""}${asking(x) && wide > 1 ? `grid-column: span ${wide}` : ""}">
+      <div class="head">${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}<span class="grow"></span>${roomTag(x)}${lowBtn(x)}${btn(x)}</div>
+      ${stepsOf(x) || `<div class="last">${bigCard() || (asking(x) && wide > 1) ? excerptOf(x.last) : inline(headOf(x.last))}</div>`}
       ${asking(x) ? asksOf(x, answering === x.id) : ""}
       <div class="split" data-split="card" title="${esc(L.split)}"></div>
     </div>`).join("") +
       // 畳んだものは、一覧の下に小さな札で並べる
-      (folded.length ? `<div class="shelf">${folded.map((x) => `<span class="tag${marked(x) ? " mark" : ""}" data-go="${x.id}" title="${esc(headOf(x.last))}"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${statusOf(x)}<button class="act icon" data-unfold="${x.id}" title="${esc(L.unfold)}" aria-label="${esc(L.unfold)}">${ICON.unfold}</button></span>`).join("")}</div>` : "")
+      (folded.length ? `<div class="shelf">${folded.map((x) => `<span class="tag${marked(x) ? " mark" : ""}" data-go="${x.id}" title="${esc(headOf(x.last))}">${statusOf(x)}<span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span><button class="act icon" data-unfold="${x.id}" title="${esc(L.unfold)}" aria-label="${esc(L.unfold)}">${ICON.unfold}</button></span>`).join("")}</div>` : "")
     : `<div class="empty">${esc(L.emptyCards)}</div>`;
+  for (const [id, top] of scrolled) { const e = el.querySelector(`.card[data-go="${id}"] > .last`); if (e) e.scrollTop = top; }
 }
 
 // 質問への答え（送るまでは画面の中だけ）：セッション -> { seq（どの質問の束か）, at（いま見ている質問）, picked（質問 -> 選んだ名前）, small（小さくしているか） }
@@ -973,9 +995,17 @@ function stepsOf(x) {
   const p = x.plan ?? [];
   const doing = p.filter((it) => it.status === "doing"), next = p.find((it) => it.status === "plan");
   if (!doing.length && !next) return "";
-  const done = p.filter((it) => it.status === "done").length;
   const row = (it) => `<div class="step s-${it.status}">${markOf(it.status)}<span>${esc(it.text)}</span></div>`;
-  return `<div class="steps">${doing.map(row).join("")}${next ? row(next) : ""}<span class="c" title="${esc(L.planCount)}">${done}/${p.length}</span></div>`;
+  return `<div class="steps">${doing.map(row).join("")}${next ? row(next) : ""}</div>`;
+}
+
+// 計画の札：タイトルの右に、済んだ項目の数と全部の数。全部済んでも残し、載せると項目が並ぶ
+function planChip(x) {
+  const p = x.plan ?? [];
+  if (!p.length) return "";
+  const done = p.filter((it) => it.status === "done").length, all = done === p.length;
+  const tip = [L.planCount, ...p.map((it) => `${L.planMark[it.status] ?? L.planMark.plan} ${it.text}`)].join("\n");
+  return `<span class="pc${all ? " all" : ""}" title="${esc(tip)}">${ICON.st[all ? "done" : "run"]}<span>${done}/${p.length}</span></span>`;
 }
 
 // 下の質問：一問ずつ。上の一行に番号と答え、送る。選んだら、まだ答えていない次の質問へ
@@ -1002,7 +1032,7 @@ function renderPeek() {
   seen.set(x.id, x.endedAt);
   const main = $("main"), keep = atBottom(main), side = x.plan?.length && !layout.sideOff;
   el.innerHTML = `
-    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${statusOf(x)}${infoOf(x)}${x.plan?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
+    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}<span class="grow"></span>${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${infoOf(x)}${x.plan?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
     <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${planOf(x)}</aside>` : ""}</div>`;
   if (keep) main.scrollTop = main.scrollHeight;
 }

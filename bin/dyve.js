@@ -27,7 +27,8 @@ const USAGE = `使い方:
   --kakari-shadow on|off  覗いて直に届けた発言も、裏で係に読ませて記録に残す（既定：on。届け先は変えない）
   --slots N       同時に答えていられるセッションの数（既定：3）
   --claude CMD    Claude Code のコマンド（既定：claude）
-  --k2down DIR    決断ルール（k2down）を置く場所。渡したときだけ、聞いたことと答えを記録し、ルールをセッションに渡す
+  --k2down DIR    決断ルール（k2down）の共有の場所。root に k2down の rules.json がない場所で、場所の名前を範囲にして使う
+                  （root に rules.json がある場所は、渡さなくてもそれを使う）
   --k2down-cmd CMD  k2down のコマンド（既定：k2down）
   -h, --help      この使い方を出す`;
 
@@ -100,17 +101,15 @@ for (const x of log.state.sessions) if (x.status === "run") log.add("end", { ses
 // 裏で動いていたもの（サブエージェントなど）も、もう動いていない
 for (const x of log.state.sessions) if (x.agents?.length) log.add("agents", { session: x.id, live: [] });
 
-// 決断ルール（k2down）：場所を渡したときだけ。呼べなければ使わない
+// 決断ルール（k2down）：場所の root に rules.json があればそれを、なければ --k2down の共有の場所を使う。k2down が呼べなければ使わない
+const k2cmd = v["k2down-cmd"].includes("/") ? path.resolve(v["k2down-cmd"]) : v["k2down-cmd"];
+const k2no = k2downMissing(k2cmd);
+if (k2no && v.k2down) process.stderr.write(`注意：${k2no}\n`);
 let k2down = null;
-if (v.k2down) {
-  const k2cmd = v["k2down-cmd"].includes("/") ? path.resolve(v["k2down-cmd"]) : v["k2down-cmd"];
-  const no = k2downMissing(k2cmd);
-  if (no) process.stderr.write(`注意：${no}\n`);
-  else {
-    const dir = path.resolve(v.k2down);
-    fs.mkdirSync(dir, { recursive: true });
-    k2down = new K2down({ log, dir, cmd: k2cmd }).start();
-  }
+if (!k2no) {
+  const dir = v.k2down ? path.resolve(v.k2down) : null;
+  if (dir) fs.mkdirSync(dir, { recursive: true });
+  k2down = new K2down({ log, dir, room, cmd: k2cmd }).start();
 }
 
 // 利用者の書き足し（用語.md・係.md・セッション.md）は、記録と同じフォルダに置く
@@ -128,7 +127,7 @@ const askOf = (model) => claudeAsk({ cmd: claude, model, cwd: kakariDir, user: p
 const hard = v["kakari-hard"] && v["kakari-hard"] !== "none" ? askOf(v["kakari-hard"]) : null;
 // 係は、道具の口が決まってから（サーバーが待ちはじめてから）読みはじめる
 const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard, shadow: v["kakari-shadow"] !== "off" });
-const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images"), k2down: !!k2down });
+const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images"), k2down });
 server.on("error", (e) => die(e.code === "EADDRINUSE" ? `ポート ${port} はもう使われている` : e.message));
 server.listen(port, "127.0.0.1", () => {
   sessions.mcpUrl = (id) => `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/${id}`;
@@ -139,7 +138,7 @@ server.listen(port, "127.0.0.1", () => {
     const x = s.session != null && log.state.sessions.find((y) => y.id === s.session);
     if (x && !s.canceled && !x.flow.some((f) => f.say === s.id)) sessions.send(x.id, s.id);
   }
-  process.stdout.write(`チャット：http://127.0.0.1:${server.address().port}/\n記録：${file}（${log.state.seq} 件）\n${k2down ? `決断ルール：${k2down.dir}\n` : ""}既定の場所：${here}${log.state.rooms.length > 1 ? `（ほかに ${log.state.rooms.length - 1} か所）` : ""}\n`);
+  process.stdout.write(`チャット：http://127.0.0.1:${server.address().port}/\n記録：${file}（${log.state.seq} 件）\n${k2down?.dir ? `決断ルール：${k2down.dir}（root に rules.json がある場所はそれ）\n` : k2down ? "決断ルール：root に rules.json がある場所だけ\n" : ""}既定の場所：${here}${log.state.rooms.length > 1 ? `（ほかに ${log.state.rooms.length - 1} か所）` : ""}\n`);
 });
 const quit = () => {
   kakari.stop();

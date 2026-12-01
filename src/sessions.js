@@ -157,7 +157,7 @@ export class Sessions {
   // mcpUrl(session)：そのセッションに貸す道具の口の URL（サーバーが待ちはじめてから決まる）
   // restore(job)：ファイルを戻す（claudeRestore と同じ形）
   constructor({ log, spawn, room, model = null, effort = null, slots = 3, prompt = null, idle = IDLE, user = null, mcpUrl = null, restore = null, images = null, k2down = null }) {
-    // k2down：決断ルール（使うときだけ。使い方といまのルールを指示に足す）
+    // k2down：決断ルール（その場所で使うときだけ、使い方といまのルールを指示に足す）
     Object.assign(this, { log, spawn, room, model, effort, slots, idle, user, mcpUrl, restore, images, k2down });
     this.prompt = prompt ?? fs.readFileSync(PROMPT, "utf8").trim();
     this.pending = new Map(); // セッション -> 空きを待っている発言（動いているセッションが slots に達しているとき）
@@ -216,8 +216,12 @@ export class Sessions {
     const renewed = now !== p.userNote ? `\n［dyve：利用者の書き足し（用語.md・セッション.md）が書き換わった。ここからは、起きたときに読んだものに代えて、次に従う］\n\n${now || "（書き足しはなくなった）"}\n` : "";
     p.userNote = now;
     // 決断ルールが起きたときから変わっていたら、新しいルールを添える
+    // 場所の root に rules.json ができた・なくなったときも、ここで知らせる
     const rules = this.k2down?.rules(x.room ?? this.room) ?? null;
-    const ruled = rules !== p.rules ? `\n［dyve：k2down のルールが変わった。ここからは、起きたときに読んだものに代えて、次のルールを使う］\n\n${rulesPart(rules)}\n` : "";
+    const ruled = rules === p.rules ? ""
+      : rules === null ? "\n［dyve：k2down のルールはこの場所では使わなくなった。ここからは決断ルールの指示に従わない］\n"
+      : p.rules === null ? `\n［dyve：この場所で k2down の決断ルールを使いはじめた。ここからは次に従う］\n\n${this.k2down.prompt(x.room ?? this.room)}\n\n${rulesPart(rules)}\n`
+      : `\n［dyve：k2down のルールが変わった。ここからは、起きたときに読んだものに代えて、次のルールを使う］\n\n${rulesPart(rules)}\n`;
     p.rules = rules;
     const temp = x.temp ? "\n［dyve：このセッションの名前は仮（発言の頭を切ったもの）。何の仕事かわかったら、dyve の name で短い名前を付ける］" : "";
     const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${asked}${temp}${renewed}${ruled}`;
@@ -320,9 +324,9 @@ export class Sessions {
     };
     // 起きたときに読んだ書き足し（ターンごとに読み直して、変わっていたら知らせる）
     p.userNote = userPart(this.user, "セッション");
-    // 決断ルールは、使い方といまのルールを dyve の指示の後ろ（利用者の書き足しの前）に足す
+    // 決断ルールは、使い方といまのルールを dyve の指示の後ろ（利用者の書き足しの前）に足す（その場所で使うときだけ）
     p.rules = this.k2down?.rules(x.room ?? this.room) ?? null;
-    const base = this.k2down ? `${this.prompt}\n\n${this.k2down.prompt(x.room ?? this.room)}\n\n${rulesPart(p.rules)}` : this.prompt;
+    const base = p.rules !== null ? `${this.prompt}\n\n${this.k2down.prompt(x.room ?? this.room)}\n\n${rulesPart(p.rules)}` : this.prompt;
     p.h = this.spawn({ args: claudeArgs({ prompt: withUser(base, this.user, "セッション"), resume: x.claude, resumeAt: x.resumeAt, model: this.model, effort: this.effort, mcp: this.mcpUrl?.(session) ?? null }), cwd: x.room ?? this.room }, emit);
     this.procs.set(session, p);
     p.h.done.then(({ code, stderr }) => {

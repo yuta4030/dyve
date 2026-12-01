@@ -187,3 +187,23 @@ test("利用枠の吹き出し：戻る時刻と残り時間", () => {
   assert.deepEqual(resetOf(at(2026, 10, 28, 15, 47), now), ["11/28 15:47", "3 日 2 時間"]);
   assert.deepEqual(resetOf(at(2026, 10, 25, 13, 0), now)[1], "0 分");
 });
+
+test("カード：大きいカードの答えはスクロールして読め、描き直しても位置を保つ。二枚分の質問のカードは左に答え、右に一枚分の質問", () => {
+  assert.match(html, /#cards\.big \.card > \.last[^{]*\{[^}]*overflow-y: auto/);
+  assert.match(html, /\.card\.pair \{ display: grid; grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/);
+  assert.match(html, /\.card\.pair > \.asks \{ grid-column: 2;/);
+  assert.match(script, /asking\(x\) && wide > 1 \? " pair" : ""/);
+  assert.match(script, /for \(const \[id, top\] of scrolled\)/);
+});
+
+test("カード：状態のアイコンはタイトルの左、計画の札はタイトルの右。札は全部済んでも残る", () => {
+  assert.match(script, /<div class="head">\$\{statusOf\(x\)\}<span class="sym">\$\{esc\(x\.sym\)\}<\/span>\$\{nameOf\(x\)\}\$\{planChip\(x\)\}/);
+  const planChip = fn("planChip");
+  globalThis.L = { planCount: "計画", planMark: { done: "v", doing: ">", plan: "-" } };
+  globalThis.ICON = { st: { done: "D", run: "R" } };
+  globalThis.esc = (s) => s;
+  assert.equal(planChip({ plan: [] }), "");
+  assert.match(planChip({ plan: [{ text: "a", status: "done" }, { text: "b", status: "done" }] }), /class="pc all"[^>]*>D<span>2\/2<\/span>/);
+  assert.match(planChip({ plan: [{ text: "a", status: "done" }, { text: "b", status: "doing" }] }), /title="計画\nv a\n> b"/);
+  delete globalThis.L; delete globalThis.ICON; delete globalThis.esc;
+});
