@@ -24,6 +24,7 @@ body { display: grid; grid-template-columns: minmax(min(280px, var(--chat, 340px
 .split::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; border-radius: 1px; }
 .split:hover::after, body.dragging .split::after { background: color-mix(in srgb, var(--run) 45%, transparent); }
 #chat > .split { right: -4px; }
+.card > .split { right: -8px; }
 .side > .split { left: -12px; }
 body.dragging, body.dragging * { cursor: col-resize !important; user-select: none; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
@@ -119,13 +120,12 @@ button.chip:hover { color: var(--ink); text-decoration: underline; }
 #note { font-size: 12px; color: var(--sub); min-height: 1em; margin-top: 4px; }
 
 main { min-height: 0; overflow-y: auto; padding: 14px; }
-#cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-content: start; }
+#cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--card, 260px), 100%), 1fr)); gap: 12px; align-content: start; }
 .shelf { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; border-top: 1px dashed var(--line); }
 .tag { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 10px; background: var(--panel); font-size: 12px; cursor: pointer; max-width: 260px; }
 .tag:hover { border-color: var(--sub); }
 .tag .sym { font-size: 12px; }
 .tag .name { font-weight: 500; }
-.tag .status { padding: 0 6px; font-size: 11px; }
 .tag.mark { border-color: var(--mark); }
 #cards .empty { color: var(--sub); }
 .card { display: flex; flex-direction: column; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-height: 120px; position: relative; }
@@ -139,14 +139,16 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .head { display: flex; align-items: baseline; gap: 8px; }
 .sym { font-weight: 700; font-size: 18px; }
 .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.status { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--soft); color: var(--sub); white-space: nowrap; }
+/* 状態はアイコンだけ（名前は title）。形で見分け、色を添える */
+.status { display: inline-flex; align-self: center; flex: none; color: var(--sub); }
+.status.done { color: var(--wait); }
 .status.run { color: var(--run); }
 .status.wait { color: var(--wait); }
 .status.fail { color: var(--fail); }
 .card { cursor: pointer; }
 .turns .note { color: var(--sub); font-size: 12px; }
-.last { color: var(--sub); display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
-.status.run::before { content: "● "; animation: blink 1.2s infinite; }
+.last { color: var(--sub); display: -webkit-box; -webkit-line-clamp: var(--lines, 4); -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.status.run svg { animation: blink 1.2s infinite; }
 @keyframes blink { 50% { opacity: .2; } }
 
 #peek .bar { display: flex; align-items: baseline; gap: 10px; position: sticky; top: -14px; z-index: 1; margin: -14px -14px 12px; padding: 12px 14px 10px; background: var(--bg); border-bottom: 1px solid var(--line); }
@@ -230,6 +232,7 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .md h3, .md h4, .md h5, .md h6 { margin: .9em 0 .4em; font-size: 1em; }
 .md h3 { font-size: 1.12em; }
 .md ul, .md ol { padding-left: 1.4em; }
+.md li > ul, .md li > ol { margin: .15em 0 0; }
 .md code { font: .92em ui-monospace, Menlo, monospace; background: var(--soft); padding: 1px 4px; border-radius: 4px; }
 .md pre { background: var(--soft); padding: 8px 10px; border-radius: 6px; overflow-x: auto; }
 .turns .ai { position: relative; }
@@ -413,6 +416,22 @@ function headOf(s) {
   return line.length > 140 ? line.slice(0, 139) + "…" : line;
 }
 
+// 大きいカードの中身：はじめの何行か。コードの塊と表の区切りは外し、見出しは太く、箇条書きは「•」に。入りきらないところは CSS が切る
+function excerptOf(s) {
+  const out = [];
+  let code = false;
+  for (const l of String(s ?? "").split("\n")) {
+    if (/^```/.test(l)) { code = !code; continue; }
+    if (code || !l.trim() || /^\s*\|?\s*:?-{2,}|^\s*-{3,}\s*$/.test(l)) continue;
+    const m = l.match(/^(\s*)([-*+]|\d+[.)])\s+(.*)$/);
+    out.push(/^#+\s/.test(l) ? `<b>${inline(l.replace(/^#+\s+/, ""))}</b>`
+      : m ? `${"　".repeat(Math.min(Math.floor(m[1].replace(/\t/g, "    ").length / 2), 3))}${/\d/.test(m[2]) ? esc(m[2]) + " " : "• "}${inline(m[3])}`
+      : inline(l.replace(/^>\s?/, "").trim()));
+    if (out.length >= 30) break;
+  }
+  return out.join("\n");
+}
+
 // リンクの決まり（設定から作る）：{ re, url }。画面の中だけで持つ
 let LINK_RULES = [];
 
@@ -469,6 +488,31 @@ function md(src) {
   const LIST = /^\s*([-*+]|\d+[.)])\s+/;
   const START = /^(```|#{1,6}\s|>|\s*\||\s*([-*+]|\d+[.)])\s)/;
   const cells = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+  // 箇条書き：字下げが深い行は、すぐ上の項目の中の箇条書きにする。項目の下の字下げた行は続き。空行をはさんでも、次が箇条書きなら続ける
+  const indent = (t) => t.match(/^\s*/)[0].replace(/\t/g, "    ").length;
+  const kind = (t) => (/^\s*\d/.test(t) ? "ol" : "ul");
+  const list = (i) => {
+    const base = indent(lines[i]), tag = kind(lines[i]), items = [];
+    while (i < lines.length) {
+      const t = lines[i];
+      if (!t.trim()) {
+        let j = i + 1;
+        while (j < lines.length && !lines[j].trim()) j++;
+        if (j < lines.length && LIST.test(lines[j]) && indent(lines[j]) >= base && items.length) { i = j; continue; }
+        break;
+      }
+      const d = indent(t);
+      if (LIST.test(t) && d <= base) {
+        if (d < base || kind(t) !== tag) break;
+        items.push({ text: inline(t.replace(LIST, "")), kids: "" });
+        i++;
+      } else if (d > base && items.length) {
+        if (LIST.test(t)) { let html; [html, i] = list(i); items.at(-1).kids += html; }
+        else { items.at(-1).text += `<br>${inline(t.trim())}`; i++; }
+      } else break;
+    }
+    return [`<${tag}>${items.map((it) => `<li>${it.text}${it.kids}</li>`).join("")}</${tag}>`, i];
+  };
   const out = [];
   for (let i = 0; i < lines.length;) {
     const l = lines[i];
@@ -486,9 +530,9 @@ function md(src) {
       out.push("<hr>");
       i++;
     } else if (LIST.test(l)) {
-      const tag = /^\s*\d/.test(l) ? "ol" : "ul", items = [];
-      while (i < lines.length && LIST.test(lines[i])) items.push(lines[i++].replace(LIST, ""));
-      out.push(`<${tag}>${items.map((t) => `<li>${inline(t)}</li>`).join("")}</${tag}>`);
+      let html;
+      [html, i] = list(i);
+      out.push(html);
     } else if (/^\s*\|/.test(l) && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1] ?? "")) {
       const head = cells(l), rows = [];
       for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) rows.push(cells(lines[i]));
@@ -602,7 +646,18 @@ const ICON = {
   folder: svg('<path d="M3 6a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/>'),
   // 巻き戻す：左回りの矢印
   rewind: svg('<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 3v6h6"/>'),
+  // 状態。まだ：点線の丸。実行中：点（点滅）。待ち：吹き出し（こちらの番）。終了：丸にチェック。失敗：三角に！。止めた：四角
+  st: {
+    idle: svg('<circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/>'),
+    run: svg('<circle cx="12" cy="12" r="5" fill="currentColor"/>'),
+    wait: svg('<path d="M4 5h16v11H9l-5 4z"/>'),
+    done: svg('<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>'),
+    fail: svg('<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5v.01"/>'),
+    stop: svg('<rect x="6" y="6" width="12" height="12" rx="2"/>'),
+  },
 };
+// 状態の印：アイコンだけ。名前はマウスを載せると出る
+const statusOf = (x) => `<span class="status ${x.status}" role="img" title="${esc(L.status[x.status])}" aria-label="${esc(L.status[x.status])}">${ICON.st[x.status] ?? ""}</span>`;
 
 // ボタンは文字で作らない：アイコンだけ（説明はマウスを載せると出る）か、アイコンと短い名前のチップ
 // 発言に貼った画像：小さく並べ、押すと別の窓で大きく見る
@@ -614,23 +669,40 @@ const chipBtn = (attrs, icon, label, title = label, cls = "") => `<button class=
 const layout = (() => { try { return JSON.parse(localStorage.getItem("dyve.layout")) ?? {}; } catch { return {}; } })();
 const saveLayout = () => { try { localStorage.setItem("dyve.layout", JSON.stringify(layout)); } catch {} };
 const applyLayout = () => {
-  for (const k of ["chat", "side"]) layout[k] ? document.documentElement.style.setProperty(`--${k}`, `${layout[k]}px`) : document.documentElement.style.removeProperty(`--${k}`);
+  for (const k of ["chat", "side", "card"]) layout[k] ? document.documentElement.style.setProperty(`--${k}`, `${layout[k]}px`) : document.documentElement.style.removeProperty(`--${k}`);
+  // カードの中身の行の数：幅とともに高さも伸ばすので、面積に合わせて増やす
+  layout.card ? document.documentElement.style.setProperty("--lines", linesOf(layout.card)) : document.documentElement.style.removeProperty("--lines");
 };
+// カードの大きさ：既定は 260px で 4 行。大きいときは、答えの頭の一行ではなく、はじめの何行かを出す
+const CARD = 260;
+const linesOf = (w) => Math.min(30, Math.max(4, Math.round(4 * (w / CARD) ** 1.5)));
+const bigCard = () => (layout.card ?? CARD) >= 320;
 applyLayout();
 $("[data-split=chat]").title = L.split;
 // 取っ手を引く：取っ手が指の下に来るように幅を合わせる（右のパネルは真ん中寄せで動きが半分になるので、何度か寄せる）
-let drag = null;
-const MIN = { chat: 220, side: 180 }, MAX = { chat: () => innerWidth - 360, side: () => 640 };
+let drag = null, from = null, dragged = false;
+const MIN = { chat: 220, side: 180, card: 200 }, MAX = { chat: () => innerWidth - 360, side: () => 640, card: () => Math.max(200, $("#cards").clientWidth) };
 document.addEventListener("pointerdown", (e) => {
   const h = e.target.closest?.("[data-split]");
   if (!h || e.button !== 0) return;
   e.preventDefault();
   drag = h.dataset.split;
+  // カードは列に合わせて伸びるので、引いた分だけ足す（取っ手を指に合わせない）
+  if (drag === "card") { from = { x: e.clientX, w: layout.card ?? CARD }; document.body.classList.add("dragging"); return; }
   layout[drag] = (drag === "chat" ? $("#chat") : h.parentElement).getBoundingClientRect().width;
   document.body.classList.add("dragging");
 });
 addEventListener("pointermove", (e) => {
   if (!drag) return;
+  if (drag === "card") {
+    const w = Math.round(Math.min(Math.max(from.w + e.clientX - from.x, MIN.card), MAX.card()));
+    if (w === layout.card) return;
+    const was = bigCard();
+    layout.card = w;
+    applyLayout();
+    if (bigCard() !== was) renderCards();
+    return;
+  }
   for (let i = 0; i < 4; i++) {
     const h = $(`[data-split=${drag}]`);
     if (!h) break;
@@ -642,7 +714,7 @@ addEventListener("pointermove", (e) => {
     applyLayout();
   }
 });
-const endDrag = () => { if (!drag) return; drag = null; document.body.classList.remove("dragging"); saveLayout(); };
+const endDrag = () => { if (!drag) return; if (drag === "card") { dragged = true; setTimeout(() => { dragged = false; }); } drag = null; document.body.classList.remove("dragging"); saveLayout(); };
 addEventListener("pointerup", endDrag);
 addEventListener("pointercancel", endDrag);
 document.addEventListener("dblclick", (e) => {
@@ -651,6 +723,7 @@ document.addEventListener("dblclick", (e) => {
   delete layout[h.dataset.split];
   applyLayout();
   saveLayout();
+  if (h.dataset.split === "card") renderCards();
 });
 
 // 取り消せるか（サーバーの cancelable と同じ決まり）
@@ -717,11 +790,12 @@ function renderCards() {
   el.innerHTML = live.length
     ? open.map((x) => `
     <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${vimOn() && sel === x.id ? " sel" : ""}" data-go="${x.id}">
-      <div class="head"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${lowBtn(x)}${btn(x)}<span class="status ${x.status}">${esc(L.status[x.status])}</span></div>
-      <div class="last">${inline(headOf(x.last))}</div>
+      <div class="head"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${lowBtn(x)}${btn(x)}${statusOf(x)}</div>
+      <div class="last">${bigCard() ? excerptOf(x.last) : inline(headOf(x.last))}</div>
+      <div class="split" data-split="card" title="${esc(L.split)}"></div>
     </div>`).join("") +
       // 畳んだものは、一覧の下に小さな札で並べる
-      (folded.length ? `<div class="shelf">${folded.map((x) => `<span class="tag${marked(x) ? " mark" : ""}" data-go="${x.id}" title="${esc(headOf(x.last))}"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span><span class="status ${x.status}">${esc(L.status[x.status])}</span><button class="act icon" data-unfold="${x.id}" title="${esc(L.unfold)}" aria-label="${esc(L.unfold)}">${ICON.unfold}</button></span>`).join("")}</div>` : "")
+      (folded.length ? `<div class="shelf">${folded.map((x) => `<span class="tag${marked(x) ? " mark" : ""}" data-go="${x.id}" title="${esc(headOf(x.last))}"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${statusOf(x)}<button class="act icon" data-unfold="${x.id}" title="${esc(L.unfold)}" aria-label="${esc(L.unfold)}">${ICON.unfold}</button></span>`).join("")}</div>` : "")
     : `<div class="empty">${esc(L.emptyCards)}</div>`;
 }
 
@@ -815,7 +889,7 @@ function renderPeek() {
   seen.set(x.id, x.endedAt);
   const main = $("main"), keep = atBottom(main), side = x.tree?.length && !layout.sideOff;
   el.innerHTML = `
-    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}<span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${busy(x) ? iconBtn(`data-stop="${x.id}"`, ICON.stop, L.stop, "act") : ""}<span class="status ${x.status}">${esc(L.status[x.status])}</span>${infoOf(x)}${x.tree?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
+    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}<span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${busy(x) ? iconBtn(`data-stop="${x.id}"`, ICON.stop, L.stop, "act") : ""}${statusOf(x)}${infoOf(x)}${x.tree?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
     <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${treeOf(x)}</aside>` : ""}</div>`;
   if (keep) main.scrollTop = main.scrollHeight;
 }
@@ -1088,7 +1162,7 @@ function renderHistory() {
     const first = h.chat.map((c) => said.get(c.say)).find(Boolean);
     return `<div class="era"><div class="when">${esc(L.historyWhen(whenOf(h.at), xs.length))}${chipBtn(`data-era="${h.seq}"`, ICON.undo, L.eraBack, L.eraBackTitle)}</div>` +
       (first ? `<div class="first">${esc(first.fair ?? first.text)}</div>` : "") +
-      (xs.length ? `<div class="tags">${xs.map((x) => `<span class="tag" data-era-go="${h.seq}:${x.id}" title="${esc(headOf(x.last))}"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}<span class="status ${x.status}">${esc(L.status[x.status])}</span></span>`).join("")}</div>` : "") +
+      (xs.length ? `<div class="tags">${xs.map((x) => `<span class="tag" data-era-go="${h.seq}:${x.id}" title="${esc(headOf(x.last))}"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${statusOf(x)}</span>`).join("")}</div>` : "") +
       (h.chat.length ? `<details><summary>${esc(L.historyChat(h.chat.length))}</summary><div class="lines">${lines}</div></details>` : "") + `</div>`;
   };
   $("#history").innerHTML = `<div class="bar"><span>${esc(L.historyHead)}</span>${iconBtn("data-history-close", ICON.close, L.historyClose)}</div>` +
@@ -1142,6 +1216,7 @@ document.addEventListener("click", (e) => {
   }
   if (e.target.closest("a")) return;
   const t = (sel) => e.target.closest(sel);
+  if (dragged) return; // カードの境目を引いたあとの押下は、カードを開かない
   // カードの中のボタンは、カードを開くより先に見る
   if (t("[data-stop]")) return void post("/api/stop", { session: Number(t("[data-stop]").dataset.stop) });
   if (t("[data-link-add]")) { linkRows.push({ pattern: "", url: "" }); return renderSettings(); }
