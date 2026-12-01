@@ -20,9 +20,11 @@ const USAGE = `使い方:
   --data FILE     記録（既定：~/.dyve/record.jsonl）
   --room DIR      セッションが起きる場所（既定：前に画面で選んだ場所。なければいまの場所）
   --model NAME    セッションのモデル（既定：Claude Code の既定）
+  --effort LEVEL  セッションの考える深さ（low・medium・high・xhigh・max。既定：Claude Code の設定のまま）
   --kakari NAME   係のモデル（既定：haiku）
   --kakari-hard NAME  係が迷ったときだけ聞き直すモデル（既定：sonnet。none で聞き直さない）
   --kakari-tools LIST 係に持たせる読む道具（Claude Code の --tools の形。既定：Read,Grep,Glob。"" で持たせない）
+  --kakari-shadow on|off  覗いて直に届けた発言も、裏で係に読ませて記録に残す（既定：on。届け先は変えない）
   --slots N       同時に答えていられるセッションの数（既定：3）
   --claude CMD    Claude Code のコマンド（既定：claude）
   -h, --help      この使い方を出す`;
@@ -42,9 +44,11 @@ try {
       data: { type: "string", default: path.join(HOME, "record.jsonl") },
       room: { type: "string" },
       model: { type: "string" },
+      effort: { type: "string" },
       kakari: { type: "string", default: "haiku" },
       "kakari-hard": { type: "string", default: "sonnet" },
       "kakari-tools": { type: "string", default: KAKARI_TOOLS },
+      "kakari-shadow": { type: "string", default: "on" },
       slots: { type: "string", default: "3" },
       claude: { type: "string", default: "claude" },
       help: { type: "boolean", short: "h", default: false },
@@ -94,7 +98,7 @@ for (const x of log.state.sessions) if (x.agents?.length) log.add("agents", { se
 const place = path.dirname(file);
 // セッションに貸す道具の口の鍵（起動ごと）。口の URL はサーバーが待ちはじめてから決まる
 const mcpKey = crypto.randomBytes(16).toString("hex");
-const sessions = new Sessions({ log, room, model: v.model ?? null, slots, spawn: claudeSpawn(claude), restore: claudeRestore(claude), user: place, images: path.join(place, "images") });
+const sessions = new Sessions({ log, room, model: v.model ?? null, effort: v.effort ?? null, slots, spawn: claudeSpawn(claude), restore: claudeRestore(claude), user: place, images: path.join(place, "images") });
 // 係は読む道具と、dyve の session・ask だけを持つ。起きる場所は記録の隣の空のディレクトリ（リポジトリの CLAUDE.md などを読まないように）。
 // セッションが起きる場所は --add-dir で読めるようにする
 const kakariDir = path.join(path.dirname(file), "kakari");
@@ -104,7 +108,7 @@ const askOf = (model) => claudeAsk({ cmd: claude, model, cwd: kakariDir, user: p
   dirs: () => [...new Set([log.state.room, ...shown(log.state).map((x) => x.room)].filter(Boolean))] });
 const hard = v["kakari-hard"] && v["kakari-hard"] !== "none" ? askOf(v["kakari-hard"]) : null;
 // 係は、道具の口が決まってから（サーバーが待ちはじめてから）読みはじめる
-const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard });
+const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard, shadow: v["kakari-shadow"] !== "off" });
 const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images") });
 server.on("error", (e) => die(e.code === "EADDRINUSE" ? `ポート ${port} はもう使われている` : e.message));
 server.listen(port, "127.0.0.1", () => {

@@ -1,6 +1,6 @@
 // dyve がセッションと係に貸す道具（MCP の口）。セッションごとに /mcp/<鍵>/<セッション> を渡し、Streamable HTTP の最小限で答える
 //   ask：人に聞く（質問・背景・選択肢ごとの効き目・おすすめ）。画面の下に一問ずつ出る
-//   state：決まったこと・まだのことの木を書く。画面の右上に出る
+//   plan：計画・やっている・済んだの並びを書く。カードと覗いた画面の右に出る
 //   done：頼まれたことを終えたと言う。ターンが終わるとカードが「終了」になる（畳まない。人が話しかければまた動く）
 //   name：セッションの名前を付ける。一覧のカードに出る
 // 係には /mcp/<鍵>/kakari を渡す（session：セッションのやり取りを読む。ask：届け先を人に聞く）
@@ -15,7 +15,7 @@ export const TOOLS = [
       "人に決めてもらうことがあるときに使う。人の画面の下に、質問が一問ずつ出て、人は選択肢を押して答える（自由に書くこともできる）。",
       "質問ごとに、なぜ聞くのか（背景）と、選択肢ごとにそれを選ぶと何が変わるか（効き目）を、人がそれだけ読んで決められるように文で書く。勧めるものがあれば recommended にする。",
       "答えは、人の次の発言として届く。呼んだあと、答えを待たずに進められることがなければ、そこでターンを終える。呼ぶたびに、前の質問は置き換わる。",
-      "人が文章で答えた・もう要らなくなったなど、画面の質問を下げたいときは、questions を空にして呼ぶ。出し直したり下げたりすると、state の木の ask の番号は外れるので、聞いている項目があれば state も書き直す。",
+      "人が文章で答えた・もう要らなくなったなど、画面の質問を下げたいときは、questions を空にして呼ぶ。出し直したり下げたりすると、plan の項目の ask の番号は外れるので、答えを待っている項目があれば plan も書き直す。",
     ].join(""),
     inputSchema: {
       type: "object",
@@ -53,43 +53,32 @@ export const TOOLS = [
     },
   },
   {
-    name: "state",
+    name: "plan",
     description: [
-      "決まったことと、まだ決まっていないことを、話題ごとの木で書く。人は画面の右上でこれを見て、いまどこまで決まったかを知る。",
-      "決まったことやまだのことが増えたり変わったりしたときに、木の全体を書き直して呼ぶ。項目ごとに、中身と、なぜそうなったか・どこで決まったかを一言添える。",
-      "まだのことが ask の質問で聞いているものなら、ask にその質問の番号（1 から。いま画面に出ている並び）を書く。",
+      "この仕事の計画を、人に見せる単位の項目の並びで書く（細かい手順ではなく、人が読んでずれに気づける大きさ。20 まで）。人は一覧のカードと覗いた画面の右でこれを見る。",
+      "手を動かす前に、まず計画を書いて呼ぶ。人はそれを読んで、ずれていれば途中で言い直す（待たずに進めてよい）。",
+      "計画は約束ではなく、いまの見通し。いつ呼び直してもよい（ターンの途中でも、道具の合間でも）。項目を始めたら doing、済んだら done にし、やってみて違った・人に言い直されたときは足したり消したり並べ替えたりして、そのたびに並びの全体を書き直して呼ぶ。人に言い直されたら、続ける前にまず書き直す。",
+      "聞かずに自分で決めたことは、その項目の note に「〜にした（理由）」と書く。項目が ask の質問の答えを待っているなら、ask にその質問の番号（1 から。いま画面に出ている並び）を書く。",
     ].join(""),
     inputSchema: {
       type: "object",
       properties: {
-        groups: {
+        items: {
           type: "array",
-          maxItems: 12,
+          maxItems: 20,
           items: {
             type: "object",
             properties: {
-              name: { type: "string", description: "話題の名前" },
-              items: {
-                type: "array",
-                maxItems: 20,
-                items: {
-                  type: "object",
-                  properties: {
-                    done: { type: "boolean", description: "決まったなら true" },
-                    name: { type: "string" },
-                    value: { type: "string", description: "決まった中身" },
-                    why: { type: "string", description: "なぜそうなったか、どこで決まったか" },
-                    ask: { type: "integer", description: "聞いている質問の番号（1 から）" },
-                  },
-                  required: ["done", "name"],
-                },
-              },
+              text: { type: "string", description: "何をするか（短く）" },
+              status: { type: "string", enum: ["plan", "doing", "done"], description: "plan：これから。doing：やっている。done：済んだ" },
+              note: { type: "string", description: "自分で決めたことと理由・結果の一言（なければ書かない）" },
+              ask: { type: "integer", description: "答えを待っている質問の番号（1 から）" },
             },
-            required: ["name", "items"],
+            required: ["text", "status"],
           },
         },
       },
-      required: ["groups"],
+      required: ["items"],
     },
   },
   {
@@ -120,18 +109,15 @@ export function questionsOf(args) {
   })).filter((q) => q.title && q.options.length);
 }
 
-export function groupsOf(args) {
-  const gs = Array.isArray(args?.groups) ? args.groups : [];
-  return gs.slice(0, 12).map((g) => ({
-    name: clip(g?.name, 40),
-    items: (Array.isArray(g?.items) ? g.items : []).slice(0, 20).map((it) => ({
-      done: !!it?.done,
-      name: clip(it?.name, 40),
-      ...(it?.value ? { value: clip(it.value, 200) } : {}),
-      ...(it?.why ? { why: clip(it.why, 300) } : {}),
-      ...(Number.isInteger(it?.ask) && it.ask > 0 ? { ask: it.ask } : {}),
-    })).filter((it) => it.name),
-  })).filter((g) => g.name);
+const STATUSES = ["plan", "doing", "done"];
+export function planOf(args) {
+  const items = Array.isArray(args?.items) ? args.items : [];
+  return items.slice(0, 20).map((it) => ({
+    text: clip(it?.text, 80),
+    status: STATUSES.includes(it?.status) ? it.status : "plan",
+    ...(it?.note ? { note: clip(it.note, 300) } : {}),
+    ...(Number.isInteger(it?.ask) && it.ask > 0 ? { ask: it.ask } : {}),
+  })).filter((it) => it.text);
 }
 
 // JSON-RPC の一通に答える（道具の口に共通のところ）。call(name, args, ok) が道具を動かす（知らない道具なら null）
@@ -168,11 +154,11 @@ export function answer(log, session, m) {
       const questions = questionsOf(args);
       if (!questions.length) return ok({ content: [{ type: "text", text: "質問が読めなかった。title と、2 つ以上の options（label）を書いて呼び直して" }], isError: true });
       log.add("asks", { session, questions, by: "session" });
-      return ok({ content: [{ type: "text", text: `${questions.length} 問を人の画面に出した。答えは人の次の発言で届く。state の木で聞いている項目があれば、この並びの番号で書き直して` }] });
+      return ok({ content: [{ type: "text", text: `${questions.length} 問を人の画面に出した。答えは人の次の発言で届く。plan で答えを待っている項目があれば、この並びの番号で書き直して` }] });
     }
-    if (name === "state") {
-      log.add("tree", { session, groups: groupsOf(args) });
-      return ok({ content: [{ type: "text", text: "人の画面の右上に出した" }] });
+    if (name === "plan") {
+      log.add("plan", { session, items: planOf(args) });
+      return ok({ content: [{ type: "text", text: "人の画面のカードと右に出した。見通しが変わったら、いつでも書き直して" }] });
     }
     if (name === "done") {
       log.add("done", { session });

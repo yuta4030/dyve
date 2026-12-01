@@ -72,15 +72,15 @@ test("セッションが dyve の道具で質問と木を出し、答えると�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-e2e-"));
   const { base, stop } = await serve(dir);
   await say(base, "候補を選ばせて");
-  let s = await until(base, (s) => s.sessions[0]?.asks?.questions.length === 2 && s.sessions[0]?.tree && s.sessions[0].status === "wait");
+  let s = await until(base, (s) => s.sessions[0]?.asks?.questions.length === 2 && s.sessions[0]?.plan && s.sessions[0].status === "wait");
   assert.equal(s.sessions[0].asks.questions[0].options[0].recommended, true);
-  assert.equal(s.sessions[0].tree[0].items[1].ask, 1);
+  assert.equal(s.sessions[0].plan[1].ask, 1);
   await fetch(`${base}/api/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: 1, answers: [{ q: 0, a: "甲" }] }) });
   s = await until(base, (s) => s.sessions[0].flow.filter((f) => f.who === "human").length === 2 && s.sessions[0].status === "wait");
   assert.equal(s.sessions.length, 1);
-  // 答えのない問いは画面に残り、番号を詰め直す。答えた問いを指していた木の番号は外れる
+  // 答えのない問いは画面に残り、番号を詰め直す。答えた問いを指していた計画の番号は外れる
   assert.deepEqual(s.sessions[0].asks.questions.map((q) => q.title), ["時期"]);
-  assert.equal(s.sessions[0].tree[0].items[1].ask, undefined);
+  assert.equal(s.sessions[0].plan[1].ask, undefined);
   assert.match(s.said[1].text, /1\. 案：甲/);
   assert.match(s.said[1].text, /まだ答えていない問い[^\n]*\n1\. 時期/);
   // 何も選ばずに送ると、質問を下げる

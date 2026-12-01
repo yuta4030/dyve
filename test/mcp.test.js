@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Log } from "../src/log.js";
-import { answer, answerKakari, TOOLS, questionsOf, groupsOf } from "../src/mcp.js";
+import { answer, answerKakari, TOOLS, questionsOf, planOf } from "../src/mcp.js";
 import { createServer } from "../src/server.js";
 
 const setup = () => {
@@ -18,7 +18,7 @@ test("MCP：始まりのあいさつと道具の一覧に答え、通知には�
   assert.deepEqual(init.result.capabilities, { tools: {} });
   assert.equal(answer(log, 1, { jsonrpc: "2.0", method: "notifications/initialized" }), null);
   const list = answer(log, 1, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "state", "done", "name"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "plan", "done", "name"]);
   assert.equal(answer(log, 1, { jsonrpc: "2.0", id: 3, method: "server/discover" }).error.code, -32601);
   assert.ok(TOOLS.every((t) => t.inputSchema.type === "object"));
 });
@@ -32,11 +32,11 @@ test("ask：質問を記録に置き、前の質問は置き換わる。読め�
   call(log, "ask", { questions: [{ title: "時期", options: [{ label: "今月" }, { label: "来月" }] }] });
   assert.equal(x.asks.questions[0].title, "時期");
   assert.equal(call(log, "ask", { questions: [{ title: "", options: [] }] }).result.isError, true);
-  // 空の ask は質問を下げる。木の ask の番号も外れる
-  call(log, "state", { groups: [{ name: "契約", items: [{ done: false, name: "時期", ask: 1 }] }] });
+  // 空の ask は質問を下げる。計画の ask の番号も外れる
+  call(log, "plan", { items: [{ text: "時期を決める", status: "plan", ask: 1 }] });
   assert.match(call(log, "ask", { questions: [] }).result.content[0].text, /下げた/);
   assert.equal(x.asks, null);
-  assert.equal(x.tree[0].items[0].ask, undefined);
+  assert.equal(x.plan[0].ask, undefined);
   assert.equal(call(log, "ask", { questions: [] }, 9).error.code, -32602);
 });
 
@@ -79,12 +79,18 @@ test("係の道具：session でセッションの近ごろのやり取りを読
   assert.equal(k("nope", {}).error.code, -32602);
 });
 
-test("state：木を記録に置く。長すぎるものや形の崩れは整える", () => {
+test("plan：計画の並びを記録に置く。長すぎるものや形の崩れは整える", () => {
   const log = setup();
-  call(log, "state", { groups: [{ name: "契約", items: [{ done: true, name: "人数", value: "8 人", why: "会話で決めた" }, { done: false, name: "案", ask: 1 }, { name: "" }] }, { items: [] }] });
-  assert.deepEqual(log.state.sessions[0].tree, [{ name: "契約", items: [{ done: true, name: "人数", value: "8 人", why: "会話で決めた" }, { done: false, name: "案", ask: 1 }] }]);
+  call(log, "plan", { items: [{ text: "人数を決める", status: "done", note: "8 人にした" }, { text: "案を選ぶ", status: "doing", ask: 1 }, { text: "見積もる", status: "?" }, { text: "" }] });
+  assert.deepEqual(log.state.sessions[0].plan, [{ text: "人数を決める", status: "done", note: "8 人にした" }, { text: "案を選ぶ", status: "doing", ask: 1 }, { text: "見積もる", status: "plan" }]);
   assert.equal(questionsOf({ questions: [{ title: "x".repeat(100), options: [{ label: "a" }] }] })[0].title.length, 40);
-  assert.deepEqual(groupsOf({}), []);
+  assert.deepEqual(planOf({}), []);
+});
+
+test("前の版の木の記録は、計画の並びに直して読む", () => {
+  const log = setup();
+  log.add("tree", { session: 1, groups: [{ name: "契約", items: [{ done: true, name: "人数", value: "8 人", why: "会話で決めた" }, { done: false, name: "案", ask: 1 }] }] });
+  assert.deepEqual(log.state.sessions[0].plan, [{ text: "人数：8 人", status: "done", note: "会話で決めた" }, { text: "案", status: "plan", ask: 1 }]);
 });
 
 test("MCP の口：鍵の合うものだけ答える。答えると質問を一通の発言にしてそのセッションへ渡し、質問を下げる", async () => {

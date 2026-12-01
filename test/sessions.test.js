@@ -52,6 +52,9 @@ test("起こしっぱなしで発言を流し込む形。道具を絞らず、�
   const b = claudeArgs({ prompt: "P", resume: "c1", model: "sonnet" });
   assert.equal(b[b.indexOf("--resume") + 1], "c1");
   assert.equal(b[b.indexOf("--model") + 1], "sonnet");
+  assert.ok(!a.includes("--effort"));
+  const e = claudeArgs({ prompt: "P", effort: "high" });
+  assert.equal(e[e.indexOf("--effort") + 1], "high");
   assert.ok(!b.includes("--resume-session-at"));
   // 巻き戻したあとは、その答えまでで切って枝分かれさせる
   const r = claudeArgs({ prompt: "P", resume: "c1", resumeAt: "m3" });
@@ -60,7 +63,7 @@ test("起こしっぱなしで発言を流し込む形。道具を絞らず、�
   // dyve の道具の口を足すときは、その道具だけ聞かずに使える
   const c = claudeArgs({ prompt: "P", mcp: "http://127.0.0.1:1/mcp/k/3" });
   assert.deepEqual(JSON.parse(c[c.indexOf("--mcp-config") + 1]), { mcpServers: { dyve: { type: "http", url: "http://127.0.0.1:1/mcp/k/3" } } });
-  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__state", "mcp__dyve__done", "mcp__dyve__name"]);
+  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name"]);
 });
 
 test("一ターン：出来事を記録し、結果で待ちになる。中で呼ばれたものは出さない。プロセスは起きたまま", async () => {
@@ -344,18 +347,18 @@ test("巻き戻す：その発言から後を外し、一つ前のターンの�
   const id = sessions.open("料金");
   const a = say("料金を", id);
   emit(0, "m1", "月 10 ドル");
-  log.add("tree", { session: id, groups: [{ name: "一", items: [] }] });
+  log.add("plan", { session: id, items: [{ text: "一", status: "done" }] });
   const b = say("年払いも", id);
   // 動いているあいだは戻せない
   assert.equal((await sessions.rewind(id, b)).ok, false);
   emit(0, "m2", "年 100 ドル");
-  log.add("tree", { session: id, groups: [{ name: "二", items: [] }] });
+  log.add("plan", { session: id, items: [{ text: "二", status: "doing" }] });
   assert.equal((await sessions.rewind(id, 999)).ok, false);
   assert.deepEqual(await sessions.rewind(id, b), { ok: true });
   const x = log.state.sessions.find((y) => y.id === id);
   assert.deepEqual(x.flow.map((f) => f.who), ["human", "tool", "ai", "note"]);
   assert.equal(x.last, "月 10 ドル");
-  assert.equal(x.tree[0].name, "一");
+  assert.equal(x.plan[0].text, "一");
   assert.equal(log.state.said.find((s) => s.id === b).rewound, true);
   assert.equal(procs[0].ended, true);
   // 次の発言で、m1 までで切って枝分かれさせて起きる

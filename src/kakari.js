@@ -2,6 +2,7 @@
 // 「A は〜」のように記号で始まる発言は、係に聞かずにそのまま届ける。ほかは Claude Code（速いモデル）に聞く
 // 係は読む道具（Read・Grep・Glob と、dyve の session）と、人に聞く道具（dyve の ask）を持つ。書く・動かす道具は持たない
 // 係が迷ったと言った回だけ、上のモデル（hard）に聞き直す
+// 影：覗いているあいだに直に届けた発言も、裏で係に読ませ、答えを記録（shadow）に残すだけ。届け先は変えない（直送と係の判断を比べるため）
 import { spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -113,7 +114,9 @@ export function claudeAsk({ cmd = "claude", model = "haiku", cwd, timeout = TIME
       if (!j) return resolve({ ok: false, error: clip(oneLine(err.trim().split("\n").at(-1) || `終了コード ${code}`), 200) });
       if (j.is_error) return resolve({ ok: false, error: clip(oneLine(j.result || j.subtype), 200) });
       const json = j.structured_output ?? (() => { try { return JSON.parse(j.result); } catch { return null; } })();
-      resolve(json?.[key] != null ? { ok: true, json } : { ok: false, error: "決まった形で返らなかった" });
+      // turns・ms：道具を使ったか・かかった時間（記録に残して、あとで判断を追えるように）
+      const meta = { ...(Number.isFinite(j.num_turns) ? { turns: j.num_turns } : {}), ...(Number.isFinite(j.duration_ms) ? { ms: j.duration_ms } : {}) };
+      resolve(json?.[key] != null ? { ok: true, json, meta } : { ok: false, error: "決まった形で返らなかった" });
     });
   });
 }
@@ -148,8 +151,11 @@ export class Kakari {
   // ask(text) -> Promise<{ ok, json, error }>
   // hard：係が迷った（sure が false の）回だけ聞き直す、上のモデル（ask と同じ形。なければ聞き直さない）
   // retry：読めなかったときに読み直す間（ミリ秒の最初と上限）
-  constructor({ log, sessions, ask, hard = null, retry = RETRY }) {
-    Object.assign(this, { log, sessions, ask, hard, retry });
+  // shadow：直送した発言も裏で係に読ませて記録に残すか
+  constructor({ log, sessions, ask, hard = null, retry = RETRY, shadow = false }) {
+    Object.assign(this, { log, sessions, ask, hard, retry, shadow });
+    this.shadows = []; // 影で読む発言の順番待ち（一つずつ読む）
+    this.shadowing = null;
     this.busy = false;
     this.again = false;
     this.wait = 0; // いまの読み直すまでの間（読めたら 0 に戻す）
@@ -158,7 +164,11 @@ export class Kakari {
 
   start() {
     // 新しい発言と、係の問いに人が答えたとき
-    this.off = this.log.on((r) => { if (r.kind === "say" || r.kind === "kanswer") this.kick(); });
+    this.off = this.log.on((r) => {
+      if (r.kind === "say" || r.kind === "kanswer") this.kick();
+      // 覗いている先へ直に届けた発言（選択肢や質問への答えは除く）
+      if (this.shadow && r.kind === "say" && r.peek != null && r.to === r.peek) this.watch(r.seq);
+    });
     this.kick(); // 立て直す前に届け先が決まらなかった発言
     return this;
   }
@@ -167,6 +177,24 @@ export class Kakari {
     this.off?.();
     clearTimeout(this.timer);
     this.timer = null;
+  }
+
+  // 影：直送した発言を一つずつ係に読ませ、係が返したままを記録に残す。届け先には触らない
+  watch(say) {
+    this.shadows.push(say);
+    if (this.shadowing) return this.shadowing;
+    this.shadowing = (async () => {
+      while (this.shadows.length && this.off) {
+        const p = this.log.state.said.find((q) => q.id === this.shadows.shift());
+        if (!p || p.canceled) continue;
+        // 係から見えるのは、ふつうに係を通したときと同じもの（覗いていた印も付く）
+        const r = await this.ask(routePrompt(this.log.state, [p]));
+        if (!this.off) break;
+        this.log.add("shadow", r.ok ? { say: p.id, by: { says: r.json.says.filter((s) => s.id === p.id), ...r.meta } } : { say: p.id, error: r.error });
+      }
+      this.shadowing = null;
+    })();
+    return this.shadowing;
   }
 
   // 読めなかった発言を、少し置いてから読み直す（ネットワークが戻ったら、人が話さなくても届くように）
@@ -203,11 +231,11 @@ export class Kakari {
     }
     if (!ask.length) return;
     const text = routePrompt(state, ask);
-    let r = await this.ask(text);
+    let r = await this.ask(text), hard = false;
     // 迷った発言があれば、上のモデルに聞き直す（読めなければ、はじめの答えを使う）
     if (r.ok && this.hard && r.json.says.some((d) => d.sure === false)) {
       const again = await this.hard(text);
-      if (again.ok) r = again;
+      if (again.ok) { r = again; hard = true; }
     }
     if (!r.ok) {
       // 同じ理由で読めないあいだは、記録を増やさない
@@ -222,16 +250,18 @@ export class Kakari {
       if (p.session !== undefined || p.canceled || p.kask) continue;
       // ask と返したのに聞いていなければ、知らない届け先と同じく新しく起こすほうに倒す
       const ds = r.json.says.filter((s) => s.id === p.id && String(s.to ?? "").trim() !== "ask");
+      // 係が返したまま（あとで、何を見てどう決めたかを追えるように記録に添える）
+      const by = { says: r.json.says.filter((s) => s.id === p.id), ...(hard ? { hard } : {}), ...r.meta };
       if (!ds.length) ds.push({ to: "new" });
       // 清書は、清書する設定のときだけ受け取る（分けたときも文は一つ）
       const fair = ds.map((d) => (state.settings?.fair && typeof d.text === "string" && d.text.trim() ? d.text.trim() : null)).find(Boolean) ?? null;
-      if (ds.every((d) => String(d.to ?? "new").trim() === "none")) { this.log.add("route", { say: p.id, session: null, fair }); continue; }
-      this.apply(p, ds, fair, made);
+      if (ds.every((d) => String(d.to ?? "new").trim() === "none")) { this.log.add("route", { say: p.id, session: null, fair, by }); continue; }
+      this.apply(p, ds, fair, made, by);
     }
   }
 
-  // 届け先の並び（係の答えの形）のとおりに届ける。made：同じ回の新しいセッション（名前 -> 番号）
-  apply(p, ds, fair, made = new Map()) {
+  // 届け先の並び（係の答えの形）のとおりに届ける。made：同じ回の新しいセッション（名前 -> 番号）。by：係が返したまま（元の発言の route にだけ添える）
+  apply(p, ds, fair, made = new Map(), by = null) {
     const state = this.log.state;
     // 届け先ごとに一つ。none と、同じ先へのものは一つにまとめる
     const targets = [];
@@ -250,7 +280,7 @@ export class Kakari {
     // 届けた先がほかの受け持ちを知れるように、先に全部の届け先を書いてから渡す
     const sent = targets.map(({ target, d, part }, i) => {
       const say = i === 0 ? p.id : this.log.add("say", { text: p.text, peek: p.peek, of: p.id, ...(p.images ? { images: p.images } : {}) }).seq;
-      this.log.add("route", { say, session: target, fair, ...pointed(this.log.state, p, d, target), ...(split ? { part } : {}) });
+      this.log.add("route", { say, session: target, fair, ...pointed(this.log.state, p, d, target), ...(split ? { part } : {}), ...(i === 0 && by ? { by } : {}) });
       return [target, say];
     });
     for (const [target, say] of sent) this.sessions.send(target, say);
