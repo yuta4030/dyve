@@ -28,7 +28,8 @@ test("ask：質問を記録に置き、前の質問は置き換わる。読め�
   const r = call(log, "ask", { questions: [{ title: "案", why: "値段が違う", options: [{ label: "甲", effect: "安い", recommended: true }, { label: "乙" }] }] });
   assert.match(r.result.content[0].text, /1 問/);
   const x = log.state.sessions[0];
-  assert.deepEqual(x.asks.questions, [{ title: "案", why: "値段が違う", options: [{ label: "甲", effect: "安い", recommended: true }, { label: "乙", effect: "" }] }]);
+  // 問いには ID（記録の番号と並び）が付く
+  assert.deepEqual(x.asks.questions, [{ id: "dyve-2-1", title: "案", why: "値段が違う", options: [{ label: "甲", effect: "安い", recommended: true }, { label: "乙", effect: "" }] }]);
   call(log, "ask", { questions: [{ title: "時期", options: [{ label: "今月" }, { label: "来月" }] }] });
   assert.equal(x.asks.questions[0].title, "時期");
   assert.equal(call(log, "ask", { questions: [{ title: "", options: [] }] }).result.isError, true);

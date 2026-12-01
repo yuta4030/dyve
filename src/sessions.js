@@ -7,6 +7,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { cancelable, rewindable, shown } from "./state.js";
 import { withUser, userPart } from "./user.js";
+import { rulesPart } from "./k2down.js";
 
 const PROMPT = fileURLToPath(new URL("../prompts/セッション.md", import.meta.url));
 // 答え終えてから、この間だれも話しかけなければ閉じる（ミリ秒）
@@ -155,8 +156,9 @@ export class Sessions {
   // user：利用者の書き足し（用語.md とセッション.md）を置くフォルダ。起こすたびに読み、ターンごとにも読み直す
   // mcpUrl(session)：そのセッションに貸す道具の口の URL（サーバーが待ちはじめてから決まる）
   // restore(job)：ファイルを戻す（claudeRestore と同じ形）
-  constructor({ log, spawn, room, model = null, effort = null, slots = 3, prompt = null, idle = IDLE, user = null, mcpUrl = null, restore = null, images = null }) {
-    Object.assign(this, { log, spawn, room, model, effort, slots, idle, user, mcpUrl, restore, images });
+  constructor({ log, spawn, room, model = null, effort = null, slots = 3, prompt = null, idle = IDLE, user = null, mcpUrl = null, restore = null, images = null, k2down = null }) {
+    // k2down：決断ルール（使うときだけ。使い方といまのルールを指示に足す）
+    Object.assign(this, { log, spawn, room, model, effort, slots, idle, user, mcpUrl, restore, images, k2down });
     this.prompt = prompt ?? fs.readFileSync(PROMPT, "utf8").trim();
     this.pending = new Map(); // セッション -> 空きを待っている発言（動いているセッションが slots に達しているとき）
     this.procs = new Map(); // セッション -> 起きている Claude Code { h, busy, says（いまのターンで渡した発言）, stopped, quiet, timer }
@@ -213,8 +215,12 @@ export class Sessions {
     const now = userPart(this.user, "セッション");
     const renewed = now !== p.userNote ? `\n［dyve：利用者の書き足し（用語.md・セッション.md）が書き換わった。ここからは、起きたときに読んだものに代えて、次に従う］\n\n${now || "（書き足しはなくなった）"}\n` : "";
     p.userNote = now;
+    // 決断ルールが起きたときから変わっていたら、新しいルールを添える
+    const rules = this.k2down?.rules(x.room ?? this.room) ?? null;
+    const ruled = rules !== p.rules ? `\n［dyve：k2down のルールが変わった。ここからは、起きたときに読んだものに代えて、次のルールを使う］\n\n${rulesPart(rules)}\n` : "";
+    p.rules = rules;
     const temp = x.temp ? "\n［dyve：このセッションの名前は仮（発言の頭を切ったもの）。何の仕事かわかったら、dyve の name で短い名前を付ける］" : "";
-    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${asked}${temp}${renewed}`;
+    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${asked}${temp}${renewed}${ruled}`;
     // 貼った画像は、文のあとに画像として添える
     const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
     p.h.write(images.length
@@ -314,7 +320,10 @@ export class Sessions {
     };
     // 起きたときに読んだ書き足し（ターンごとに読み直して、変わっていたら知らせる）
     p.userNote = userPart(this.user, "セッション");
-    p.h = this.spawn({ args: claudeArgs({ prompt: withUser(this.prompt, this.user, "セッション"), resume: x.claude, resumeAt: x.resumeAt, model: this.model, effort: this.effort, mcp: this.mcpUrl?.(session) ?? null }), cwd: x.room ?? this.room }, emit);
+    // 決断ルールは、使い方といまのルールを dyve の指示の後ろ（利用者の書き足しの前）に足す
+    p.rules = this.k2down?.rules(x.room ?? this.room) ?? null;
+    const base = this.k2down ? `${this.prompt}\n\n${this.k2down.prompt(x.room ?? this.room)}\n\n${rulesPart(p.rules)}` : this.prompt;
+    p.h = this.spawn({ args: claudeArgs({ prompt: withUser(base, this.user, "セッション"), resume: x.claude, resumeAt: x.resumeAt, model: this.model, effort: this.effort, mcp: this.mcpUrl?.(session) ?? null }), cwd: x.room ?? this.room }, emit);
     this.procs.set(session, p);
     p.h.done.then(({ code, stderr }) => {
       clearTimeout(p.timer);
