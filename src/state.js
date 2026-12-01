@@ -1,7 +1,8 @@
 // 状態：記録を頭から一件ずつ当てて作る。データに持つのは記録だけで、状態はいつも作り直せる
 //   say   { id, text, peek, to, images, of } 人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
 //                                          of は、係が分けて届けた発言の写し（元の発言の id）。チャットには元の発言の下に並ぶ
-//   route { say, session | null, error, fair, ref, from, quote, part } 届け先（null はどこにも届けない）。もう届け先がある発言なら、人が付け替えた
+//   route { say, session | null, error, fair, ref, from, quote, part, by } 届け先（null はどこにも届けない）。もう届け先がある発言なら、人が付け替えた
+//     by：係が決めたときの、係が返したまま（says）・上のモデルに聞き直したか（hard）・ターン数（turns）・時間（ms）。状態には使わず、記録に残すだけ
 //                                          part は、分けて届けたとき、その先が受け持つところ（係が付けた短い名前）
 //                                          ref・from・quote は発言の「それ」が指すもの（前の発言の id、セッションとそのときの最後の答え）
 //   fold  { session, on }                  人がカードを畳んだ（on）・広げた
@@ -101,7 +102,8 @@ export const KINDS = {
   route: (b) => ({ say: need(b.say, "発言"), session: b.session ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.fair ? { fair: String(b.fair).trim() } : {}),
     ...(Array.isArray(b.ref) && b.ref.length ? { ref: b.ref.filter(Number.isInteger) } : {}),
     ...(Number.isInteger(b.from) && b.quote ? { from: b.from, quote: String(b.quote) } : {}),
-    ...(b.part ? { part: String(b.part).trim() } : {}) }),
+    ...(b.part ? { part: String(b.part).trim() } : {}),
+    ...(b.by && typeof b.by === "object" && Array.isArray(b.by.says) ? { by: b.by } : {}) }),
   quota: (b) => {
     const n = (v) => (Number.isFinite(v) ? v : null);
     return { five: n(b.five), fiveAt: n(b.fiveAt), week: n(b.week), weekAt: n(b.weekAt), status: String(b.status ?? "allowed") };

@@ -113,7 +113,9 @@ export function claudeAsk({ cmd = "claude", model = "haiku", cwd, timeout = TIME
       if (!j) return resolve({ ok: false, error: clip(oneLine(err.trim().split("\n").at(-1) || `終了コード ${code}`), 200) });
       if (j.is_error) return resolve({ ok: false, error: clip(oneLine(j.result || j.subtype), 200) });
       const json = j.structured_output ?? (() => { try { return JSON.parse(j.result); } catch { return null; } })();
-      resolve(json?.[key] != null ? { ok: true, json } : { ok: false, error: "決まった形で返らなかった" });
+      // turns・ms：道具を使ったか・かかった時間（記録に残して、あとで判断を追えるように）
+      const meta = { ...(Number.isFinite(j.num_turns) ? { turns: j.num_turns } : {}), ...(Number.isFinite(j.duration_ms) ? { ms: j.duration_ms } : {}) };
+      resolve(json?.[key] != null ? { ok: true, json, meta } : { ok: false, error: "決まった形で返らなかった" });
     });
   });
 }
@@ -203,11 +205,11 @@ export class Kakari {
     }
     if (!ask.length) return;
     const text = routePrompt(state, ask);
-    let r = await this.ask(text);
+    let r = await this.ask(text), hard = false;
     // 迷った発言があれば、上のモデルに聞き直す（読めなければ、はじめの答えを使う）
     if (r.ok && this.hard && r.json.says.some((d) => d.sure === false)) {
       const again = await this.hard(text);
-      if (again.ok) r = again;
+      if (again.ok) { r = again; hard = true; }
     }
     if (!r.ok) {
       // 同じ理由で読めないあいだは、記録を増やさない
@@ -222,16 +224,18 @@ export class Kakari {
       if (p.session !== undefined || p.canceled || p.kask) continue;
       // ask と返したのに聞いていなければ、知らない届け先と同じく新しく起こすほうに倒す
       const ds = r.json.says.filter((s) => s.id === p.id && String(s.to ?? "").trim() !== "ask");
+      // 係が返したまま（あとで、何を見てどう決めたかを追えるように記録に添える）
+      const by = { says: r.json.says.filter((s) => s.id === p.id), ...(hard ? { hard } : {}), ...r.meta };
       if (!ds.length) ds.push({ to: "new" });
       // 清書は、清書する設定のときだけ受け取る（分けたときも文は一つ）
       const fair = ds.map((d) => (state.settings?.fair && typeof d.text === "string" && d.text.trim() ? d.text.trim() : null)).find(Boolean) ?? null;
-      if (ds.every((d) => String(d.to ?? "new").trim() === "none")) { this.log.add("route", { say: p.id, session: null, fair }); continue; }
-      this.apply(p, ds, fair, made);
+      if (ds.every((d) => String(d.to ?? "new").trim() === "none")) { this.log.add("route", { say: p.id, session: null, fair, by }); continue; }
+      this.apply(p, ds, fair, made, by);
     }
   }
 
-  // 届け先の並び（係の答えの形）のとおりに届ける。made：同じ回の新しいセッション（名前 -> 番号）
-  apply(p, ds, fair, made = new Map()) {
+  // 届け先の並び（係の答えの形）のとおりに届ける。made：同じ回の新しいセッション（名前 -> 番号）。by：係が返したまま（元の発言の route にだけ添える）
+  apply(p, ds, fair, made = new Map(), by = null) {
     const state = this.log.state;
     // 届け先ごとに一つ。none と、同じ先へのものは一つにまとめる
     const targets = [];
@@ -250,7 +254,7 @@ export class Kakari {
     // 届けた先がほかの受け持ちを知れるように、先に全部の届け先を書いてから渡す
     const sent = targets.map(({ target, d, part }, i) => {
       const say = i === 0 ? p.id : this.log.add("say", { text: p.text, peek: p.peek, of: p.id, ...(p.images ? { images: p.images } : {}) }).seq;
-      this.log.add("route", { say, session: target, fair, ...pointed(this.log.state, p, d, target), ...(split ? { part } : {}) });
+      this.log.add("route", { say, session: target, fair, ...pointed(this.log.state, p, d, target), ...(split ? { part } : {}), ...(i === 0 && by ? { by } : {}) });
       return [target, say];
     });
     for (const [target, say] of sent) this.sessions.send(target, say);

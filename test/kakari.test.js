@@ -289,3 +289,24 @@ test("係が読めなかったら、少し置いて自分で読み直す。同�
   assert.equal(log.state.said[0].error, null);
   assert.equal(errors.length, 1);
 });
+
+test("係が決めた届け先の記録に、係が返したままと、聞き直したかを添える", async () => {
+  const ids = [];
+  const first = () => ({ ok: true, json: { says: [{ id: ids[0], to: "A", sure: false }, { id: ids[1], to: "new", name: "料金" }, { id: ids[1], to: "new", name: "Slack" }] }, meta: { turns: 1, ms: 900 } });
+  const again = async () => ({ ok: true, json: { says: [{ id: ids[0], to: "new", name: "チケット" }, { id: ids[1], to: "new", name: "料金" }, { id: ids[1], to: "new", name: "Slack" }] }, meta: { turns: 3, ms: 4000 } });
+  const { log, kakari } = setup(first, again);
+  const routes = [];
+  log.on((r) => { if (r.kind === "route") routes.push(r); });
+  log.add("open", { session: 1, name: "設計" });
+  ids.push(log.add("say", { text: "https://example.com/browse/X-1 返信来た" }).seq);
+  ids.push(log.add("say", { text: "料金調べて、あと Slack まとめて" }).seq);
+  await kakari.kick();
+  const of = (say) => routes.filter((r) => r.say === say);
+  assert.deepEqual(of(ids[0])[0].by, { says: [{ id: ids[0], to: "new", name: "チケット" }], hard: true, turns: 3, ms: 4000 });
+  // 分けたときは、元の発言の route にだけ添える
+  assert.equal(of(ids[1])[0].by.says.length, 2);
+  assert.equal(routes.filter((r) => r.by).length, 2);
+  // 人が付け替えた route には付かない
+  log.add("route", { say: ids[0], session: 1 });
+  assert.equal(routes.at(-1).by, undefined);
+});
