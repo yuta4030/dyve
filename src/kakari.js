@@ -39,6 +39,8 @@ export const SCHEMA = {
           ref: { type: "array", items: { type: "integer" } }, from: { type: "string" },
           // 届け先に自信がないとき false（上のモデルに聞き直す）
           sure: { type: "boolean" },
+          // new で起こす場所（場所の一覧のパスか名前。なければ既定の場所）
+          room: { type: "string" },
         },
         required: ["id", "to"],
       },
@@ -53,6 +55,24 @@ export function quick(text, sessions) {
   return m ? sessions.find((x) => x.sym === m[1]) ?? null : null;
 }
 
+// ボードが扱う場所（既定を先に）
+export function places(state) {
+  return [...new Set([state.room, ...(state.rooms ?? []), ...shown(state).map((x) => x.room)].filter(Boolean))];
+}
+
+const baseOf = (p) => p.split(/[\\/]/).filter(Boolean).at(-1) ?? p;
+
+// 係が返した場所を、扱う場所の一つに決める（パスか、ほかと重ならない名前。わからなければ null で既定に）
+export function roomOf(state, room) {
+  const r = oneLine(room).replace(/[\\/]+$/, "");
+  if (!r) return null;
+  const all = places(state);
+  const hit = all.find((p) => p === r || p.replace(/[\\/]+$/, "") === r);
+  if (hit) return hit;
+  const named = all.filter((p) => baseOf(p) === baseOf(r));
+  return named.length === 1 ? named[0] : null;
+}
+
 // 係に渡す一通
 export function routePrompt(state, batch) {
   const symOf = (id) => state.sessions.find((x) => x.id === id)?.sym ?? "?";
@@ -64,10 +84,15 @@ export function routePrompt(state, batch) {
   const recent = (x) => x.flow.filter((f) => f.who === "human").slice(-2).map((f) => `「${clip(oneLine(f.text), 60)}」`).join("");
   const touched = (x) => (x.info ?? []).slice(-4).map((i) => clip(i.ref.split("/").filter(Boolean).at(-1) ?? i.ref, 40)).join("、");
   const status = (x) => (x.agents?.length && x.status !== "run" ? `${STATUS.run}（裏で ${x.agents.length} 件）` : STATUS[x.status]);
+  // 場所が二つ以上あるときだけ、場所の一覧と、セッションごとの場所を見せる
+  const all = places(state);
+  const many = all.length > 1;
+  const at = (x) => (many && x.room ? `場所：${baseOf(x.room)}。` : "");
   return [
+    ...(many ? ["場所（一つめが既定）：", ...all.map((p) => `- ${baseOf(p)}：${p}`), ""] : []),
     "いまのセッション：",
     ...(live.length
-      ? live.map((x) => `- ${x.sym}「${x.name}」${status(x)}。最初の頼み：${clip(oneLine(first(x)), 80)}。${recent(x) ? `近ごろの頼み：${recent(x)}。` : ""}${touched(x) ? `扱っているもの：${touched(x)}。` : ""}最後：${clip(oneLine(x.last), 80)}`)
+      ? live.map((x) => `- ${x.sym}「${x.name}」${status(x)}。${at(x)}最初の頼み：${clip(oneLine(first(x)), 80)}。${recent(x) ? `近ごろの頼み：${recent(x)}。` : ""}${touched(x) ? `扱っているもの：${touched(x)}。` : ""}最後：${clip(oneLine(x.last), 80)}`)
       : ["（なし）"]),
     ...(before.length ? ["", "直前の発言：", ...before.map((p) => `- ${p.id}（${p.session == null ? "届けていない" : `→ ${symOf(p.session)}`}）：${clip(oneLine(p.text), 120)}`)] : []),
     "",
@@ -271,7 +296,7 @@ export class Kakari {
       const x = shown(state).find((y) => y.sym === t);
       // 知らない記号や形の崩れは、新しく起こすほうに倒す（落とさない）。係が名前を付けなければ仮の名前にし、セッションに付け直してもらう
       const name = oneLine(d.name) ? clip(oneLine(d.name), 20) : tempName(fair ?? p.text);
-      if (!x && !made.has(name)) made.set(name, this.sessions.open(name, !oneLine(d.name)));
+      if (!x && !made.has(name)) made.set(name, this.sessions.open(name, !oneLine(d.name), roomOf(state, d.room)));
       const target = x ? x.id : made.get(name);
       if (!targets.some((u) => u.target === target)) targets.push({ target, d, part: oneLine(d.name) ? clip(oneLine(d.name), 20) : x?.name ?? name });
     }

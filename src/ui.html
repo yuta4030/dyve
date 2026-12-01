@@ -133,6 +133,8 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 #cards .empty { color: var(--sub); }
 .card { display: flex; flex-direction: column; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-height: 120px; position: relative; }
 .card:hover { border-color: var(--sub); }
+.card.roomed { border-left: 4px solid hsl(var(--rh) 60% 50%); }
+.rc svg { color: hsl(var(--rh) 60% 50%); }
 .card.mark::after { content: ""; position: absolute; top: 10px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--mark); }
 /* 後回し：開いたまま、薄く・後ろに。印も目立たせない */
 .card.low { opacity: .55; }
@@ -424,7 +426,7 @@ const L = {
   room: "作業する場所",
   modes: { insert: "入力", screen: "画面", answer: "答え" },
   modeTitle: "vim のキー（入力欄で Esc を押すと画面へ。一覧では j/k でチャットを動かし、h/l でカードを選んで Enter で開く、Esc で一覧に戻る。質問は h/l で選び Enter で決め、もう一度 Enter で送る。f で押せるものに札が出て打つとそれを押す、i か / で入力欄へ）",
-  roomTitle: (p) => `これから起こすセッションの場所：${p}（押すと変える）`,
+  roomTitle: (p) => `既定の場所：${p}（係が場所を決めなかったときに起こす場所。最後に話しかけたセッションの場所になる。押すと変える）`,
   roomHint: "フォルダの場所を書いて Enter。動いているセッションは元の場所のまま",
   roomBad: (m) => `場所を変えられなかった：${m}`,
   roomOf: (p) => `${p} で起きた`,
@@ -853,8 +855,20 @@ function marked(x) {
   return (x.status === "wait" || x.status === "done" || x.status === "fail") && seen.get(x.id) !== x.endedAt;
 }
 
-// 今の場所と違う場所で起きたセッションには、その場所を小さく添える
-const roomTag = (x) => (x.room && x.room !== state.room ? `<span class="pill small" title="${esc(L.roomOf(x.room))}">${ICON.folder}<span>${esc(baseName(x.room))}</span></span>` : "");
+// 場所ごとの色（パスから決める。いつ見ても同じ色）
+const roomHue = (p) => {
+  let h = 0x811c9dc5;
+  for (const c of String(p)) h = Math.imul(h ^ c.codePointAt(0), 0x01000193);
+  // 名前の終わりだけが違う場所も、離れた色になるように混ぜる
+  h ^= h >>> 16; h = Math.imul(h, 0x45d9f3b); h ^= h >>> 16;
+  return (h >>> 0) % 360;
+};
+// 場所の色を付けたフォルダのアイコン（場所が一つなら色なし）
+const roomIcon = (p) => (p && manyRooms() ? `<span class="rc" style="--rh:${roomHue(p)}">${ICON.folder}</span>` : ICON.folder);
+// 場所が二つ以上あるときだけ、場所を色で見分ける
+const manyRooms = () => new Set([state.room, ...(state.rooms ?? []), ...state.sessions.map((x) => x.room)].filter(Boolean)).size > 1;
+// セッションの場所：色の付いたフォルダのアイコンだけ（名前は title）
+const roomTag = (x) => (x.room && manyRooms() ? `<span title="${esc(L.roomOf(x.room))}">${roomIcon(x.room)}</span>` : "");
 
 function renderCards() {
   const el = $("#cards");
@@ -872,7 +886,7 @@ function renderCards() {
     : `<button class="act icon" data-fold="${x.id}" title="${esc(L.fold)}" aria-label="${esc(L.fold)}">${ICON.fold}</button>`;
   el.innerHTML = live.length
     ? open.map((x) => `
-    <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${asking(x) ? " asking" : ""}${answering === x.id ? " answering" : ""}${vimOn() && sel === x.id ? " sel" : ""}" data-go="${x.id}"${asking(x) && wide > 1 ? ` style="grid-column: span ${wide}"` : ""}>
+    <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${asking(x) ? " asking" : ""}${answering === x.id ? " answering" : ""}${vimOn() && sel === x.id ? " sel" : ""}${x.room && manyRooms() ? " roomed" : ""}" data-go="${x.id}" style="${x.room && manyRooms() ? `--rh:${roomHue(x.room)};` : ""}${asking(x) && wide > 1 ? `grid-column: span ${wide}` : ""}">
       <div class="head"><span class="sym">${esc(x.sym)}</span>${nameOf(x)}${roomTag(x)}${lowBtn(x)}${btn(x)}${statusOf(x)}</div>
       ${stepsOf(x) || `<div class="last">${bigCard() ? excerptOf(x.last) : inline(headOf(x.last))}</div>`}
       ${asking(x) ? asksOf(x, answering === x.id) : ""}
@@ -1029,7 +1043,7 @@ function renderRoomPick() {
   shownRoomPick = key;
   const others = (state.rooms ?? []).filter((p) => p !== state.room);
   el.innerHTML = `<input data-room value="${esc(state.room ?? "")}" placeholder="${esc(L.room)}" title="${esc(L.roomHint)}" spellcheck="false">` +
-    (others.length ? `<div class="rooms">${others.map((p) => chipBtn(`data-room-pick="${esc(p)}"`, ICON.folder, baseName(p), p)).join("")}</div>` : "");
+    (others.length ? `<div class="rooms">${others.map((p) => chipBtn(`data-room-pick="${esc(p)}"`, roomIcon(p), baseName(p), p)).join("")}</div>` : "");
   // 長い場所は終わりのほうが大事なので、欄の右端を見せる
   const r = el.querySelector("[data-room]");
   r.scrollLeft = r.scrollWidth;
@@ -1273,7 +1287,7 @@ addEventListener("resize", () => { if (hints) placeHints(); });
 // 上の帯：これから起こすセッションの場所と、履歴の口
 function renderRoom() {
   const b = $("[data-roomchip]");
-  b.innerHTML = `${ICON.folder}<span>${esc(baseName(state.room))}</span>`;
+  b.innerHTML = `${roomIcon(state.room)}<span>${esc(baseName(state.room))}</span>`;
   b.title = L.roomTitle(state.room ?? "");
   renderRoomPick();
   renderMode();

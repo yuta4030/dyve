@@ -141,6 +141,19 @@ test("作業する場所：これから起こすセッションの場所を変�
   assert.throws(() => log.add("room", { path: " " }));
 });
 
+test("既定の場所：最後に話しかけたセッションの場所になる。人が選べばそれが既定", () => {
+  const log = new Log();
+  log.add("room", { path: "/a" });
+  log.add("open", { session: 1, name: "x", room: "/a" });
+  log.add("room", { path: "/b" });
+  const s = log.add("say", { text: "続き" }).seq;
+  log.add("route", { say: s, session: 1 });
+  assert.equal(log.state.room, "/a");
+  assert.deepEqual(log.state.rooms, ["/a", "/b"]);
+  log.add("room", { path: "/b" });
+  assert.equal(log.state.room, "/b");
+});
+
 test("付け替えた発言は、前のセッションが止まっても答え終えたことにしない", () => {
   const log = new Log();
   log.add("open", { session: 1, name: "a" });

@@ -164,10 +164,11 @@ export class Sessions {
 
   // 新しいセッション。返すのはその番号
   // temp：名前が仮（発言の頭から付けた）。セッションに、中身から付け直すよう頼む
-  open(name, temp = false) {
+  // room：起きる場所（係が決めた場所。なければ既定の場所）
+  open(name, temp = false, room = null) {
     const id = Math.max(0, ...this.log.state.sessions.map((x) => x.id)) + 1;
-    // 起きる場所は、開いたときの場所で決める（あとで人が場所を変えても、続きは同じ場所で）
-    this.log.add("open", { session: id, name, room: this.log.state.room ?? this.room, ...(temp ? { temp: true } : {}) });
+    // 起きる場所は、開いたときの場所で決める（あとで既定が変わっても、続きは同じ場所で）
+    this.log.add("open", { session: id, name, room: room ?? this.log.state.room ?? this.room, ...(temp ? { temp: true } : {}) });
     return id;
   }
 
