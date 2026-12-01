@@ -128,3 +128,24 @@ test("done：終えたと言ったターンは「終了」。また話しかけ�
   log.add("end", { session: 1, result: "どちらにする？" });
   assert.equal(log.state.sessions[0].status, "wait");
 });
+
+test("done：答えを書く前に呼ぶよう伝える。終えたあとに同じ答えを書き直しても、重ねて出さない", () => {
+  const done = TOOLS.find((t) => t.name === "done");
+  assert.match(done.description, /答えを書く前に呼ぶ/);
+  const log = setup();
+  const s = log.add("say", { text: "調べて" }).seq;
+  log.add("route", { say: s, session: 1 });
+  log.add("turn", { session: 1, says: [s] });
+  log.add("step", { session: 1, what: "text", text: "答えは 42 です。" });
+  assert.match(call(log, "done", {}).result.content[0].text, /書き直さず/);
+  log.add("step", { session: 1, what: "tool", text: "mcp__dyve__done" });
+  log.add("step", { session: 1, what: "text", text: "答えは 42 です。\n" });
+  log.add("step", { session: 1, what: "text", text: "答えは 42 です。" });
+  const x = log.state.sessions[0];
+  assert.deepEqual(x.flow.filter((f) => f.who === "ai").map((f) => f.text), ["答えは 42 です。"]);
+  // 違う文は出す
+  log.add("step", { session: 1, what: "text", text: "以上です。" });
+  assert.equal(x.flow.filter((f) => f.who === "ai").length, 2);
+  log.add("end", { session: 1, claude: "c", result: "以上です。" });
+  assert.equal(x.status, "done");
+});

@@ -341,6 +341,8 @@ export function step(state, r) {
     case "step": {
       const x = ses(r.session);
       if (!x) break;
+      // 終えたと言ったあとに、前と同じ答えを書き直したものは重ねて出さない
+      if (x.finished && r.what === "text" && !r.sub && r.text.trim() === x.flow.findLast((f) => f.who === "ai")?.text.trim()) break;
       x.flow.push({ who: r.what === "tool" ? "tool" : "ai", text: r.text, ...(r.sub ? { sub: r.sub } : {}) });
       x.last = r.sub ? `${r.sub}：${r.text}` : r.text;
       if (r.what === "tool") noteInfo(x, r.text);
