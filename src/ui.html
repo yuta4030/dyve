@@ -183,6 +183,22 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .info a:hover { border-color: var(--sub); }
 .info a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .info svg { flex: none; }
+/* MCP：見出しにプラグ一つ。みなつながっていれば目立たせず、つながっていないものがあれば色と数で出す。中身はマウスを載せた吹き出し */
+#mcp { position: relative; display: inline-flex; align-items: center; gap: 2px; color: var(--sub); cursor: default; }
+#mcp.failed { color: var(--fail); }
+#mcp.warn { color: var(--mark); }
+#mcp > b { font-size: 10px; font-weight: 600; }
+#mcp .tip { display: none; position: absolute; top: calc(100% + 6px); left: 0; z-index: 5; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); box-shadow: 0 4px 16px rgba(0, 0, 0, .12); font-size: 12px; line-height: 1.8; white-space: nowrap; }
+#mcp:hover .tip, #mcp.open .tip { display: block; }
+#mcp .tip::before { content: ""; position: absolute; left: 0; right: 0; top: -8px; height: 8px; }
+#mcp .tip button.icon { width: 20px; height: 20px; margin-left: auto; }
+#mcp .tip .err { color: var(--sub); font-size: 11px; white-space: normal; max-width: 320px; padding-left: 18px; }
+#mcp .tip div { display: flex; align-items: center; gap: 5px; }
+#mcp .tip .connected svg { color: var(--wait); }
+#mcp .tip .failed svg { color: var(--fail); }
+#mcp .tip .needs-auth svg, #mcp .tip .pending svg, #mcp .tip .later svg { color: var(--mark); }
+#mcp .tip .pending > svg { animation: blink 1.2s infinite; }
+#mcp .tip .sub { color: var(--sub); }
 /* 右：決まったこと・まだのことの木 */
 .tree { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
 .tree .gh { display: flex; align-items: center; gap: 4px; width: 100%; font-size: 12px; font-weight: 600; }
@@ -281,7 +297,7 @@ a.file code { color: inherit; }
 </head>
 <body>
 <section id="chat">
-  <div id="top"><span class="brand">dyve</span><span id="quota" hidden></span><button data-gear aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button><button data-undo hidden></button><button data-history aria-pressed="false" hidden></button><button data-reset></button></div>
+  <div id="top"><span class="brand">dyve</span><span id="quota" hidden></span><span id="mcp" hidden></span><button data-gear aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button><button data-undo hidden></button><button data-history aria-pressed="false" hidden></button><button data-reset></button></div>
   <div id="settings" hidden></div>
   <div id="flow"></div>
   <div id="input"><div id="roompick" hidden></div><div id="attach" hidden></div><div class="under"><button class="pill" data-roomchip aria-expanded="false"></button><span id="mode" hidden></span></div><div class="row"><textarea rows="1"></textarea><button id="mic" aria-pressed="false" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div><div id="note"></div></div><div class="split" data-split="chat"></div>
@@ -317,6 +333,13 @@ const L = {
   kaskOpt: (effect) => (effect ? `係にこう答える：${effect}` : "係にこう答える"),
   kaskLeave: "答えずに係に任せる",
   tempName: "名前は仮（セッションが中身から付け直す）",
+  mcpState: { connected: "つながっている", failed: "つながらなかった", "needs-auth": "ログインが要る", pending: "つないでいるところ", disabled: "切ってある", later: "次に起きたときにつなぐ" },
+  mcpRe: (name) => `${name} をつなぎ直す`,
+  mcpAuth: "ログインは、ターミナルで claude を起こして /mcp から。済んだらつなぎ直す",
+  mcpHead: "MCP",
+  mcpSyms: (syms) => `（${syms.join("・")}）`,
+  mcpUsed: (n) => `${n} 回`,
+  mcpBad: (n) => `つながっていない MCP が ${n} つ`,
   cancel: "取り消す",
   canceled: "取り消した",
   move: "送り先を変える",
@@ -645,6 +668,10 @@ const ICON = {
   back: svg('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
   // おすすめ：星
   best: svg('<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>'),
+  // MCP：差し込みのプラグ
+  plug: svg('<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>'),
+  // つなぎ直す：回る二本の矢印
+  reconnect: svg('<path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/>'),
   // 係の問い：吹き出しに？
   kask: svg('<path d="M4 5h16v11H9l-5 4z"/><path d="M10 9a2 2 0 1 1 2 2v1M12 14.5v.01"/>'),
   // 止める：四角
@@ -862,6 +889,12 @@ function pickOpt(x, label) {
 const sendAnswers = (x) => post("/api/answer", { session: x.id, answers: Object.entries(answerOf(x).picked).map(([q, v]) => ({ q: Number(q), a: v })) });
 
 // 見出しの帯の右の情報：見たページ・書いたファイル（道具から）と、返事に出てきたリンクの決まりの言葉（課題の番号など）
+// その MCP の道具を、そのセッションで使った回数（道具の一行が mcp__<名前>__ で始まるもの）
+const mcpUses = (x, name) => {
+  const head = `mcp__${name.replace(/[^A-Za-z0-9_-]/g, "_")}__`;
+  return x.flow.filter((f) => f.who === "tool" && f.text.startsWith(head)).length;
+};
+
 function infoOf(x) {
   const icon = { page: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>', file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/>', rule: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>' };
   const ico = (k) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon[k]}</svg>`;
@@ -982,6 +1015,34 @@ function saveLinks() {
 }
 
 // タイトルの横の利用枠：使った割合。8 割を超えたら目立たせ、止められていたら赤
+// MCP：一覧のセッションの、いちばん新しいつながりをサーバーごとにまとめて、見出しにプラグ一つで出す
+// どれかのセッションでつながっていなければ、そのサーバーはつながっていないとし、そのセッションの記号を添える
+let mcpOpen = false; // プラグを押して吹き出しを開いたままにしている（画面の中だけ）
+function renderMcp() {
+  const el = $("#mcp"), rank = { failed: 0, "needs-auth": 1, later: 2, pending: 2, connected: 3, disabled: 4 };
+  const by = new Map();
+  for (const x of state.sessions.filter((y) => !y.hidden && y.mcp?.length)) for (const m of x.mcp) {
+    const e = by.get(m.name) ?? { name: m.name, status: "connected", syms: [], uses: 0, error: null };
+    if ((rank[m.status] ?? 2) < (rank[e.status] ?? 2)) e.status = m.status;
+    if (m.error) e.error = m.error;
+    if (m.status !== "connected" && m.status !== "disabled") e.syms.push(x.sym);
+    e.uses += mcpUses(x, m.name);
+    by.set(m.name, e);
+  }
+  const all = [...by.values()].sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || a.name.localeCompare(b.name));
+  el.hidden = !all.length;
+  if (el.hidden) return;
+  const bad = all.filter((m) => m.status !== "connected" && m.status !== "disabled");
+  el.className = (bad.some((m) => m.status === "failed") ? "failed" : bad.length ? "warn" : "") + (mcpOpen ? " open" : "");
+  // つながっていないものには、つなぎ直すボタンを付ける（つないでいるところ・切ってあるものは除く）。理由があれば下に添える
+  const canRe = (m) => !["connected", "pending", "disabled"].includes(m.status);
+  const rows = all.map((m) => `<div class="${esc(m.status)}">${ICON.plug}<b>${esc(m.name)}</b><span class="sub">${esc(L.mcpState[m.status] ?? m.status)}${m.syms.length ? esc(L.mcpSyms(m.syms)) : ""}${m.uses ? ` · ${esc(L.mcpUsed(m.uses))}` : ""}</span>` +
+    (canRe(m) ? iconBtn(`data-mcp-re="${esc(m.name)}"`, ICON.reconnect, L.mcpRe(m.name)) : "") + `</div>` +
+    (m.status === "needs-auth" ? `<div class="err">${esc(L.mcpAuth)}</div>` : m.status === "failed" && m.error ? `<div class="err">${esc(m.error)}</div>` : ""));
+  el.setAttribute("aria-label", bad.length ? L.mcpBad(bad.length) : L.mcpHead);
+  el.innerHTML = `${ICON.plug}${bad.length ? `<b>${bad.length}</b>` : ""}<span class="tip"><span class="sub">${esc(L.mcpHead)}</span>${rows.join("")}</span>`;
+}
+
 function renderQuota() {
   const el = $("#quota"), q = state.quota;
   el.hidden = !q || (q.five == null && q.week == null);
@@ -1208,6 +1269,7 @@ function renderHistory() {
 function render() {
   renderSettings();
   renderQuota();
+  renderMcp();
   $("[data-undo]").hidden = !state.undo;
   renderRoom();
   renderChat();
@@ -1254,6 +1316,10 @@ document.addEventListener("click", (e) => {
   const t = (sel) => e.target.closest(sel);
   if (dragged) return; // カードの境目を引いたあとの押下は、カードを開かない
   // カードの中のボタンは、カードを開くより先に見る
+  if (t("[data-mcp-re]")) return void post("/api/mcp/reconnect", { name: t("[data-mcp-re]").dataset.mcpRe });
+  // プラグを押すと、吹き出しを開いたままにする（もう一度押すか、ほかを押すと閉じる）
+  if (t("#mcp")) { mcpOpen = !mcpOpen; return renderMcp(); }
+  if (mcpOpen) { mcpOpen = false; renderMcp(); }
   if (t("[data-stop-quit]")) { stopping = null; return render(); }
   // 止める：裏でサブエージェントなどが動いていれば、止めずに名前が返る。その場で見せて、もう一度押したら止める（ダイアログは出さない）
   if (t("[data-stop]")) {
