@@ -494,3 +494,17 @@ test("セッション.md を書き換えたら、動いているセッション�
   assert.doesNotMatch(f.procs[0].writes[2], /書き換わった/);
   assert.equal(f.procs.length, 1);
 });
+
+test("MCP のつながり：起きたときの一覧を記録に置く。変わらなければ増やさない", () => {
+  const { log, sessions, say, procs } = setup();
+  const id = sessions.open("調べ");
+  say("調べて", id);
+  const init = (servers) => procs[0].emit({ type: "system", subtype: "init", session_id: "c0", mcp_servers: servers });
+  init([{ name: "dyve", status: "connected" }, { name: "slack", status: "failed" }]);
+  init([{ name: "dyve", status: "connected" }, { name: "slack", status: "failed" }]);
+  assert.equal(log.state.sessions[0].mcp[1].status, "failed");
+  const n = log.state.seq;
+  init([{ name: "dyve", status: "connected" }, { name: "slack", status: "connected" }]);
+  assert.equal(log.state.seq, n + 1);
+  assert.deepEqual(log.state.sessions[0].mcp.map((m) => m.status), ["connected", "connected"]);
+});

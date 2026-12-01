@@ -284,6 +284,12 @@ export class Sessions {
           }
         }
       }
+      // 起きたときの MCP のつながり（どれがつながり、どれが落ちたか）。変わったときだけ記録に置く
+      if (ev.type === "system" && ev.subtype === "init" && Array.isArray(ev.mcp_servers)) {
+        const now = ev.mcp_servers.map((m) => ({ name: String(m?.name ?? ""), status: String(m?.status ?? "") })).filter((m) => m.name);
+        const was = this.log.state.sessions.find((y) => y.id === session)?.mcp;
+        if (JSON.stringify(now) !== JSON.stringify(was ?? null)) this.log.add("mcp", { session, servers: now });
+      }
       // 利用枠は、変わったときだけ記録に置く
       if (ev.type === "rate_limit_event") {
         const q = quotaOf(ev.rate_limit_info), cur = this.log.state.quota;

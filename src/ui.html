@@ -183,6 +183,12 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .info a:hover { border-color: var(--sub); }
 .info a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .info svg { flex: none; }
+.info .mcp { flex: none; display: inline-flex; align-items: center; gap: 3px; padding: 1px 7px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--sub); }
+.info .mcp.connected svg { color: var(--wait); }
+.info .mcp.failed { color: var(--fail); border-color: var(--fail); }
+.info .mcp.needs-auth, .info .mcp.pending { color: var(--mark); border-color: var(--mark); }
+.info .mcp b { font-size: 10px; font-weight: 600; }
+.mcpbad { display: inline-flex; align-self: center; flex: none; color: var(--fail); }
 /* 右：決まったこと・まだのことの木 */
 .tree { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
 .tree .gh { display: flex; align-items: center; gap: 4px; width: 100%; font-size: 12px; font-weight: 600; }
@@ -317,6 +323,10 @@ const L = {
   kaskOpt: (effect) => (effect ? `係にこう答える：${effect}` : "係にこう答える"),
   kaskLeave: "答えずに係に任せる",
   tempName: "名前は仮（セッションが中身から付け直す）",
+  mcpState: { connected: "つながっている", failed: "つながらなかった", "needs-auth": "ログインが要る", pending: "つないでいるところ" },
+  mcpOf: (name, state, n) => `MCP ${name}：${state}${n ? `（このセッションで ${n} 回使った）` : ""}`,
+  mcpBad: (list) => `つながっていない MCP：${list.join("・")}`,
+  mcpBadItem: (name, state) => `${name}（${state}）`,
   cancel: "取り消す",
   canceled: "取り消した",
   move: "送り先を変える",
@@ -645,6 +655,8 @@ const ICON = {
   back: svg('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
   // おすすめ：星
   best: svg('<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>'),
+  // MCP：差し込みのプラグ
+  plug: svg('<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>'),
   // 係の問い：吹き出しに？
   kask: svg('<path d="M4 5h16v11H9l-5 4z"/><path d="M10 9a2 2 0 1 1 2 2v1M12 14.5v.01"/>'),
   // 止める：四角
@@ -826,7 +838,7 @@ function renderCards() {
   el.innerHTML = live.length
     ? open.map((x) => `
     <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${vimOn() && sel === x.id ? " sel" : ""}" data-go="${x.id}">
-      <div class="head"><span class="sym">${esc(x.sym)}</span>${nameOf(x)}${roomTag(x)}${lowBtn(x)}${btn(x)}${statusOf(x)}</div>
+      <div class="head"><span class="sym">${esc(x.sym)}</span>${nameOf(x)}${roomTag(x)}${mcpBad(x)}${lowBtn(x)}${btn(x)}${statusOf(x)}</div>
       <div class="last">${bigCard() ? excerptOf(x.last) : inline(headOf(x.last))}</div>
       <div class="split" data-split="card" title="${esc(L.split)}"></div>
     </div>`).join("") +
@@ -862,6 +874,17 @@ function pickOpt(x, label) {
 const sendAnswers = (x) => post("/api/answer", { session: x.id, answers: Object.entries(answerOf(x).picked).map(([q, v]) => ({ q: Number(q), a: v })) });
 
 // 見出しの帯の右の情報：見たページ・書いたファイル（道具から）と、返事に出てきたリンクの決まりの言葉（課題の番号など）
+// その MCP の道具を、このセッションで使った回数（道具の一行が mcp__<名前>__ で始まるもの）
+const mcpUses = (x, name) => {
+  const head = `mcp__${name.replace(/[^A-Za-z0-9_-]/g, "_")}__`;
+  return x.flow.filter((f) => f.who === "tool" && f.text.startsWith(head)).length;
+};
+// つながっていない MCP があれば、カードの見出しに赤いプラグを出す
+const mcpBad = (x) => {
+  const bad = (x.mcp ?? []).filter((m) => m.status !== "connected" && m.status !== "pending");
+  return bad.length ? `<span class="mcpbad" role="img" title="${esc(L.mcpBad(bad.map((m) => L.mcpBadItem(m.name, L.mcpState[m.status] ?? m.status))))}" aria-label="${esc(L.mcpBad(bad.map((m) => m.name)))}">${ICON.plug}</span>` : "";
+};
+
 function infoOf(x) {
   const icon = { page: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>', file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/>', rule: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>' };
   const ico = (k) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon[k]}</svg>`;
@@ -883,7 +906,13 @@ function infoOf(x) {
       rules.push(`<a href="${esc(r.url.replace(/\$(\d)/g, (_, n) => m[Number(n)] ?? ""))}" target="_blank" rel="noopener" title="${esc(m[0])}">${ico("rule")}<span>${esc(m[0])}</span></a>`);
     }
   }
-  const all = [...items.reverse(), ...rules];
+  // MCP のつながり：つながらなかったもの・ログインが要るものを先に。使った回数を添える
+  const order = { failed: 0, "needs-auth": 1, pending: 2 };
+  const mcps = [...(x.mcp ?? [])].sort((a, b) => (order[a.status] ?? 3) - (order[b.status] ?? 3)).map((m) => {
+    const n = mcpUses(x, m.name), st = L.mcpState[m.status] ?? m.status;
+    return `<span class="mcp ${esc(m.status)}" role="img" title="${esc(L.mcpOf(m.name, st, n))}" aria-label="${esc(L.mcpOf(m.name, st, n))}">${ICON.plug}<span>${esc(m.name)}</span>${n ? `<b>${n}</b>` : ""}</span>`;
+  });
+  const all = [...mcps, ...items.reverse(), ...rules];
   return all.length ? `<nav class="info" aria-label="${esc(L.infoNav)}">${all.join("")}</nav>` : "";
 }
 
