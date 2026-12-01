@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Log } from "../src/log.js";
-import { Kakari, quick, routePrompt, kakariArgs } from "../src/kakari.js";
+import { Kakari, quick, routePrompt, kakariArgs, roomOf } from "../src/kakari.js";
 import { answerKakari } from "../src/mcp.js";
 
 // セッションの代わり：開いたものと、届いた発言を覚えるだけ
@@ -9,7 +9,7 @@ function fakeSessions(log) {
   const sent = [];
   return {
     sent,
-    open(name, temp) { const id = log.state.sessions.length + 1; log.add("open", { session: id, name, temp }); return id; },
+    open(name, temp, room = null) { const id = log.state.sessions.length + 1; log.add("open", { session: id, name, temp, room: room ?? log.state.room }); return id; },
     send(session, say) { sent.push([session, say]); return true; },
   };
 }
@@ -339,4 +339,27 @@ test("影は既定では読まない", async () => {
   await kakari.kick();
   assert.equal(asked.length, 0);
   kakari.stop();
+});
+
+test("場所：場所が二つ以上なら係に一覧を見せ、係が選んだ場所で起こす。知らない場所や書かなければ既定で", async () => {
+  const { log, kakari, asked } = setup((t) => {
+    const ids = [...t.split("新しい発言：")[1].matchAll(/^- (\d+)：/gm)].map((m) => Number(m[1]));
+    return { ok: true, json: { says: ids.map((id, i) => ({ id, to: "new", name: `n${id}`, ...(i === 0 ? { room: "/nope" } : { room: "web" }) })) } };
+  });
+  log.add("room", { path: "/w/web" });
+  log.add("room", { path: "/w/api" });
+  log.add("say", { text: "何か" });
+  log.add("say", { text: "web のボタン直して" });
+  await kakari.kick();
+  assert.match(asked[0], /場所（一つめが既定）：\n- api：\/w\/api\n- web：\/w\/web/);
+  assert.deepEqual(log.state.sessions.map((x) => x.room), ["/w/api", "/w/web"]);
+  assert.equal(roomOf(log.state, "/w/web/"), "/w/web");
+  assert.equal(roomOf(log.state, ""), null);
+});
+
+test("場所が一つなら、場所の一覧を見せない", () => {
+  const log = new Log();
+  log.add("room", { path: "/w/web" });
+  log.add("say", { text: "a" });
+  assert.doesNotMatch(routePrompt(log.state, log.state.said), /場所/);
 });

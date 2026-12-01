@@ -23,7 +23,7 @@
 //   tree  { session, groups }              前の版の、決まったこと・まだのことの木。読むときに plan に直す（決まったもの→済んだ、まだのもの→計画）
 //   done  { session }                      セッションが dyve の道具（done）で、頼まれたことを終えたと言った。そのターンが終わると「終了」
 //   open  { session, name, room, temp }    新しいセッション（room はそのセッションが起きる場所。temp は名前が仮：発言の頭から付けた）
-//   room  { path }                         人が、これから起こすセッションの場所を変えた
+//   room  { path }                         人が、既定の場所を変えた（扱う場所にも足す）
 //   turn  { session, says }                セッションに発言を渡した（答えている途中なら差し込み）。says が空なら、差し込まれた発言でまた動きだした
 //   bind  { session, claude }              Claude Code の会話の ID が届いた（立て直しても続きを頼めるように、すぐ書く）
 //   step  { session, what, text, sub }     ターンの中の出来事（what は text か tool。sub はサブエージェントの中の道具のとき、その名前）
@@ -64,8 +64,16 @@ export function linkRules(rules) {
 }
 
 // since：最後にリセットした記録の番号（それより前の発言は、係にも見せない）。undo：リセットを戻すための控え
-// room：これから起こすセッションの場所（null なら起動したときの --room）。rooms：使った場所（新しいほうから）
+// room：既定の場所（係が場所を決めなかったとき、新しいセッションが起きるところ。null なら起動したときの --room）。
+//   人が画面で選んだ場所か、最後に話しかけたセッションの場所の、新しいほう。rooms：ボードが扱う場所（新しく使ったほうから）
 // history：リセットで外した区切り（古いほうから）。{ at, seq, since, chat, sessions（外したセッションの番号） }
+// 場所を既定にし、扱う場所の先頭に置く
+const ROOMS = 12;
+function useRoom(state, p) {
+  state.room = p;
+  state.rooms = [p, ...state.rooms.filter((q) => q !== p)].slice(0, ROOMS);
+}
+
 export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], undo: null, settings: defaults(), quota: null, links: [], room: null, rooms: [], history: [] });
 
 // 一覧に出ているセッション
@@ -212,6 +220,9 @@ export function step(state, r) {
       if (r.from != null) Object.assign(s, { from: r.from, quote: r.quote });
       if (r.part) s.part = r.part;
       delete s.kask;
+      // 話しかけた先の場所を既定にする（続けて同じ場所で頼むことが多いため）
+      const at = s.session != null ? ses(s.session)?.room : null;
+      if (at) useRoom(state, at);
       // 答えている途中のセッションから付け替えたら、そのセッションの流れにそうと書く（セッションは止めない）
       if (old != null && old !== s.session) {
         const x = ses(old), to = ses(s.session);
@@ -384,8 +395,7 @@ export function step(state, r) {
       break;
     }
     case "room":
-      state.room = r.path;
-      state.rooms = [r.path, ...state.rooms.filter((p) => p !== r.path)].slice(0, 8);
+      useRoom(state, r.path);
       break;
     case "quota":
       state.quota = { five: r.five, fiveAt: r.fiveAt, week: r.week, weekAt: r.weekAt, status: r.status, at: r.at };

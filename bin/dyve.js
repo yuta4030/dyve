@@ -6,10 +6,9 @@ import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { Log } from "../src/log.js";
-import { shown } from "../src/state.js";
 import { createServer } from "../src/server.js";
 import { Sessions, claudeSpawn, claudeRestore, claudeMissing } from "../src/sessions.js";
-import { Kakari, claudeAsk, KAKARI_TOOLS } from "../src/kakari.js";
+import { Kakari, claudeAsk, places, KAKARI_TOOLS } from "../src/kakari.js";
 
 const HOME = path.join(os.homedir(), ".dyve");
 const USAGE = `使い方:
@@ -18,7 +17,7 @@ const USAGE = `使い方:
 オプション:
   --port N        待つポート（既定：4750。0 なら空いているもの）
   --data FILE     記録（既定：~/.dyve/record.jsonl）
-  --room DIR      セッションが起きる場所（既定：前に画面で選んだ場所。なければいまの場所）
+  --room DIR      セッションが起きる場所。いくつでも並べられ、一つめが既定（既定：前の場所のまま。なければいまの場所）
   --model NAME    セッションのモデル（既定：Claude Code の既定）
   --effort LEVEL  セッションの考える深さ（low・medium・high・xhigh・max。既定：Claude Code の設定のまま）
   --kakari NAME   係のモデル（既定：haiku）
@@ -42,7 +41,7 @@ try {
     options: {
       port: { type: "string", default: "4750" },
       data: { type: "string", default: path.join(HOME, "record.jsonl") },
-      room: { type: "string" },
+      room: { type: "string", multiple: true },
       model: { type: "string" },
       effort: { type: "string" },
       kakari: { type: "string", default: "haiku" },
@@ -70,8 +69,9 @@ if (!Number.isInteger(port) || port < 0 || port > 65535) die(`--port は 0〜655
 const slots = Number(v.slots);
 if (!Number.isInteger(slots) || slots < 1) die(`--slots は 1 以上の整数\n${USAGE}`);
 const file = path.resolve(v.data);
-const room = path.resolve(v.room ?? process.cwd());
-if (!fs.statSync(room, { throwIfNoEntry: false })?.isDirectory()) die(`--room がディレクトリでない：${room}`);
+const rooms = [...new Set((v.room ?? []).map((p) => path.resolve(p)))];
+for (const p of rooms) if (!fs.statSync(p, { throwIfNoEntry: false })?.isDirectory()) die(`--room がディレクトリでない：${p}`);
+const room = rooms[0] ?? process.cwd();
 
 let log;
 try {
@@ -85,8 +85,9 @@ const claude = v.claude.includes("/") ? path.resolve(v.claude) : v.claude;
 const missing = claudeMissing(claude);
 if (missing) process.stderr.write(`注意：${missing}\n`);
 
-// これから起こすセッションの場所：--room を渡したらそこ。渡さなければ、前に画面で選んだ場所（なければいまの場所）
-if (v.room != null ? log.state.room !== room : log.state.room == null) log.add("room", { path: room });
+// 扱う場所：--room を渡したら、それを足して一つめを既定に。渡さなければ前のまま（なければいまの場所）
+for (const p of rooms.slice(1).reverse()) if (!log.state.rooms.includes(p)) log.add("room", { path: p });
+if (rooms.length ? log.state.room !== room : log.state.room == null) log.add("room", { path: room });
 const here = log.state.room;
 
 // 止まる前に走っていたターンは、もう帰ってこない。そうとわかるように終わらせる（続きを頼めば同じ会話で動く）
@@ -105,7 +106,7 @@ const kakariDir = path.join(path.dirname(file), "kakari");
 fs.mkdirSync(kakariDir, { recursive: true });
 let kakariMcp = null;
 const askOf = (model) => claudeAsk({ cmd: claude, model, cwd: kakariDir, user: place, name: "係", tools: v["kakari-tools"], mcp: () => kakariMcp,
-  dirs: () => [...new Set([log.state.room, ...shown(log.state).map((x) => x.room)].filter(Boolean))] });
+  dirs: () => places(log.state) });
 const hard = v["kakari-hard"] && v["kakari-hard"] !== "none" ? askOf(v["kakari-hard"]) : null;
 // 係は、道具の口が決まってから（サーバーが待ちはじめてから）読みはじめる
 const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard, shadow: v["kakari-shadow"] !== "off" });
@@ -120,7 +121,7 @@ server.listen(port, "127.0.0.1", () => {
     const x = s.session != null && log.state.sessions.find((y) => y.id === s.session);
     if (x && !s.canceled && !x.flow.some((f) => f.say === s.id)) sessions.send(x.id, s.id);
   }
-  process.stdout.write(`チャット：http://127.0.0.1:${server.address().port}/\n記録：${file}（${log.state.seq} 件）\nセッションが起きる場所：${here}\n`);
+  process.stdout.write(`チャット：http://127.0.0.1:${server.address().port}/\n記録：${file}（${log.state.seq} 件）\n既定の場所：${here}${log.state.rooms.length > 1 ? `（ほかに ${log.state.rooms.length - 1} か所）` : ""}\n`);
 });
 const quit = () => {
   kakari.stop();
