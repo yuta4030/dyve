@@ -7,7 +7,7 @@ import { Log } from "../src/log.js";
 import { answer } from "../src/mcp.js";
 import { createServer } from "../src/server.js";
 import { Sessions } from "../src/sessions.js";
-import { K2down, k2downMissing, rulesPart } from "../src/k2down.js";
+import { K2down, k2downMissing, rulesPart, scopeOf } from "../src/k2down.js";
 
 const ask = (log, questions, session = 1) => answer(log, session, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ask", arguments: { questions } } });
 const Q = [
@@ -152,4 +152,39 @@ test("k2down：セッションの指示に使い方といまのルールを足�
   const l2 = plain.log, s3 = l2.add("say", { text: "x" }).seq;
   plain.send(plain.open("x"), s3);
   assert.equal(procs[1].job.args[procs[1].job.args.indexOf("--append-system-prompt") + 1], "P");
+});
+
+test("k2down：場所ごとにルールを分ける。その場所の範囲と範囲のないルールを渡し、提案の範囲の名前を指示に書く", () => {
+  assert.equal(scopeOf("/work/my app/"), "my-app");
+  assert.equal(scopeOf(null), null);
+  const dir = tmp(), asked = [];
+  fs.writeFileSync(path.join(dir, "rules.json"), "{}");
+  const k2down = new K2down({ log: new Log(), dir, run: async () => {}, list: (scope) => (asked.push(scope), `R-${scope} の決まり`) });
+  const procs = [];
+  const spawn = (job) => {
+    const p = { job, writes: [] };
+    procs.push(p);
+    return { done: new Promise(() => {}), write: (t) => p.writes.push(t), control() {}, end() {}, kill() {} };
+  };
+  const log = new Log();
+  const sessions = new Sessions({ log, spawn, room: "/work/shop", prompt: "P", k2down });
+  const a = sessions.open("店"), b = sessions.open("ブログ", false, "/work/blog");
+  sessions.send(a, log.add("say", { text: "x" }).seq);
+  sessions.send(b, log.add("say", { text: "y" }).seq);
+  const promptOf = (i) => procs[i].job.args[procs[i].job.args.indexOf("--append-system-prompt") + 1];
+  assert.match(promptOf(0), /範囲 `shop`/);
+  assert.match(promptOf(0), /--scope shop/);
+  assert.match(promptOf(0), /### いまのルール\nR-shop の決まり/);
+  assert.match(promptOf(1), /### いまのルール\nR-blog の決まり/);
+  assert.doesNotMatch(promptOf(1), /\{scope\}/);
+  // 範囲ごとに一度だけ読む
+  k2down.rules("/work/shop");
+  assert.deepEqual(asked, ["shop", "blog"]);
+});
+
+test("k2down：本物と同じ形で、場所の範囲を付けて list を呼ぶ", () => {
+  const dir = tmp(), f = fakeCli(dir);
+  fs.writeFileSync(path.join(dir, "rules.json"), "{}");
+  new K2down({ log: new Log(), dir, cmd: f.cmd, warn: () => {} }).rules("/work/shop");
+  assert.deepEqual(f.calls(), [["--dir", dir, "list", "--scope", "shop"]]);
 });

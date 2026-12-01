@@ -2,7 +2,9 @@
 //   dyve が記録するもの（意味の判定は要らない、起きたことだけ）
 //     セッションが ask で聞いた → k2down escalate（ルールで決まらず人に聞いた。決断 ID は質問の id）
 //     人が答えを押した          → k2down decide --outcome none（人が決めた。新しいルールの候補になる）
-//   セッションに渡すもの：使い方（prompts/k2down.md）と、いまのルール（k2down list。rules.json が変わったときだけ読み直す）
+//   セッションに渡すもの：使い方（prompts/k2down.md）と、いまのルール（k2down list --scope <場所>。rules.json が変わったときだけ読み直す）
+//   場所（room）ごとにルールを分ける：k2down の範囲（scope）に場所の名前を使う。セッションには、その場所の範囲のルールと、
+//   範囲のない（どこでも通じる）ルールを渡す。提案に範囲を付けるかは、セッションが決める
 //   ルールで決めた（apply）・言い直された（reject）・ルールにする提案（propose）は、意味がわかるセッションが自分で記録する
 // k2down は別の道具（Python）。dyve は CLI を呼ぶだけで、依存には入れない。呼べなければ何もしない
 import { execFile, execFileSync, spawnSync } from "node:child_process";
@@ -28,14 +30,17 @@ const execRun = (cmd, dir) => (args) => new Promise((resolve, reject) => {
   execFile(cmd, ["--dir", dir, ...args], { timeout: 30000 }, (e, out, err) => (e ? reject(new Error(oneLine(err) || e.message)) : resolve(out)));
 });
 
+// 場所の範囲の名前：フォルダの名前（空白は - に）。同じ名前のフォルダは、同じルールを使う
+export const scopeOf = (room) => (room ? path.basename(path.resolve(room)).replace(/\s+/g, "-") : "") || null;
+
 export class K2down {
   // dir：ルールを置く場所。cmd：k2down のコマンド。run：記録を頼む（テストで差し替える）。warn：記録できなかったとき
   constructor({ log, dir, cmd = "k2down", run = null, list = null, warn = (m) => process.stderr.write(`注意：${m}\n`) }) {
     Object.assign(this, { log, dir, cmd, warn });
     this.run = run ?? execRun(cmd, dir);
-    this.list = list ?? (() => execFileSync(cmd, ["--dir", dir, "list"], { encoding: "utf8", timeout: 10000 }));
+    this.list = list ?? ((scope) => execFileSync(cmd, ["--dir", dir, "list", ...(scope ? ["--scope", scope] : [])], { encoding: "utf8", timeout: 10000 }));
     this.queue = Promise.resolve();
-    this.cache = { key: null, text: "" };
+    this.cache = new Map(); // 範囲 -> { key, text }
   }
 
   start() {
@@ -69,8 +74,9 @@ export class K2down {
     }
   }
 
-  // いまのルール（k2down list のまま）。rules.json が変わったときだけ読み直す。読めなければ前のまま
-  rules() {
+  // その場所のいまのルール（k2down list のまま。その場所の範囲と、範囲のないもの）。rules.json が変わったときだけ読み直す。読めなければ前のまま
+  rules(room = null) {
+    const scope = scopeOf(room), cache = this.cache.get(scope) ?? { key: null, text: "" };
     let key;
     try {
       const st = fs.statSync(path.join(this.dir, "rules.json"));
@@ -78,24 +84,24 @@ export class K2down {
     } catch {
       key = "none";
     }
-    if (key === this.cache.key) return this.cache.text;
+    if (key === cache.key) return cache.text;
     if (key === "none") {
-      this.cache = { key, text: "" };
+      this.cache.set(scope, { key, text: "" });
       return "";
     }
     try {
-      this.cache = { key, text: String(this.list()).trim() };
+      this.cache.set(scope, { key, text: String(this.list(scope)).trim() });
     } catch (e) {
       this.warn(`k2down のルールが読めなかった：${oneLine(e.stderr || e.message)}`);
     }
-    return this.cache.text;
+    return this.cache.get(scope)?.text ?? "";
   }
 
-  // セッションへの指示：使い方
-  prompt() {
+  // セッションへの指示：使い方（room はそのセッションが起きる場所）
+  prompt(room = null) {
     const cmd = /\s/.test(this.cmd) ? JSON.stringify(this.cmd) : this.cmd;
     const dir = JSON.stringify(this.dir);
-    return fs.readFileSync(PROMPT, "utf8").trim().replaceAll("{k2down}", `${cmd} --dir ${dir}`);
+    return fs.readFileSync(PROMPT, "utf8").trim().replaceAll("{k2down}", `${cmd} --dir ${dir}`).replaceAll("{scope}", scopeOf(room) ?? "");
   }
 }
 
