@@ -151,7 +151,8 @@ export function answer(log, session, m) {
         log.add("asks", { session, questions: [], by: "session" });
         return ok({ content: [{ type: "text", text: "人の画面の質問を下げた" }] });
       }
-      const questions = questionsOf(args);
+      // 問いごとの ID（記録の番号と並び。決断ルールの記録で、聞いたことと答えを結ぶ）
+      const questions = questionsOf(args).map((q, i) => ({ ...q, id: `dyve-${log.state.seq + 1}-${i + 1}` }));
       if (!questions.length) return ok({ content: [{ type: "text", text: "質問が読めなかった。title と、2 つ以上の options（label）を書いて呼び直して" }], isError: true });
       log.add("asks", { session, questions, by: "session" });
       return ok({ content: [{ type: "text", text: `${questions.length} 問を人の画面に出した。答えは人の次の発言で届く。plan で答えを待っている項目があれば、この並びの番号で書き直して` }] });

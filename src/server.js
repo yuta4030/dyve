@@ -28,7 +28,7 @@ const BATCH = 50;
 // imageDir：貼った画像を置く場所
 // terminal：押したシェルを動かすターミナルの窓を開く関数（テストで差し替える）。runDir：そのための小さなスクリプトと出力を置く場所
 // mcpKey：セッションに貸す道具の口の鍵（/mcp/<鍵>/<セッション>）。なければその口は開けない
-export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), imageDir = path.join(os.tmpdir(), "dyve-images"), mcpKey = null }) {
+export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), imageDir = path.join(os.tmpdir(), "dyve-images"), mcpKey = null, k2down = false }) {
   const clients = new Set();
   // 記録に残さない知らせ（ターミナルで動いているシェルの出力）。画面の中だけで使う
   const emit = (event, data) => { const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of clients) res.write(chunk); };
@@ -95,10 +95,11 @@ export function createServer({ log, sessions = null, room = null, shell = proces
           log.add("asks", { session: x.id, questions: [], by: "human" });
           return json(200, { ok: true });
         }
-        const lines = got.map((a) => `${a.q + 1}. ${qs[a.q].title}：${String(a.a).trim()}`);
+        // 決断ルールを使うときは、答えに決断 ID を添える（セッションが、その答えからルールを提案するときに結ぶ）
+        const lines = got.map((a) => `${a.q + 1}. ${qs[a.q].title}：${String(a.a).trim()}${k2down && qs[a.q].id ? `［決断 ${qs[a.q].id}］` : ""}`);
         const rest = qs.map((_, i) => i).filter((i) => !got.some((a) => a.q === i));
         // 先に質問を残りだけにしてから渡す（ターンの頭に載せる「画面に出ている質問」が、残りになるように）
-        log.add("asks", { session: x.id, questions: rest.map((i) => qs[i]), keep: rest, by: "human" });
+        log.add("asks", { session: x.id, questions: rest.map((i) => qs[i]), keep: rest, by: "human", answers: got.map((a) => ({ id: qs[a.q].id, title: qs[a.q].title, answer: String(a.a).trim() })) });
         const left = rest.length ? `\n\nまだ答えていない問い（画面に残してある。番号は詰め直した）\n${rest.map((i, j) => `${j + 1}. ${qs[i].title}`).join("\n")}` : "";
         const record = log.add("say", { text: `質問への答え\n${lines.join("\n")}${left}`, to: x.id });
         sessions.send(x.id, record.seq);

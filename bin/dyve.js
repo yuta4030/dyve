@@ -9,6 +9,7 @@ import { Log } from "../src/log.js";
 import { createServer } from "../src/server.js";
 import { Sessions, claudeSpawn, claudeRestore, claudeMissing } from "../src/sessions.js";
 import { Kakari, claudeAsk, places, KAKARI_TOOLS } from "../src/kakari.js";
+import { K2down, k2downMissing } from "../src/k2down.js";
 
 const HOME = path.join(os.homedir(), ".dyve");
 const USAGE = `使い方:
@@ -26,6 +27,8 @@ const USAGE = `使い方:
   --kakari-shadow on|off  覗いて直に届けた発言も、裏で係に読ませて記録に残す（既定：on。届け先は変えない）
   --slots N       同時に答えていられるセッションの数（既定：3）
   --claude CMD    Claude Code のコマンド（既定：claude）
+  --k2down DIR    決断ルール（k2down）を置く場所。渡したときだけ、聞いたことと答えを記録し、ルールをセッションに渡す
+  --k2down-cmd CMD  k2down のコマンド（既定：k2down）
   -h, --help      この使い方を出す`;
 
 function die(msg) {
@@ -50,6 +53,8 @@ try {
       "kakari-shadow": { type: "string", default: "on" },
       slots: { type: "string", default: "3" },
       claude: { type: "string", default: "claude" },
+      k2down: { type: "string" },
+      "k2down-cmd": { type: "string", default: "k2down" },
       help: { type: "boolean", short: "h", default: false },
     },
   });
@@ -95,11 +100,24 @@ for (const x of log.state.sessions) if (x.status === "run") log.add("end", { ses
 // 裏で動いていたもの（サブエージェントなど）も、もう動いていない
 for (const x of log.state.sessions) if (x.agents?.length) log.add("agents", { session: x.id, live: [] });
 
+// 決断ルール（k2down）：場所を渡したときだけ。呼べなければ使わない
+let k2down = null;
+if (v.k2down) {
+  const k2cmd = v["k2down-cmd"].includes("/") ? path.resolve(v["k2down-cmd"]) : v["k2down-cmd"];
+  const no = k2downMissing(k2cmd);
+  if (no) process.stderr.write(`注意：${no}\n`);
+  else {
+    const dir = path.resolve(v.k2down);
+    fs.mkdirSync(dir, { recursive: true });
+    k2down = new K2down({ log, dir, cmd: k2cmd }).start();
+  }
+}
+
 // 利用者の書き足し（用語.md・係.md・セッション.md）は、記録と同じフォルダに置く
 const place = path.dirname(file);
 // セッションに貸す道具の口の鍵（起動ごと）。口の URL はサーバーが待ちはじめてから決まる
 const mcpKey = crypto.randomBytes(16).toString("hex");
-const sessions = new Sessions({ log, room, model: v.model ?? null, effort: v.effort ?? null, slots, spawn: claudeSpawn(claude), restore: claudeRestore(claude), user: place, images: path.join(place, "images") });
+const sessions = new Sessions({ log, room, model: v.model ?? null, effort: v.effort ?? null, slots, spawn: claudeSpawn(claude), restore: claudeRestore(claude), user: place, images: path.join(place, "images"), k2down });
 // 係は読む道具と、dyve の session・ask だけを持つ。起きる場所は記録の隣の空のディレクトリ（リポジトリの CLAUDE.md などを読まないように）。
 // セッションが起きる場所は --add-dir で読めるようにする
 const kakariDir = path.join(path.dirname(file), "kakari");
@@ -110,7 +128,7 @@ const askOf = (model) => claudeAsk({ cmd: claude, model, cwd: kakariDir, user: p
 const hard = v["kakari-hard"] && v["kakari-hard"] !== "none" ? askOf(v["kakari-hard"]) : null;
 // 係は、道具の口が決まってから（サーバーが待ちはじめてから）読みはじめる
 const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard, shadow: v["kakari-shadow"] !== "off" });
-const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images") });
+const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images"), k2down: !!k2down });
 server.on("error", (e) => die(e.code === "EADDRINUSE" ? `ポート ${port} はもう使われている` : e.message));
 server.listen(port, "127.0.0.1", () => {
   sessions.mcpUrl = (id) => `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/${id}`;
@@ -121,10 +139,11 @@ server.listen(port, "127.0.0.1", () => {
     const x = s.session != null && log.state.sessions.find((y) => y.id === s.session);
     if (x && !s.canceled && !x.flow.some((f) => f.say === s.id)) sessions.send(x.id, s.id);
   }
-  process.stdout.write(`チャット：http://127.0.0.1:${server.address().port}/\n記録：${file}（${log.state.seq} 件）\n既定の場所：${here}${log.state.rooms.length > 1 ? `（ほかに ${log.state.rooms.length - 1} か所）` : ""}\n`);
+  process.stdout.write(`チャット：http://127.0.0.1:${server.address().port}/\n記録：${file}（${log.state.seq} 件）\n${k2down ? `決断ルール：${k2down.dir}\n` : ""}既定の場所：${here}${log.state.rooms.length > 1 ? `（ほかに ${log.state.rooms.length - 1} か所）` : ""}\n`);
 });
 const quit = () => {
   kakari.stop();
+  k2down?.stop();
   sessions.stopAll();
   server.closeAll();
   process.exit(0);

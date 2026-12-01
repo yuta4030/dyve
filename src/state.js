@@ -10,7 +10,9 @@
 //   cancel { say }                         人が発言を取り消した
 //   rewind { session, say, files }         人がセッションを、その発言の手前まで巻き戻した（say はターンの最初の発言。files ならファイルも戻した）
 //   prompt { session, say, uuid }          渡した発言の、Claude Code での ID（ファイルをその時点に戻すときの目印）
-//   asks  { session, questions, keep, by } セッションが dyve の道具（ask）で人に聞いた。前の質問は置き換わる。空なら質問を下げる。
+//   asks  { session, questions, keep, by, answers } セッションが dyve の道具（ask）で人に聞いた。前の質問は置き換わる。空なら質問を下げる。
+//                                          問いは { id, title, why, options }（id は dyve-<記録の番号>-<並び>。決断ルールの記録に使う）
+//                                          answers は、人が押して答えた問い（{ id, title, answer }）。状態には使わず、記録に残すだけ
 //                                          keep は、人が一部だけ答えて残した問いの元の番号（0 から）。木の ask の番号をそれに合わせて付け直す（なければ外す）
 //                                          by は、だれが置き換えたか（session・human・dyve。dyve は付け替えたときに元へ戻したもの）
 //   kask  { say, title, why, options }     係が、その発言の届け先を人に聞いた（発言の下に選択肢が出る）。人が答えるまで届けない
@@ -147,7 +149,8 @@ export const KINDS = {
   fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
   low: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
   asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(Array.isArray(b.keep) ? { keep: b.keep.filter(Number.isInteger) } : {}),
-    ...(["session", "human", "dyve"].includes(b.by) ? { by: b.by } : {}) }),
+    ...(["session", "human", "dyve"].includes(b.by) ? { by: b.by } : {}),
+    ...(Array.isArray(b.answers) && b.answers.length ? { answers: b.answers.map((a) => ({ ...(a?.id ? { id: String(a.id) } : {}), title: String(a?.title ?? ""), answer: String(a?.answer ?? "") })) } : {}) }),
   plan: (b) => ({ session: need(b.session, "セッション"), items: Array.isArray(b.items) ? b.items : [] }),
   tree: (b) => ({ session: need(b.session, "セッション"), groups: Array.isArray(b.groups) ? b.groups : [] }),
   done: (b) => ({ session: need(b.session, "セッション") }),
