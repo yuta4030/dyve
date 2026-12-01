@@ -146,6 +146,9 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .status.wait { color: var(--wait); }
 .status.fail { color: var(--fail); }
 .card { cursor: pointer; }
+/* 質問が出ているカード：二枚分の幅で前に並べ、その場で答えられる */
+.card.asking { border-color: color-mix(in srgb, var(--run) 45%, var(--line)); }
+.card .asks { position: static; margin-top: 2px; box-shadow: none; cursor: default; }
 .turns .note { color: var(--sub); font-size: 12px; }
 .last { color: var(--sub); display: -webkit-box; -webkit-line-clamp: var(--lines, 4); -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .status.run svg { animation: blink 1.2s infinite; }
@@ -854,16 +857,20 @@ function renderCards() {
   const el = $("#cards");
   const live = [...state.sessions.filter((x) => !x.hidden)].reverse();
   // 後回しにしたものは、開いたまま後ろへ
-  const open = [...live.filter((x) => !x.folded && !x.low), ...live.filter((x) => !x.folded && x.low)], folded = live.filter((x) => x.folded);
+  const asking = (x) => !!x.asks && !x.low;
+  const open = [...live.filter((x) => !x.folded && asking(x)), ...live.filter((x) => !x.folded && !x.low && !asking(x)), ...live.filter((x) => !x.folded && x.low)], folded = live.filter((x) => x.folded);
+  // 質問が出ているカードは二枚分（一列しか入らないときは一枚分）
+  const cols = Math.max(1, Math.floor((el.clientWidth + 12) / ((layout.card ?? CARD) + 12))), wide = Math.min(2, cols);
   const lowBtn = (x) => `<button class="act icon" data-low="${x.id}" aria-pressed="${!!x.low}" title="${esc(x.low ? L.unlow : L.low)}" aria-label="${esc(x.low ? L.unlow : L.low)}">${ICON.low}</button>`;
   const btn = (x) => stoppable(x)
     ? stopBtn(x)
     : `<button class="act icon" data-fold="${x.id}" title="${esc(L.fold)}" aria-label="${esc(L.fold)}">${ICON.fold}</button>`;
   el.innerHTML = live.length
     ? open.map((x) => `
-    <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${vimOn() && sel === x.id ? " sel" : ""}" data-go="${x.id}">
+    <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${asking(x) ? " asking" : ""}${vimOn() && sel === x.id ? " sel" : ""}" data-go="${x.id}"${asking(x) && wide > 1 ? ` style="grid-column: span ${wide}"` : ""}>
       <div class="head"><span class="sym">${esc(x.sym)}</span>${nameOf(x)}${roomTag(x)}${lowBtn(x)}${btn(x)}${statusOf(x)}</div>
       ${stepsOf(x) || `<div class="last">${bigCard() ? excerptOf(x.last) : inline(headOf(x.last))}</div>`}
+      ${asking(x) ? asksOf(x) : ""}
       <div class="split" data-split="card" title="${esc(L.split)}"></div>
     </div>`).join("") +
       // 畳んだものは、一覧の下に小さな札で並べる
