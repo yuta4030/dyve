@@ -310,3 +310,33 @@ test("係が決めた届け先の記録に、係が返したままと、聞き�
   log.add("route", { say: ids[0], session: 1 });
   assert.equal(routes.at(-1).by, undefined);
 });
+
+test("影：覗いて直送した発言も係に読ませ、答えを記録に残すだけで届け先は変えない", async () => {
+  const log = new Log(), sessions = fakeSessions(log), asked = [];
+  const kakari = new Kakari({ log, sessions, shadow: true, ask: async (t) => { asked.push(t); const id = Number(t.match(/^- (\d+)（/m)[1]); return { ok: true, json: { says: [{ id, to: "new", name: "振り返り" }] }, meta: { turns: 1, ms: 800 } }; } });
+  const shadows = [];
+  log.on((r) => { if (r.kind === "shadow") shadows.push(r); });
+  log.add("open", { session: 1, name: "朝会" });
+  kakari.start();
+  const a = log.add("say", { text: "振り返りは別のペインでやろうか", peek: 1, to: 1 }).seq;
+  // 質問への答え（覗いていない直送）は読まない
+  log.add("say", { text: "質問への答え", to: 1 });
+  await kakari.shadowing;
+  assert.equal(asked.length, 1);
+  assert.match(asked[0], /（A を覗いていた）：振り返りは別のペインで/);
+  assert.deepEqual(shadows.map((r) => [r.say, r.by]), [[a, { says: [{ id: a, to: "new", name: "振り返り" }], turns: 1, ms: 800 }]]);
+  assert.equal(log.state.said.find((p) => p.id === a).session, 1);
+  assert.equal(log.state.sessions.length, 1);
+  assert.deepEqual(sessions.sent, []);
+  kakari.stop();
+});
+
+test("影は既定では読まない", async () => {
+  const { log, kakari, asked } = setup(() => ({ ok: true, json: { says: [] } }));
+  log.add("open", { session: 1, name: "朝会" });
+  kakari.start();
+  log.add("say", { text: "いいよ", peek: 1, to: 1 });
+  await kakari.kick();
+  assert.equal(asked.length, 0);
+  kakari.stop();
+});

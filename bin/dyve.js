@@ -23,6 +23,7 @@ const USAGE = `使い方:
   --kakari NAME   係のモデル（既定：haiku）
   --kakari-hard NAME  係が迷ったときだけ聞き直すモデル（既定：sonnet。none で聞き直さない）
   --kakari-tools LIST 係に持たせる読む道具（Claude Code の --tools の形。既定：Read,Grep,Glob。"" で持たせない）
+  --kakari-shadow on|off  覗いて直に届けた発言も、裏で係に読ませて記録に残す（既定：on。届け先は変えない）
   --slots N       同時に答えていられるセッションの数（既定：3）
   --claude CMD    Claude Code のコマンド（既定：claude）
   -h, --help      この使い方を出す`;
@@ -45,6 +46,7 @@ try {
       kakari: { type: "string", default: "haiku" },
       "kakari-hard": { type: "string", default: "sonnet" },
       "kakari-tools": { type: "string", default: KAKARI_TOOLS },
+      "kakari-shadow": { type: "string", default: "on" },
       slots: { type: "string", default: "3" },
       claude: { type: "string", default: "claude" },
       help: { type: "boolean", short: "h", default: false },
@@ -104,7 +106,7 @@ const askOf = (model) => claudeAsk({ cmd: claude, model, cwd: kakariDir, user: p
   dirs: () => [...new Set([log.state.room, ...shown(log.state).map((x) => x.room)].filter(Boolean))] });
 const hard = v["kakari-hard"] && v["kakari-hard"] !== "none" ? askOf(v["kakari-hard"]) : null;
 // 係は、道具の口が決まってから（サーバーが待ちはじめてから）読みはじめる
-const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard });
+const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard, shadow: v["kakari-shadow"] !== "off" });
 const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images") });
 server.on("error", (e) => die(e.code === "EADDRINUSE" ? `ポート ${port} はもう使われている` : e.message));
 server.listen(port, "127.0.0.1", () => {

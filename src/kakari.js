@@ -2,6 +2,7 @@
 // 「A は〜」のように記号で始まる発言は、係に聞かずにそのまま届ける。ほかは Claude Code（速いモデル）に聞く
 // 係は読む道具（Read・Grep・Glob と、dyve の session）と、人に聞く道具（dyve の ask）を持つ。書く・動かす道具は持たない
 // 係が迷ったと言った回だけ、上のモデル（hard）に聞き直す
+// 影：覗いているあいだに直に届けた発言も、裏で係に読ませ、答えを記録（shadow）に残すだけ。届け先は変えない（直送と係の判断を比べるため）
 import { spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -150,8 +151,11 @@ export class Kakari {
   // ask(text) -> Promise<{ ok, json, error }>
   // hard：係が迷った（sure が false の）回だけ聞き直す、上のモデル（ask と同じ形。なければ聞き直さない）
   // retry：読めなかったときに読み直す間（ミリ秒の最初と上限）
-  constructor({ log, sessions, ask, hard = null, retry = RETRY }) {
-    Object.assign(this, { log, sessions, ask, hard, retry });
+  // shadow：直送した発言も裏で係に読ませて記録に残すか
+  constructor({ log, sessions, ask, hard = null, retry = RETRY, shadow = false }) {
+    Object.assign(this, { log, sessions, ask, hard, retry, shadow });
+    this.shadows = []; // 影で読む発言の順番待ち（一つずつ読む）
+    this.shadowing = null;
     this.busy = false;
     this.again = false;
     this.wait = 0; // いまの読み直すまでの間（読めたら 0 に戻す）
@@ -160,7 +164,11 @@ export class Kakari {
 
   start() {
     // 新しい発言と、係の問いに人が答えたとき
-    this.off = this.log.on((r) => { if (r.kind === "say" || r.kind === "kanswer") this.kick(); });
+    this.off = this.log.on((r) => {
+      if (r.kind === "say" || r.kind === "kanswer") this.kick();
+      // 覗いている先へ直に届けた発言（選択肢や質問への答えは除く）
+      if (this.shadow && r.kind === "say" && r.peek != null && r.to === r.peek) this.watch(r.seq);
+    });
     this.kick(); // 立て直す前に届け先が決まらなかった発言
     return this;
   }
@@ -169,6 +177,24 @@ export class Kakari {
     this.off?.();
     clearTimeout(this.timer);
     this.timer = null;
+  }
+
+  // 影：直送した発言を一つずつ係に読ませ、係が返したままを記録に残す。届け先には触らない
+  watch(say) {
+    this.shadows.push(say);
+    if (this.shadowing) return this.shadowing;
+    this.shadowing = (async () => {
+      while (this.shadows.length && this.off) {
+        const p = this.log.state.said.find((q) => q.id === this.shadows.shift());
+        if (!p || p.canceled) continue;
+        // 係から見えるのは、ふつうに係を通したときと同じもの（覗いていた印も付く）
+        const r = await this.ask(routePrompt(this.log.state, [p]));
+        if (!this.off) break;
+        this.log.add("shadow", r.ok ? { say: p.id, by: { says: r.json.says.filter((s) => s.id === p.id), ...r.meta } } : { say: p.id, error: r.error });
+      }
+      this.shadowing = null;
+    })();
+    return this.shadowing;
   }
 
   // 読めなかった発言を、少し置いてから読み直す（ネットワークが戻ったら、人が話さなくても届くように）

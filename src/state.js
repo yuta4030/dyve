@@ -139,6 +139,8 @@ export const KINDS = {
   reset: () => ({}),
   restore: (b) => ({ era: need(b.era, "区切り") }),
   undo: () => ({}),
+  // 直送した発言を、裏で係にも読ませた答え。状態には使わず、記録に残すだけ（直送と係の判断を比べるため）
+  shadow: (b) => ({ say: need(b.say, "発言"), ...(b.by && typeof b.by === "object" && Array.isArray(b.by.says) ? { by: b.by } : {}), ...(b.error ? { error: String(b.error) } : {}) }),
 };
 
 // 右上の情報：道具の一行から、見たページと書いたファイルを拾う（新しいものを後ろに、同じものは一つに、12 まで）

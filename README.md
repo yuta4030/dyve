@@ -79,6 +79,7 @@ Claude Code に設定してあるほかの MCP（Slack など）は、そのま�
 | `--kakari NAME` | 係のモデル（既定：`haiku`） |
 | `--kakari-hard NAME` | 係が迷ったときだけ聞き直すモデル（既定：`sonnet`。`none` で聞き直さない） |
 | `--kakari-tools LIST` | 係に持たせる読む道具（Claude Code の `--tools` の形。既定：`Read,Grep,Glob`。`""` で持たせない）。係はこのほかに dyve の `session`・`ask` を持ち、ほかの道具は聞かずに断られる |
+| `--kakari-shadow on\|off` | 覗いて直に届けた発言も、裏で係に読ませて答えを記録（`shadow`）に残す（既定：`on`）。届け先は変えない |
 | `--slots N` | 同時に答えていられるセッションの数（既定：3）。答えている途中のセッションへの言い直しは、空きを待たずに差し込まれる |
 | `--data FILE` | 記録（既定：`~/.dyve/record.jsonl`） |
 | `--port N` | 待つポート（既定：4750） |
