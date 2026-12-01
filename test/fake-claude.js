@@ -4,6 +4,7 @@
 //   --json-schema：係。発言ごとに届け先を返す（「独り言」「うーん」で始まれば none、「続き」を含めば最後のセッション、ほかは new）。
 //     「／」を含めば、区切りごとに new で分ける
 //     「新規…それ」は new で、直前の発言を ref に（「A の答え」を含めば A を from に）
+//     「それぞれ」を含めば、dyve の ask で分けるかを人に聞いて ask を返す。人の答えが付いていれば、それが「一つで」なら new 一つ、ほかは「／」で分ける
 //   それ以外：セッション。発言は標準入力に stream-json で届く（下の session を見る）。答えには uuid を付ける。
 //     --resume-session-at で起きたら、最初の答えに「（<ID> から）」と付ける。--replay-user-messages なら、渡された発言を ID 付きで返す
 //   「書いて」を含むと、道具は Read ではなく Write にする（ファイルを書いたことにする）
@@ -32,9 +33,14 @@ async function kakari() {
   const syms = [...prompt.matchAll(/^- ([A-Z]+)「/gm)].map((m) => m[1]);
   const block = prompt.split("新しい発言：\n")[1] ?? "";
   const says = [];
-  for (const m of block.matchAll(/^- (\d+)(?:（([A-Z]+) を覗いていた）)?：(.*)$/gm)) {
-    const id = Number(m[1]), peek = m[2], text = m[3];
-    if (/^(うーん|独り言)/.test(text)) says.push({ id, to: "none" });
+  for (const m of block.matchAll(/^- (\d+)(?:（([A-Z]+) を覗いていた）)?：(.*)(?:\n  （係の問い「.*」への人の答え：(.*)）)?$/gm)) {
+    const id = Number(m[1]), peek = m[2], text = m[3], answered = m[4];
+    if (/それぞれ/.test(text) && !answered) {
+      await callTool("ask", { say: id, title: "分けますか", why: "済んだ報告に見える", options: [{ label: "分ける" }, { label: "一つで", recommended: true }] });
+      says.push({ id, to: "ask" });
+    }
+    else if (/それぞれ/.test(text) && answered === "一つで") says.push({ id, to: "new", name: "まとめて" });
+    else if (/^(うーん|独り言)/.test(text)) says.push({ id, to: "none" });
     else if (peek && /それ|あと/.test(text)) says.push({ id, to: peek });
     else if (/続き/.test(text) && syms.length) says.push({ id, to: syms.at(-1) });
     else if (/新規.*それ/.test(text)) {

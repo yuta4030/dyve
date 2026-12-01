@@ -153,7 +153,8 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .pill.warn { color: var(--fail); border-color: var(--fail); }
 .name.temp { color: var(--sub); font-style: italic; }
 .plan { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
-.plan .part { font-size: 11px; color: var(--sub); border: 1px dashed var(--line); border-radius: 999px; padding: 0 7px; }
+.plan .part { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--ink); }
+.plan .part svg { color: var(--mark); }
 @keyframes blink { 50% { opacity: .2; } }
 
 #peek .bar { display: flex; align-items: baseline; gap: 10px; position: sticky; top: -14px; z-index: 1; margin: -14px -14px 12px; padding: 12px 14px 10px; background: var(--bg); border-bottom: 1px solid var(--line); }
@@ -313,10 +314,8 @@ const L = {
   stopAlso: (n) => `裏の ${n} 件も`,
   stopAlsoTitle: (names) => `裏で動いているものもいっしょに止まる：${names.join("・")}`,
   stopQuit: "止めるのをやめる",
-  planSplit: (n) => `${n} つに分ける`,
-  planSplitTitle: "この案のとおり、分けてセッションを起こす",
-  planOne: "一つで",
-  planOneTitle: "分けずに、新しいセッション一つに届ける",
+  kaskOpt: (effect) => (effect ? `係にこう答える：${effect}` : "係にこう答える"),
+  kaskLeave: "答えずに係に任せる",
   tempName: "名前は仮（セッションが中身から付け直す）",
   cancel: "取り消す",
   canceled: "取り消した",
@@ -644,8 +643,10 @@ const ICON = {
   history: svg('<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>'),
   // 一覧に戻る：左向きの矢印
   back: svg('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
-  // 分ける：一本が枝分かれする線
-  split: svg('<path d="M6 3v6a4 4 0 0 0 4 4h8M6 9a4 4 0 0 1 4 4v8"/><path d="M15 10l3 3-3 3"/>'),
+  // おすすめ：星
+  best: svg('<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>'),
+  // 係の問い：吹き出しに？
+  kask: svg('<path d="M4 5h16v11H9l-5 4z"/><path d="M10 9a2 2 0 1 1 2 2v1M12 14.5v.01"/>'),
   // 止める：四角
   stop: svg('<rect x="6" y="6" width="12" height="12" rx="2"/>'),
   // 足す：十字
@@ -762,7 +763,7 @@ let moving = null; // 送り先を選び直している発言（画面の中だ�
 function actsOf(s) {
   if (s.canceled) return `<span class="chip">${esc(L.canceled)}</span>`;
   // 係が読んでいるあいだは付け替えさせない（係の答えとぶつかるため）
-  const movable = s.session !== undefined || s.error || s.proposal;
+  const movable = s.session !== undefined || s.error || s.kask;
   return `<div class="acts">${chipOf(s)}` +
     (movable ? `<button class="act icon" data-move="${s.id}" title="${esc(L.move)}" aria-label="${esc(L.move)}">${ICON.move}</button>` : "") +
     (cancelable(s) ? `<button class="act icon" data-cancel="${s.id}" title="${esc(L.cancel)}" aria-label="${esc(L.cancel)}">${ICON.cancel}</button>` : "") +
@@ -776,11 +777,12 @@ function moveTo(s) {
 }
 
 function chipOf(s) {
-  // 係が新しいセッションをいくつも起こそうとしたら、案を見せて人が決める
-  if (s.session === undefined && s.proposal) {
-    const parts = s.proposal.parts;
-    return `<div class="plan">${parts.map((d) => `<span class="part">${esc(d.to === "new" ? d.name || "?" : `${d.to} ${d.name ?? ""}`)}</span>`).join("")}` +
-      chipBtn(`data-accept="${s.id}" data-how="split"`, ICON.split, L.planSplit(parts.length), L.planSplitTitle) + chipBtn(`data-accept="${s.id}" data-how="one"`, ICON.plus, L.planOne, L.planOneTitle) + `</div>`;
+  // 係が届け先を人に聞いたら、発言の下に問いと選択肢を出す（押すと係が読み直す。× は答えずに任せる）
+  if (s.session === undefined && s.kask) {
+    const k = s.kask;
+    return `<div class="plan"><span class="part" title="${esc(k.why)}">${ICON.kask}${esc(k.title)}</span>` +
+      k.options.map((o) => chipBtn(`data-kanswer="${s.id}" data-answer="${esc(o.label)}"`, o.recommended ? ICON.best : null, o.label, L.kaskOpt(o.effect), "small")).join("") +
+      iconBtn(`data-kanswer="${s.id}" data-answer=""`, ICON.close, L.kaskLeave) + `</div>`;
   }
   if (s.session === undefined) return s.error ? `<span class="chip">${esc(L.missed(s.error))}</span>` : `<span class="chip">${L.pending}</span>`;
   if (s.session === null) return `<span class="chip">${esc(L.aside)}</span>`;
@@ -1261,7 +1263,7 @@ document.addEventListener("click", (e) => {
       .then((r) => r.json()).then((r) => { if (!r.ok && r.agents?.length) stopping = { session, agents: r.agents }; render(); })
       .catch(() => render());
   }
-  if (t("[data-accept]")) { const b = t("[data-accept]"); return void post("/api/accept", { say: Number(b.dataset.accept), how: b.dataset.how }); }
+  if (t("[data-kanswer]")) { const b = t("[data-kanswer]"); return void post("/api/kanswer", { say: Number(b.dataset.kanswer), answer: b.dataset.answer }); }
   if (t("[data-link-add]")) { linkRows.push({ pattern: "", url: "" }); return renderSettings(); }
   if (t("[data-link-del]")) { linkRows.splice(Number(t("[data-link-del]").dataset.linkDel), 1); renderSettings(); return saveLinks(); }
   // AI の返事を、描く前のマークダウンのままコピーする

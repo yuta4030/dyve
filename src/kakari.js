@@ -1,6 +1,7 @@
 // 係：発言を読んで、どのセッションに届けるかだけを決める。それ以外はしない
-// 「A は〜」のように記号で始まる発言は、係に聞かずにそのまま届ける。ほかは Claude Code（既定は道具なし・速いモデル）に聞く
-// 係が迷ったと言った回だけ、上のモデル（hard）に聞き直す。新しいセッションを一度に二つ以上起こすときは、人に案を見せて決めてもらう
+// 「A は〜」のように記号で始まる発言は、係に聞かずにそのまま届ける。ほかは Claude Code（速いモデル）に聞く
+// 係は読む道具（Read・Grep・Glob と、dyve の session）と、人に聞く道具（dyve の ask）を持つ。書く・動かす道具は持たない
+// 係が迷ったと言った回だけ、上のモデル（hard）に聞き直す
 import { spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -9,7 +10,11 @@ import { tempName } from "./sessions.js";
 import { withUser } from "./user.js";
 
 const PROMPT = fileURLToPath(new URL("../prompts/係.md", import.meta.url));
-const TIMEOUT = 60 * 1000;
+// 道具を使うと時間がかかるので、長めに待つ
+const TIMEOUT = 120 * 1000;
+// 係に持たせる道具（読むだけ）と、dyve が貸す道具
+export const KAKARI_TOOLS = "Read,Grep,Glob";
+const DYVE_TOOLS = ["mcp__dyve__session", "mcp__dyve__ask"];
 // 係に見せる直前の発言の数
 const CONTEXT = 6;
 // 係が読めなかったとき、読み直すまでの間（読めないあいだは倍にしていき、上限で止める）
@@ -27,6 +32,7 @@ export const SCHEMA = {
       items: {
         type: "object",
         properties: {
+          // to：記号・new・none。dyve の ask で人に聞いたら ask
           id: { type: "integer" }, to: { type: "string" }, name: { type: "string" }, text: { type: "string" },
           // 「それ」が指すもの：前の発言の id と、答えを指しているセッションの記号
           ref: { type: "array", items: { type: "integer" } }, from: { type: "string" },
@@ -67,20 +73,22 @@ export function routePrompt(state, batch) {
     `清書：${state.settings?.fair ? "する" : "しない"}`,
     "",
     "新しい発言：",
-    ...batch.map((p) => `- ${p.id}${p.peek != null ? `（${symOf(p.peek)} を覗いていた）` : ""}：${p.text}`),
+    ...batch.map((p) => `- ${p.id}${p.peek != null ? `（${symOf(p.peek)} を覗いていた）` : ""}：${p.text}${p.answer ? `\n  （係の問い「${p.answer.title}」への人の答え：${p.answer.answer || "おまかせ"}）` : ""}`),
   ].join("\n");
 }
 
 // 本物の聞き方：道具を持たない Claude Code を一回ごとに起こし、決まった形の JSON で受ける
 // prompt：指示のファイル。schema：返す形。key：返したものに必ずある項目。返すもの：Promise<{ ok, json?, error? }>
 // user：利用者の書き足し（用語.md と <name>.md）を置くフォルダ。呼ぶたびに読み直す
-// tools：係に持たせる道具（Claude Code の --tools の形。既定は "" で持たせない。"Read,Grep" などで読み取りの道具を持たせられる）
-export function claudeAsk({ cmd = "claude", model = "haiku", cwd, timeout = TIMEOUT, prompt = PROMPT, schema = SCHEMA, key = "says", user = null, name = "係", tools = "" }) {
+// tools：係に持たせる組み込みの道具（Claude Code の --tools の形）。読むものだけにする
+// mcp()：dyve が係に貸す道具の口の URL（サーバーが待ちはじめてから決まる。なければ貸さない）
+// dirs()：係が読んでよい場所（セッションが起きる場所）。係は空のフォルダで起き、ここを --add-dir で足す
+// 許しは聞かない（dontAsk）。持たせた道具と dyve の道具だけを許し、ほかは断られる
+export function claudeAsk({ cmd = "claude", model = "haiku", cwd, timeout = TIMEOUT, prompt = PROMPT, schema = SCHEMA, key = "says", user = null, name = "係", tools = KAKARI_TOOLS, mcp = () => null, dirs = () => [] }) {
   const base = fs.readFileSync(prompt, "utf8").trim();
   const argsOf = () => [
-    "-p", "--output-format", "json",
-    "--tools", tools, "--system-prompt", withUser(base, user, name),
-    "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
+    ...kakariArgs({ tools, mcp: mcp(), dirs: dirs() }),
+    "--system-prompt", withUser(base, user, name),
     "--json-schema", JSON.stringify(schema),
     ...(model ? ["--model", model] : []),
   ];
@@ -110,6 +118,20 @@ export function claudeAsk({ cmd = "claude", model = "haiku", cwd, timeout = TIME
   });
 }
 
+// 係の道具と許しの引数
+export function kakariArgs({ tools = KAKARI_TOOLS, mcp = null, dirs = [] } = {}) {
+  const allow = [...(tools ? tools.split(",").map((t) => t.trim()).filter(Boolean) : []), ...(mcp ? DYVE_TOOLS : [])];
+  return [
+    "-p", "--output-format", "json",
+    "--tools", tools,
+    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } })] : []),
+    "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
+    "--permission-mode", "dontAsk",
+    ...(allow.length ? ["--allowedTools", ...allow] : []),
+    ...[...new Set(dirs.filter(Boolean))].flatMap((d) => ["--add-dir", d]),
+  ];
+}
+
 // 発言の「それ」が指すもの。係は番号と記号だけを返し、中身は dyve が記録から取る（言い換えさせない）
 //   ref：前の発言（取り消したもの・同じ先へ届いたものは除く）。from と quote：指しているセッションと、そのときの最後の答え
 export function pointed(state, p, d, target) {
@@ -135,7 +157,8 @@ export class Kakari {
   }
 
   start() {
-    this.off = this.log.on((r) => { if (r.kind === "say") this.kick(); });
+    // 新しい発言と、係の問いに人が答えたとき
+    this.off = this.log.on((r) => { if (r.kind === "say" || r.kind === "kanswer") this.kick(); });
     this.kick(); // 立て直す前に届け先が決まらなかった発言
     return this;
   }
@@ -169,8 +192,8 @@ export class Kakari {
 
   async read() {
     const state = this.log.state;
-    // 案を人に見せているものは、人が決めるまで読まない
-    const batch = state.said.filter((p) => p.session === undefined && !p.canceled && !p.proposal);
+    // 係が人に聞いているものは、人が答えるまで読まない
+    const batch = state.said.filter((p) => p.session === undefined && !p.canceled && !p.kask);
     if (!batch.length) return;
     const ask = [];
     for (const p of batch) {
@@ -195,20 +218,14 @@ export class Kakari {
     this.wait = 0;
     const made = new Map(); // 同じ回の新しいセッション（名前 -> 番号）
     for (const p of ask) {
-      // 聞いているあいだに人が届け先を決めたり、取り消したりしたものは触らない
-      if (p.session !== undefined || p.canceled) continue;
-      const ds = r.json.says.filter((s) => s.id === p.id);
+      // 聞いているあいだに人が届け先を決めたり、取り消したりしたものは触らない。係が人に聞いたものは、答えを待つ
+      if (p.session !== undefined || p.canceled || p.kask) continue;
+      // ask と返したのに聞いていなければ、知らない届け先と同じく新しく起こすほうに倒す
+      const ds = r.json.says.filter((s) => s.id === p.id && String(s.to ?? "").trim() !== "ask");
       if (!ds.length) ds.push({ to: "new" });
       // 清書は、清書する設定のときだけ受け取る（分けたときも文は一つ）
       const fair = ds.map((d) => (state.settings?.fair && typeof d.text === "string" && d.text.trim() ? d.text.trim() : null)).find(Boolean) ?? null;
       if (ds.every((d) => String(d.to ?? "new").trim() === "none")) { this.log.add("route", { say: p.id, session: null, fair }); continue; }
-      // 新しいセッションを二つ以上起こすことになるなら、起こさずに案を見せて人に決めてもらう
-      const fresh = new Set(ds.filter((d) => { const t = String(d.to ?? "new").trim(); return t !== "none" && !shown(state).some((y) => y.sym === t); })
-        .map((d) => oneLine(d.name) || "")).size;
-      if (fresh >= 2) {
-        this.log.add("propose", { say: p.id, fair, parts: ds.filter((d) => String(d.to ?? "new").trim() !== "none").map((d) => ({ to: String(d.to ?? "new"), name: oneLine(d.name), ref: d.ref, from: d.from })) });
-        continue;
-      }
       this.apply(p, ds, fair, made);
     }
   }
@@ -237,16 +254,6 @@ export class Kakari {
       return [target, say];
     });
     for (const [target, say] of sent) this.sessions.send(target, say);
-  }
-
-  // 人が案を決める：split なら案のとおり分けて起こす。one なら一つの新しいセッションにまとめて届ける（名前は仮にし、セッションに付けてもらう）
-  accept(say, how = "split") {
-    const p = this.log.state.said.find((s) => s.id === say);
-    if (!p?.proposal || p.canceled || p.session !== undefined) return false;
-    const parts = p.proposal.parts;
-    const ds = how === "one" ? [{ to: "new", ref: parts.flatMap((d) => d.ref ?? []), from: parts.find((d) => d.from)?.from }] : parts;
-    this.apply(p, ds, p.fair ?? null);
-    return true;
   }
 
   deliver(say, session, fair = null, about = {}) {

@@ -6,9 +6,10 @@ import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { Log } from "../src/log.js";
+import { shown } from "../src/state.js";
 import { createServer } from "../src/server.js";
 import { Sessions, claudeSpawn, claudeRestore, claudeMissing } from "../src/sessions.js";
-import { Kakari, claudeAsk } from "../src/kakari.js";
+import { Kakari, claudeAsk, KAKARI_TOOLS } from "../src/kakari.js";
 
 const HOME = path.join(os.homedir(), ".dyve");
 const USAGE = `使い方:
@@ -21,7 +22,7 @@ const USAGE = `使い方:
   --model NAME    セッションのモデル（既定：Claude Code の既定）
   --kakari NAME   係のモデル（既定：haiku）
   --kakari-hard NAME  係が迷ったときだけ聞き直すモデル（既定：sonnet。none で聞き直さない）
-  --kakari-tools LIST 係に持たせる道具（Claude Code の --tools の形。既定：持たせない。例：Read,Grep）
+  --kakari-tools LIST 係に持たせる読む道具（Claude Code の --tools の形。既定：Read,Grep,Glob。"" で持たせない）
   --slots N       同時に答えていられるセッションの数（既定：3）
   --claude CMD    Claude Code のコマンド（既定：claude）
   -h, --help      この使い方を出す`;
@@ -43,7 +44,7 @@ try {
       model: { type: "string" },
       kakari: { type: "string", default: "haiku" },
       "kakari-hard": { type: "string", default: "sonnet" },
-      "kakari-tools": { type: "string", default: "" },
+      "kakari-tools": { type: "string", default: KAKARI_TOOLS },
       slots: { type: "string", default: "3" },
       claude: { type: "string", default: "claude" },
       help: { type: "boolean", short: "h", default: false },
@@ -94,16 +95,22 @@ const place = path.dirname(file);
 // セッションに貸す道具の口の鍵（起動ごと）。口の URL はサーバーが待ちはじめてから決まる
 const mcpKey = crypto.randomBytes(16).toString("hex");
 const sessions = new Sessions({ log, room, model: v.model ?? null, slots, spawn: claudeSpawn(claude), restore: claudeRestore(claude), user: place, images: path.join(place, "images") });
-// 係は既定では道具を持たない（--kakari-tools で持たせられる）。起きる場所は記録の隣の空のディレクトリ（リポジトリの CLAUDE.md などを読まないように）
+// 係は読む道具と、dyve の session・ask だけを持つ。起きる場所は記録の隣の空のディレクトリ（リポジトリの CLAUDE.md などを読まないように）。
+// セッションが起きる場所は --add-dir で読めるようにする
 const kakariDir = path.join(path.dirname(file), "kakari");
 fs.mkdirSync(kakariDir, { recursive: true });
-const askOf = (model) => claudeAsk({ cmd: claude, model, cwd: kakariDir, user: place, name: "係", tools: v["kakari-tools"] });
+let kakariMcp = null;
+const askOf = (model) => claudeAsk({ cmd: claude, model, cwd: kakariDir, user: place, name: "係", tools: v["kakari-tools"], mcp: () => kakariMcp,
+  dirs: () => [...new Set([log.state.room, ...shown(log.state).map((x) => x.room)].filter(Boolean))] });
 const hard = v["kakari-hard"] && v["kakari-hard"] !== "none" ? askOf(v["kakari-hard"]) : null;
-const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard }).start();
-const server = createServer({ log, sessions, kakari, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images") });
+// 係は、道具の口が決まってから（サーバーが待ちはじめてから）読みはじめる
+const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard });
+const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images") });
 server.on("error", (e) => die(e.code === "EADDRINUSE" ? `ポート ${port} はもう使われている` : e.message));
 server.listen(port, "127.0.0.1", () => {
   sessions.mcpUrl = (id) => `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/${id}`;
+  kakariMcp = `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/kakari`;
+  kakari.start();
   // 届け先は決まったのに、空きを待っていてまだ渡せていなかった発言は、いま渡す
   for (const s of log.state.said) {
     const x = s.session != null && log.state.sessions.find((y) => y.id === s.session);

@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { shown } from "./state.js";
 import { quick } from "./kakari.js";
-import { answer as mcpAnswer } from "./mcp.js";
+import { answer as mcpAnswer, answerKakari } from "./mcp.js";
 import { saveImage, readImage } from "./images.js";
 
 const UI = new URL("./ui.html", import.meta.url);
@@ -28,7 +28,7 @@ const BATCH = 50;
 // imageDir：貼った画像を置く場所
 // terminal：押したシェルを動かすターミナルの窓を開く関数（テストで差し替える）。runDir：そのための小さなスクリプトと出力を置く場所
 // mcpKey：セッションに貸す道具の口の鍵（/mcp/<鍵>/<セッション>）。なければその口は開けない
-export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), imageDir = path.join(os.tmpdir(), "dyve-images"), mcpKey = null, kakari = null }) {
+export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), imageDir = path.join(os.tmpdir(), "dyve-images"), mcpKey = null }) {
   const clients = new Set();
   // 記録に残さない知らせ（ターミナルで動いているシェルの出力）。画面の中だけで使う
   const emit = (event, data) => { const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of clients) res.write(chunk); };
@@ -74,12 +74,13 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         return res.end(r.data);
       }
       // セッションに貸す道具（MCP）。鍵の合うものだけ。返事は JSON で一通ずつ（SSE は使わない）
-      const mcp = pathname.match(/^\/mcp\/([^/]+)\/(\d+)$/);
+      // 係には /mcp/<鍵>/kakari を渡す
+      const mcp = pathname.match(/^\/mcp\/([^/]+)\/(\d+|kakari)$/);
       if (mcp) {
         if (!mcpKey || mcp[1] !== mcpKey) return json(404, { ok: false, message: "ない" });
         if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }); return res.end(); }
         const m = await readJson(req);
-        const out = mcpAnswer(log, Number(mcp[2]), m);
+        const out = mcp[2] === "kakari" ? answerKakari(log, m) : mcpAnswer(log, Number(mcp[2]), m);
         if (!out) { res.writeHead(202); return res.end(); }
         return json(200, out);
       }
@@ -210,12 +211,13 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const ok = route === "POST /api/cancel" ? sessions.cancel(Number(b.say)) : sessions.move(Number(b.say), b.to === "new" ? "new" : Number(b.to));
         return json(ok ? 200 : 409, { ok });
       }
-      // 係が出した案（新しいセッションをいくつも起こす）を決める：split なら案のとおり分けて、one なら一つの新しいセッションへ
-      if (route === "POST /api/accept") {
-        if (!kakari) return json(409, { ok: false, message: "係がいない" });
+      // 係の問いに答える（answer が空ならおまかせ）。係が答えを添えて読み直す
+      if (route === "POST /api/kanswer") {
         const b = await readJson(req);
-        const ok = kakari.accept(Number(b.say), b.how === "one" ? "one" : "split");
-        return json(ok ? 200 : 409, { ok });
+        const s = log.state.said.find((p) => p.id === Number(b.say));
+        if (!s?.kask) return json(409, { ok: false, message: "その問いはもうない" });
+        log.add("kanswer", { say: s.id, answer: b.answer });
+        return json(200, { ok: true });
       }
       if (route === "GET /api/events") {
         // つないだときに、いまの状態をまるごと送る。あとは増えるたびにまるごと

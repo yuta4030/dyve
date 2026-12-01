@@ -12,8 +12,8 @@
 //   asks  { session, questions, keep, by } セッションが dyve の道具（ask）で人に聞いた。前の質問は置き換わる。空なら質問を下げる。
 //                                          keep は、人が一部だけ答えて残した問いの元の番号（0 から）。木の ask の番号をそれに合わせて付け直す（なければ外す）
 //                                          by は、だれが置き換えたか（session・human・dyve。dyve は付け替えたときに元へ戻したもの）
-//   propose { say, fair, parts }           係が、一つの発言から新しいセッションをいくつも起こそうとした。人が決めるまで届けない
-//                                          parts は届け先の案（{ to（記号か new）, name, ref, from }）
+//   kask  { say, title, why, options }     係が、その発言の届け先を人に聞いた（発言の下に選択肢が出る）。人が答えるまで届けない
+//   kanswer { say, answer }                人が係の問いに答えた（空ならおまかせ）。係がその答えを添えて読み直す
 //   agents { session, live }               セッションの中で裏で動いているもの（サブエージェントなど）の名前。変わったときだけ
 //   name  { session, name }                セッションが dyve の道具（name）で自分の名前を付けた
 //   tree  { session, groups }              セッションが dyve の道具（state）で書いた、決まったこと・まだのことの木
@@ -112,9 +112,9 @@ export const KINDS = {
   open: (b) => ({ session: need(b.session, "セッション"), name: String(b.name ?? "").trim() || "頼まれたこと", ...(b.room ? { room: String(b.room) } : {}), ...(b.temp ? { temp: true } : {}) }),
   name: (b) => ({ session: need(b.session, "セッション"), name: need(String(b.name ?? "").trim().slice(0, 30), "名前") }),
   agents: (b) => ({ session: need(b.session, "セッション"), live: (Array.isArray(b.live) ? b.live : []).map(String) }),
-  propose: (b) => ({ say: need(b.say, "発言"), ...(b.fair ? { fair: String(b.fair).trim() } : {}),
-    parts: need(Array.isArray(b.parts) && b.parts.length ? b.parts.map((d) => ({ to: String(d?.to ?? "new").trim() || "new", ...(d?.name ? { name: String(d.name).trim() } : {}),
-      ...(Array.isArray(d?.ref) && d.ref.length ? { ref: d.ref.filter(Number.isInteger) } : {}), ...(typeof d?.from === "string" && d.from.trim() ? { from: d.from.trim() } : {}) })) : null, "案") }),
+  kask: (b) => ({ say: need(b.say, "発言"), title: need(String(b.title ?? "").trim(), "問い"), why: String(b.why ?? ""),
+    options: need(Array.isArray(b.options) && b.options.length ? b.options : null, "選択肢") }),
+  kanswer: (b) => ({ say: need(b.say, "発言"), answer: String(b.answer ?? "").trim() }),
   room: (b) => ({ path: need(String(b.path ?? "").trim(), "場所") }),
   turn: (b) => ({ session: need(b.session, "セッション"), says: b.says ?? [] }),
   bind: (b) => ({ session: need(b.session, "セッション"), claude: need(b.claude, "会話") }),
@@ -196,7 +196,7 @@ export function step(state, r) {
       if (r.ref) s.ref = r.ref;
       if (r.from != null) Object.assign(s, { from: r.from, quote: r.quote });
       if (r.part) s.part = r.part;
-      delete s.proposal;
+      delete s.kask;
       // 答えている途中のセッションから付け替えたら、そのセッションの流れにそうと書く（セッションは止めない）
       if (old != null && old !== s.session) {
         const x = ses(old), to = ses(s.session);
@@ -205,12 +205,19 @@ export function step(state, r) {
       }
       break;
     }
-    case "propose": {
+    case "kask": {
       const s = state.said.find((p) => p.id === r.say);
       if (!s || s.session !== undefined) break;
-      s.proposal = { parts: r.parts };
+      s.kask = { title: r.title, why: r.why, options: r.options };
       s.error = null;
-      if (r.fair && r.fair !== s.text) s.fair = r.fair;
+      break;
+    }
+    case "kanswer": {
+      const s = state.said.find((p) => p.id === r.say);
+      if (!s?.kask) break;
+      // 何を聞かれて何と答えたかを残し、係に読み直させる
+      s.answer = { title: s.kask.title, answer: r.answer };
+      delete s.kask;
       break;
     }
     case "name": {
