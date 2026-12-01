@@ -91,7 +91,7 @@ async function session() {
       if (/選ばせて/.test(first)) {
         out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t2", name: "mcp__dyve__ask", input: {} }] }, parent_tool_use_id: null, session_id: id });
         await callTool("ask", { questions: [{ title: "案", why: "値段が違う", options: [{ label: "甲", effect: "安い", recommended: true }, { label: "乙", effect: "速い" }] }, { title: "時期", options: [{ label: "今月" }, { label: "来月" }] }] });
-        await callTool("state", { groups: [{ name: "契約", items: [{ done: true, name: "人数", value: "8 人", why: "会話で決めた" }, { done: false, name: "案", ask: 1 }] }] });
+        await callTool("plan", { items: [{ text: "人数を決める", status: "done", note: "8 人にした（会話で決めた）" }, { text: "案を選ぶ", status: "plan", ask: 1 }] });
       }
       let answer = /選ばせて/.test(first) ? "候補は甲と乙です。どちらにしますか？" : `「${first.slice(0, 30)}」の答えは 42 です。${turns ? "（続き）" : ""}`;
       // dyve が添えた「指しているもの」は、何を受け取ったか答えに出す

@@ -200,18 +200,25 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 #mcp .tip .pending > svg { animation: blink 1.2s infinite; }
 #mcp .tip .sub { color: var(--sub); }
 /* 右：決まったこと・まだのことの木 */
-.tree { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; }
-.tree .gh { display: flex; align-items: center; gap: 4px; width: 100%; font-size: 12px; font-weight: 600; }
-.tree .gh .c { margin-left: auto; font-weight: 400; color: var(--sub); font-size: 11.5px; }
-.tree .arrow { color: var(--sub); width: 1em; }
-.tree ul { margin: 2px 0 0; padding: 0 0 0 1em; list-style: none; display: flex; flex-direction: column; gap: 4px; }
-.tree li { display: flex; gap: 6px; }
-.tree .mk { width: 1em; flex: none; }
-.tree .mk.done { color: var(--wait); }
-.tree .mk.open { color: var(--run); }
-.tree .why { font-size: 11.5px; color: var(--sub); }
-.tree .pick { color: var(--run); }
-.tree .qref { font-size: 11px; color: var(--run); border: 1px solid color-mix(in srgb, var(--run) 35%, var(--line)); border-radius: 999px; padding: 0 6px; }
+.planlist { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; }
+.planlist ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.planlist li { display: flex; gap: 6px; }
+.planlist li.s-done > div > div:first-child { color: var(--sub); }
+.planlist li.s-doing > div > div:first-child { font-weight: 600; }
+.planlist .note { font-size: 11.5px; color: var(--sub); }
+.planlist .pick { color: var(--run); }
+.planlist .qref { font-size: 11px; color: var(--run); border: 1px solid color-mix(in srgb, var(--run) 35%, var(--line)); border-radius: 999px; padding: 0 6px; }
+/* 計画の状態：これから（点線の丸）・やっている（点、点滅）・済んだ（丸にチェック） */
+.mk { display: inline-flex; flex: none; padding-top: 1px; color: var(--sub); }
+.mk.s-doing { color: var(--run); }
+.mk.s-doing svg { animation: blink 1.2s infinite; }
+.mk.s-done { color: var(--wait); }
+/* カードの計画：やっている項目と次の項目 */
+.steps { display: flex; flex-direction: column; gap: 2px; color: var(--sub); min-width: 0; }
+.steps .step { display: flex; gap: 6px; align-items: flex-start; min-width: 0; }
+.steps .step > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.steps .step.s-doing { color: var(--ink); }
+.steps .c { font-size: 11px; }
 /* 下：答えを待っている質問（会話の下に留まる） */
 .asks { position: sticky; bottom: 0; margin-top: 12px; background: var(--panel); border: 1px solid color-mix(in srgb, var(--run) 40%, var(--line)); border-radius: 12px; box-shadow: 0 -6px 16px rgba(0, 0, 0, .06); }
 .asks .tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
@@ -404,6 +411,8 @@ const L = {
   askMini: "小さくする",
   askOpen: "広げる",
   askRef: (n) => `Q${n}`,
+  plan: { plan: "これから", doing: "やっている", done: "済んだ" },
+  planCount: "済んだ項目 / 全部",
   best: "★ ",
   lost: "つながりが切れた。つなぎ直している",
   room: "作業する場所",
@@ -854,7 +863,7 @@ function renderCards() {
     ? open.map((x) => `
     <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${vimOn() && sel === x.id ? " sel" : ""}" data-go="${x.id}">
       <div class="head"><span class="sym">${esc(x.sym)}</span>${nameOf(x)}${roomTag(x)}${lowBtn(x)}${btn(x)}${statusOf(x)}</div>
-      <div class="last">${bigCard() ? excerptOf(x.last) : inline(headOf(x.last))}</div>
+      ${stepsOf(x) || `<div class="last">${bigCard() ? excerptOf(x.last) : inline(headOf(x.last))}</div>`}
       <div class="split" data-split="card" title="${esc(L.split)}"></div>
     </div>`).join("") +
       // 畳んだものは、一覧の下に小さな札で並べる
@@ -864,7 +873,6 @@ function renderCards() {
 
 // 質問への答え（送るまでは画面の中だけ）：セッション -> { seq（どの質問の束か）, at（いま見ている質問）, picked（質問 -> 選んだ名前）, small（小さくしているか） }
 const answers = new Map();
-const closedGroups = new Set(); // 閉じた木の話題（セッション:名前）
 const answerOf = (x) => {
   let a = answers.get(x.id);
   // 新しい質問が来たら、選んだものも小さくしていたのも忘れる
@@ -920,19 +928,28 @@ function infoOf(x) {
   return all.length ? `<nav class="info" aria-label="${esc(L.infoNav)}">${all.join("")}</nav>` : "";
 }
 
-// 右の木：話題ごとに、決まったこと（✓）とまだのこと（?）。? は下の質問とつながり、選んだ答えも仮に出す
-function treeOf(x) {
-  if (!x.tree?.length) return "";
+// 計画の項目の印（これから・やっている・済んだ）。名前は title
+const markOf = (st) => `<span class="mk s-${st}" title="${esc(L.plan[st])}">${ICON.st[st === "plan" ? "idle" : st === "doing" ? "run" : "done"]}</span>`;
+
+// 右の計画：項目の並び。答えを待っている項目は下の質問とつながり、選んだ答えも仮に出す
+function planOf(x) {
+  if (!x.plan?.length) return "";
   const a = x.asks ? answerOf(x) : null;
-  return `<div class="tree">${x.tree.map((g) => {
-    const key = `${x.id}:${g.name}`, open = !closedGroups.has(key);
-    const done = g.items.filter((it) => it.done).length;
-    return `<div><button class="gh" data-group="${esc(key)}" aria-expanded="${open}"><span class="arrow">${open ? "▾" : "▸"}</span>${esc(g.name)}<span class="c">${done}/${g.items.length}</span></button>` +
-      (open ? `<ul>${g.items.map((it) => {
-        const pick = !it.done && it.ask && a?.picked[it.ask - 1];
-        return `<li><span class="mk ${it.done ? "done" : "open"}">${it.done ? "✓" : "?"}</span><div><div><b>${inline(it.name)}</b> ${inline(it.value ?? "")}${pick ? ` <span class="pick">→ ${esc(pick)}</span>` : ""}${!it.done && it.ask && x.asks?.questions[it.ask - 1] ? ` <button class="qref" data-qtab="${it.ask - 1}" data-session="${x.id}">${esc(L.askRef(it.ask))}</button>` : ""}</div>${it.why ? `<div class="why">${inline(it.why)}</div>` : ""}</div></li>`;
-      }).join("")}</ul>` : "") + "</div>";
-  }).join("")}</div>`;
+  return `<div class="planlist"><ol>${x.plan.map((it) => {
+    const asked = it.status !== "done" && it.ask && x.asks?.questions[it.ask - 1];
+    const pick = asked && a?.picked[it.ask - 1];
+    return `<li class="s-${it.status}">${markOf(it.status)}<div><div>${inline(it.text)}${pick ? ` <span class="pick">→ ${esc(pick)}</span>` : ""}${asked ? ` <button class="qref" data-qtab="${it.ask - 1}" data-session="${x.id}">${esc(L.askRef(it.ask))}</button>` : ""}</div>${it.note ? `<div class="note">${inline(it.note)}</div>` : ""}</div></li>`;
+  }).join("")}</ol></div>`;
+}
+
+// カードの計画：やっている項目と、次の項目（まだ残っているときだけ）
+function stepsOf(x) {
+  const p = x.plan ?? [];
+  const doing = p.filter((it) => it.status === "doing"), next = p.find((it) => it.status === "plan");
+  if (!doing.length && !next) return "";
+  const done = p.filter((it) => it.status === "done").length;
+  const row = (it) => `<div class="step s-${it.status}">${markOf(it.status)}<span>${esc(it.text)}</span></div>`;
+  return `<div class="steps">${doing.map(row).join("")}${next ? row(next) : ""}<span class="c" title="${esc(L.planCount)}">${done}/${p.length}</span></div>`;
 }
 
 // 下の質問：一問ずつ。上の一行に番号と答え、送る。選んだら、まだ答えていない次の質問へ
@@ -956,10 +973,10 @@ function renderPeek() {
   const el = $("#peek"), x = ses(peek);
   if (!x || x.hidden) { peek = null; return renderCards(); }
   seen.set(x.id, x.endedAt);
-  const main = $("main"), keep = atBottom(main), side = x.tree?.length && !layout.sideOff;
+  const main = $("main"), keep = atBottom(main), side = x.plan?.length && !layout.sideOff;
   el.innerHTML = `
-    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${statusOf(x)}${infoOf(x)}${x.tree?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
-    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${treeOf(x)}</aside>` : ""}</div>`;
+    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${statusOf(x)}${infoOf(x)}${x.plan?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
+    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${planOf(x)}</aside>` : ""}</div>`;
   if (keep) main.scrollTop = main.scrollHeight;
 }
 
@@ -1374,11 +1391,6 @@ document.addEventListener("click", (e) => {
     return renderPeek();
   }
   if (t("[data-drop]")) return void post("/api/answer", { session: Number(t("[data-drop]").dataset.drop), answers: [] });
-  if (t("[data-group]")) {
-    const k = t("[data-group]").dataset.group;
-    closedGroups.has(k) ? closedGroups.delete(k) : closedGroups.add(k);
-    return renderPeek();
-  }
   if (t("[data-low]")) { const x = ses(Number(t("[data-low]").dataset.low)); return void (x && post("/api/low", { session: x.id, on: !x.low })); }
   if (t("[data-fold]")) return void post("/api/fold", { session: Number(t("[data-fold]").dataset.fold), on: true });
   if (t("[data-unfold]")) return void post("/api/fold", { session: Number(t("[data-unfold]").dataset.unfold), on: false });

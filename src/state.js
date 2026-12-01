@@ -19,7 +19,8 @@
 //   name  { session, name }                セッションが dyve の道具（name）で自分の名前を付けた
 //   mcp   { session, servers }             セッションが起きたときの MCP のつながり（{ name, status, error }。status は connected・failed・needs-auth・pending・disabled と、
 //                                          dyve が置く later（眠っているので、次に起きたときにつなぐ））。変わったときだけ
-//   tree  { session, groups }              セッションが dyve の道具（state）で書いた、決まったこと・まだのことの木
+//   plan  { session, items }               セッションが dyve の道具（plan）で書いた、計画・やっている・済んだの並び（{ text, status, note, ask }。status は plan・doing・done）
+//   tree  { session, groups }              前の版の、決まったこと・まだのことの木。読むときに plan に直す（決まったもの→済んだ、まだのもの→計画）
 //   done  { session }                      セッションが dyve の道具（done）で、頼まれたことを終えたと言った。そのターンが終わると「終了」
 //   open  { session, name, room, temp }    新しいセッション（room はそのセッションが起きる場所。temp は名前が仮：発言の頭から付けた）
 //   room  { path }                         人が、これから起こすセッションの場所を変えた
@@ -77,14 +78,19 @@ const freeSym = (state) => {
   return symOf(n);
 };
 
-// 木の項目が指す質問の番号（1 から）を付け直す。keep[i] が元の番号（0 から）なら i + 1 に、keep にないものは外す
-function renumber(groups, keep) {
-  return groups.map((g) => ({ ...g, items: g.items.map((it) => {
+// 計画の項目が指す質問の番号（1 から）を付け直す。keep[i] が元の番号（0 から）なら i + 1 に、keep にないものは外す
+function renumber(items, keep) {
+  return items.map((it) => {
     if (!it.ask) return it;
     const { ask, ...rest } = it, i = keep.indexOf(ask - 1);
     return i >= 0 ? { ...rest, ask: i + 1 } : rest;
-  }) }));
+  });
 }
+
+// 前の版の木を、計画の並びに直す
+const fromTree = (groups) => (Array.isArray(groups) ? groups : []).flatMap((g) => (g.items ?? []).map((it) => ({
+  text: [it.name, it.value].filter(Boolean).join("："), status: it.done ? "done" : "plan", ...(it.why ? { note: it.why } : {}), ...(it.ask ? { ask: it.ask } : {}),
+})));
 
 const need = (v, what) => {
   if (v == null || v === "") throw new Error(`${what}がない`);
@@ -134,6 +140,7 @@ export const KINDS = {
   low: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
   asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(Array.isArray(b.keep) ? { keep: b.keep.filter(Number.isInteger) } : {}),
     ...(["session", "human", "dyve"].includes(b.by) ? { by: b.by } : {}) }),
+  plan: (b) => ({ session: need(b.session, "セッション"), items: Array.isArray(b.items) ? b.items : [] }),
   tree: (b) => ({ session: need(b.session, "セッション"), groups: Array.isArray(b.groups) ? b.groups : [] }),
   done: (b) => ({ session: need(b.session, "セッション") }),
   reset: () => ({}),
@@ -250,10 +257,10 @@ export function step(state, r) {
       if (x.asks && !r.questions.length) x.flow.push({ who: "note", text: r.by === "session" ? "セッションが質問を下げた" : r.by === "dyve" ? "質問を元に戻した" : "質問を下げた" });
       if (r.by === "dyve" && r.questions.length) x.flow.push({ who: "note", text: "質問を元に戻した" });
       x.asks = r.questions.length ? { questions: r.questions, at: r.at, seq: r.seq } : null;
-      // 木の ask の番号は、新しい並びに合わせる（残した問いは付け直し、ほかは外す）
-      if (x.tree) {
-        x.tree = renumber(x.tree, r.keep ?? []);
-        if (x.trees?.length) x.trees.at(-1).groups = x.tree;
+      // 計画の ask の番号は、新しい並びに合わせる（残した問いは付け直し、ほかは外す）
+      if (x.plan) {
+        x.plan = renumber(x.plan, r.keep ?? []);
+        if (x.plans?.length) x.plans.at(-1).items = x.plan;
       }
       break;
     }
@@ -262,9 +269,11 @@ export function step(state, r) {
       if (x) x.finished = true;
       break;
     }
+    case "plan":
     case "tree": {
       const x = ses(r.session);
-      if (x) { x.tree = r.groups; (x.trees ??= []).push({ seq: r.seq, groups: r.groups }); }
+      const items = r.kind === "tree" ? fromTree(r.groups) : r.items;
+      if (x) { x.plan = items; (x.plans ??= []).push({ seq: r.seq, items }); }
       break;
     }
     case "low": {
@@ -369,8 +378,8 @@ export function step(state, r) {
       x.turns = x.turns.slice(0, i);
       x.last = x.flow.filter((f) => f.who === "ai").at(-1)?.text ?? "";
       if (x.asks && x.asks.seq > t.seq) x.asks = null;
-      x.trees = (x.trees ?? []).filter((u) => u.seq < t.seq);
-      x.tree = x.trees.at(-1)?.groups ?? null;
+      x.plans = (x.plans ?? []).filter((u) => u.seq < t.seq);
+      x.plan = x.plans.at(-1)?.items ?? null;
       x.info = [];
       break;
     }

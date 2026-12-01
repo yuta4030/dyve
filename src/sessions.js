@@ -39,7 +39,7 @@ export function claudeArgs({ prompt, resume = null, resumeAt = null, model = nul
     ...(model ? ["--model", model] : []),
     ...(effort ? ["--effort", effort] : []),
     "--permission-mode", "auto",
-    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__state", "mcp__dyve__done", "mcp__dyve__name"] : []),
+    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name"] : []),
   ];
 }
 
