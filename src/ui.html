@@ -1160,6 +1160,7 @@ let linkTry = ""; // 試す欄に書いた文（画面の中だけ）
 let linkDrag = null; // 引いている決まりの番号
 const mcpLoginUrl = new Map(); // MCP の名前 -> ログインのページ（開けなかったときに押して開けるように）
 let shownSettings = ""; // いま描いている設定（同じなら描き直さない。打っている欄を消さないため）
+let shownPrefs = ""; // いま描いている設定の HTML（MCP の面は毎回作り、変わったときだけ描き直す）
 const openPrefs = (tab = prefTab) => { gear = true; prefTab = tab; if (tab === "mcp") mcpRefresh(); renderSettings(); };
 const closePrefs = () => { gear = false; renderSettings(); };
 function renderSettings() {
@@ -1167,7 +1168,7 @@ function renderSettings() {
   $("[data-gear]").setAttribute("aria-pressed", String(gear));
   el.hidden = !gear;
   $("main").classList.toggle("dim", gear);
-  if (!gear) { linkRows = null; shownSettings = ""; return; }
+  if (!gear) { linkRows = null; shownSettings = shownPrefs = ""; return; }
   linkRows ??= (state.links ?? []).map((r) => ({ ...r }));
   const bad = mcpServers().filter((m) => mcpBad(m.status)).length;
   // MCP の面は入力欄がないので毎回描き、ほかの面は変わったときだけ描く（打っている欄を消さないため）
@@ -1178,7 +1179,13 @@ function renderSettings() {
   const rail = `<nav class="rail"><div class="h">${ICON.gear}${esc(L.gear)}</div>${Object.entries(L.prefTabs).map(([k, n]) =>
     `<button data-pref-tab="${k}" aria-pressed="${prefTab === k}" title="${esc(n)}">${icon[k]}<span>${esc(n)}</span>${k === "mcp" && bad ? `<b>${bad}</b>` : ""}</button>`).join("")}</nav>`;
   const top = `<div class="ptop"><kbd>Esc</kbd>${iconBtn("data-prefs-close", ICON.close, L.prefClose)}</div>`;
-  el.innerHTML = `${rail}<div class="pbody">${top}${prefTab === "links" ? linksPane() : prefTab === "mcp" ? mcpPane() : talkPane()}</div>`;
+  const html = `${rail}<div class="pbody">${top}${prefTab === "links" ? linksPane() : prefTab === "mcp" ? mcpPane() : talkPane()}</div>`;
+  // 中身が同じなら描き直さない。描き直すときも、同じ面なら読んでいた位置を保つ（更新のたびに上へ戻らないように）
+  if (html === shownPrefs) return;
+  const body = el.querySelector(".pbody"), top0 = body && el.dataset.tab === prefTab ? body.scrollTop : 0;
+  el.innerHTML = shownPrefs = html;
+  el.dataset.tab = prefTab;
+  el.querySelector(".pbody").scrollTop = top0;
 }
 
 // ふだんの面：設定ごとに、アイコンと短い名前のタイル
