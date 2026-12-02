@@ -221,7 +221,18 @@ test("カード：大きいカードは計画を全部並べ、人に打って�
   delete globalThis.esc; delete globalThis.markOf; delete globalThis.SHELL; delete globalThis.codeBlock;
 });
 
+test("設定は一覧の上に重ねる一枚：フォーカスは動かさず、歯車・Esc・外を押すと閉じる。プラグを押すと MCP の面", () => {
+  assert.match(html, /<div id="prefs" hidden><\/div>/);
+  assert.doesNotMatch(html, /<dialog|showModal/);
+  assert.match(script, /if \(e\.key === "Escape" && gear && !e\.isComposing\) \{ e\.preventDefault\(\); return closePrefs\(\); \}/);
+  assert.match(script, /if \(gear && e\.target\.closest\("main"\)\) return closePrefs\(\);/);
+  assert.match(script, /if \(t\("#mcp"\)\) return gear && prefTab === "mcp" \? closePrefs\(\) : openPrefs\("mcp"\);/);
+  assert.match(script, /data-mcp-login=/);
+});
+
 test("リンクの決まりは上から当て、設定で並べ替えられる", () => {
+  assert.match(script, /data-link-grip="\$\{i\}"/);
+  assert.match(script, /linkRows\.splice\(to, 0, row\);/);
   assert.match(script, /data-link-move="\$\{i\}" data-by="-1"/);
   assert.match(script, /\[linkRows\[i\], linkRows\[j\]\] = \[linkRows\[j\], linkRows\[i\]\];/);
 });

@@ -570,3 +570,25 @@ test("MCP のつながり：ターンの終わりに mcp_status で読み直す�
   procs[0].emit({ type: "control_response", response: { subtype: "success", request_id: st3.id, response: { mcpServers: [{ name: "slack", status: "needs-auth" }] } } });
   assert.equal(procs[0].controls.length, n + 1);
 });
+
+test("MCP にログインする：ログインを待っている起きたセッションに mcp_authenticate を頼み、ログインのページの URL を返す", async () => {
+  const { log, sessions, say, procs } = setup();
+  assert.deepEqual(await sessions.mcpLogin("slack"), { ok: false, message: "no-live" });
+  const a = sessions.open("a"), b = sessions.open("b");
+  say("一つめ", a);
+  say("二つめ", b);
+  procs[0].emit({ type: "system", subtype: "init", session_id: "c0", mcp_servers: [{ name: "slack", status: "connected" }] });
+  procs[1].emit({ type: "system", subtype: "init", session_id: "c1", mcp_servers: [{ name: "slack", status: "needs-auth" }] });
+  const p = sessions.mcpLogin("slack");
+  const req = procs[1].controls.at(-1);
+  assert.deepEqual(req.request, { subtype: "mcp_authenticate", serverName: "slack" });
+  procs[1].emit({ type: "control_response", response: { subtype: "success", request_id: req.id, response: { authUrl: "https://slack.example/oauth?x=1", requiresUserAction: true } } });
+  assert.deepEqual(await p, { ok: true, url: "https://slack.example/oauth?x=1" });
+  // 失敗はそのまま返す
+  const q = sessions.mcpLogin("slack");
+  procs[1].emit({ type: "control_response", response: { subtype: "error", request_id: procs[1].controls.at(-1).id, error: "no oauth" } });
+  assert.deepEqual(await q, { ok: false, message: "no oauth" });
+  // 返事がなければ、待つのをやめる
+  assert.deepEqual(await sessions.mcpLogin("slack", 10), { ok: false, message: "timeout" });
+  assert.equal(log.state.sessions.length, 2);
+});

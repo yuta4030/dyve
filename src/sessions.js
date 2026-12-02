@@ -523,6 +523,29 @@ export class Sessions {
     return { ok: true };
   }
 
+  // MCP にログインする：起きているセッション一つに mcp_authenticate を頼み、ログインのページの URL をもらう（モデルは通らない）。
+  // 人がそのページでログインすると、Claude Code が手元で受けて、そのセッションはつながる。ほかのセッションは MCP_RETRY ごとのつなぎ直しで追いつく
+  // 返すもの：Promise<{ ok, url?（開くページ。要らなければない）, message? }>
+  mcpLogin(name, wait = 20000) {
+    const mine = (id) => this.log.state.sessions.find((y) => y.id === id)?.mcp?.find((m) => m.name === name);
+    // その MCP がログインを待っているセッションを先に、なければその MCP を持つセッション
+    const ids = [...this.procs.keys()].filter((id) => mine(id)).sort((a, b) => (mine(b).status === "needs-auth") - (mine(a).status === "needs-auth"));
+    if (!ids.length) return Promise.resolve({ ok: false, message: "no-live" });
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => resolve({ ok: false, message: "timeout" }), wait);
+      const sent = this.control(ids[0], { subtype: "mcp_authenticate", serverName: name }, (r) => {
+        clearTimeout(timer);
+        if (r.subtype === "error") return resolve({ ok: false, message: String(r.error ?? "error") });
+        const url = r.response?.authUrl;
+        if (typeof url === "string" && /^https?:\/\//.test(url)) return resolve({ ok: true, url });
+        // ログインが要らなかった（もう済んでいた）ときは、つなぎ直して読み直す
+        this.control(ids[0], { subtype: "mcp_reconnect", serverName: name }, () => this.mcpStatus(ids[0]));
+        resolve({ ok: true });
+      });
+      if (!sent) { clearTimeout(timer); resolve({ ok: false, message: "no-live" }); }
+    });
+  }
+
   // MCP のつながりを MCP_RETRY ごとに読み直しはじめる（眠っているセッションは、起きたときに読む）
   watchMcp() {
     clearInterval(this.mcpTimer);
