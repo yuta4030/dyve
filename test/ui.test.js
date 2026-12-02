@@ -193,7 +193,37 @@ test("カード：大きいカードの答えはスクロールして読め、�
   assert.match(html, /\.card\.pair \{ display: grid; grid-template-columns: minmax\(0, 1fr\) minmax\(0, 1fr\)/);
   assert.match(html, /\.card\.pair > \.asks \{ grid-column: 2;/);
   assert.match(script, /asking\(x\) && wide > 1 \? " pair" : ""/);
-  assert.match(script, /for \(const \[id, top\] of scrolled\)/);
+  assert.match(script, /const top = scrolled\.get\(/);
+});
+
+test("カード：質問のカードを横にするかは、見えている幅から数え直す（隠れているあいだは前のまま）。縦に重ねる設定もある", () => {
+  assert.match(script, /new ResizeObserver\(recountCards\)\.observe\(\$\("#cards"\)\)/);
+  assert.match(script, /if \(el\.clientWidth\) cardCols = colsOf\(el\.clientWidth\);/);
+  assert.match(script, /state\.settings\?\.pair === "stack" \? 1/);
+});
+
+test("カード：大きいカードは計画を全部並べ、人に打ってもらうコマンドは答えの行より先に出す", () => {
+  const stepsOf = fn("stepsOf"), cmdsOf = fn("cmdsOf");
+  globalThis.esc = (s) => s;
+  globalThis.markOf = (st) => `[${st}]`;
+  globalThis.SHELL = /^(sh|bash|zsh|shell|console|terminal)$/i;
+  globalThis.codeBlock = (lang, text) => `<code>${text}</code>`;
+  const plan = [{ text: "済1", status: "done" }, { text: "中2", status: "doing" }, { text: "次3", status: "plan" }, { text: "後4", status: "plan" }];
+  assert.doesNotMatch(stepsOf({ plan }), /済1|後4/);
+  assert.match(stepsOf({ plan }), /中2[\s\S]*次3/);
+  assert.match(stepsOf({ plan }, true), /class="steps all"[\s\S]*済1[\s\S]*中2[\s\S]*次3[\s\S]*後4/);
+  assert.equal(stepsOf({ plan: [{ text: "a", status: "done" }] }, true), "");
+  const flow = [{ who: "ai", text: "前の答え\n```sh\nold\n```" }, { who: "ai", text: "打って：\n```bash\nnpm i\nnpm test\n```\n```js\nx()\n```" }];
+  assert.equal(cmdsOf({ status: "wait", flow }), '<div class="cmds"><code>npm i\nnpm test</code></div>');
+  assert.equal(cmdsOf({ status: "run", flow }), "");
+  assert.equal(cmdsOf({ status: "wait", flow: [{ who: "ai", text: "```js\nx()\n```" }] }), "");
+  assert.match(script, /\$\{cmdsOf\(x\)\}\s*\$\{stepsOf\(x, bigCard\(\) \|\| \(asking\(x\) && wide > 1\)\)/);
+  delete globalThis.esc; delete globalThis.markOf; delete globalThis.SHELL; delete globalThis.codeBlock;
+});
+
+test("リンクの決まりは上から当て、設定で並べ替えられる", () => {
+  assert.match(script, /data-link-move="\$\{i\}" data-by="-1"/);
+  assert.match(script, /\[linkRows\[i\], linkRows\[j\]\] = \[linkRows\[j\], linkRows\[i\]\];/);
 });
 
 test("カード：状態のアイコンはタイトルの左、計画の札はタイトルの右。札は全部済んでも残る", () => {

@@ -12,6 +12,9 @@ import { rulesPart } from "./k2down.js";
 const PROMPT = fileURLToPath(new URL("../prompts/セッション.md", import.meta.url));
 // 答え終えてから、この間だれも話しかけなければ閉じる（ミリ秒）
 const IDLE = 10 * 60 * 1000;
+// MCP のつながり：変わらなくても、これより経っていれば読んだ時刻を置き直す。つなぎ直しを自分から頼むのは、同じものにこの間に一度まで
+const MCP_FRESH = 5 * 60 * 1000;
+const MCP_RETRY = 60 * 1000;
 
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
@@ -315,6 +318,8 @@ export class Sessions {
       if (ev.type === "result" && !p.stopped) {
         p.busy = false;
         p.says = [];
+        // MCP のつながりは起きたときのものなので、ターンの終わりに読み直す（あとからつながった・切れたものに追いつく）
+        this.mcpStatus(session);
         this.log.add("end", ev.is_error
           ? { session, claude: p.claude, error: oneLine(ev.result || ev.subtype || "失敗した") }
           : { session, claude: p.claude, result: String(ev.result ?? "").trim(), mark: p.mark });
@@ -351,11 +356,43 @@ export class Sessions {
     p.timer.unref?.();
   }
 
-  // MCP のつながりを記録に置く（変わったときだけ）。servers は Claude Code の形（{ name, status, error }）
+  // MCP のつながりを記録に置く。servers は Claude Code の形（{ name, status, error }）
+  // 変わったときと、前に置いてから MCP_FRESH より経ったときだけ置く（画面に「いつの状態か」を出すため。記録を増やしすぎないように）
   noteMcp(session, servers) {
     const now = servers.map((m) => ({ name: String(m?.name ?? ""), status: String(m?.status ?? ""), ...(m?.error ? { error: String(m.error) } : {}) })).filter((m) => m.name);
-    const was = this.log.state.sessions.find((y) => y.id === session)?.mcp;
-    if (JSON.stringify(now) !== JSON.stringify(was ?? null)) this.log.add("mcp", { session, servers: now });
+    const x = this.log.state.sessions.find((y) => y.id === session);
+    const stale = !x?.mcpAt || Date.now() - Date.parse(x.mcpAt) > MCP_FRESH;
+    if (stale || JSON.stringify(now) !== JSON.stringify(x?.mcp ?? null)) this.log.add("mcp", { session, servers: now });
+  }
+
+  // 起きているプロセスに、いまの MCP のつながりを聞いて記録に置く。then(servers) は読めたあとに呼ぶ
+  mcpStatus(session, then = null) {
+    return this.control(session, { subtype: "mcp_status" }, (r) => {
+      if (!Array.isArray(r.response?.mcpServers)) return;
+      this.noteMcp(session, r.response.mcpServers);
+      then?.(r.response.mcpServers);
+    });
+  }
+
+  // 人が MCP の一覧を開いたとき：起きているセッションのつながりを読み直す。ログインが要る・つながらなかったものは、
+  // つなぎ直しも頼む（ターミナルの /mcp でログインし直したあとに、ボタンなしで追いつくように）。同じものは MCP_RETRY に一度まで
+  // 返すもの：読み直しを頼んだプロセスの数
+  mcpRefresh() {
+    let n = 0;
+    const tried = (this.mcpTried ??= new Map());
+    for (const session of this.procs.keys()) {
+      const ok = this.mcpStatus(session, (servers) => {
+        for (const m of servers) {
+          if (!["needs-auth", "failed"].includes(m?.status)) continue;
+          const k = `${session}:${m.name}`;
+          if (Date.now() - (tried.get(k) ?? 0) < MCP_RETRY) continue;
+          tried.set(k, Date.now());
+          this.control(session, { subtype: "mcp_reconnect", serverName: m.name }, () => this.mcpStatus(session));
+        }
+      });
+      if (ok) n++;
+    }
+    return n;
   }
 
   // 起きているプロセスに制御の頼みを流す。返事が来たら cb(response)
@@ -376,7 +413,7 @@ export class Sessions {
     const mark = (x, status) => this.log.add("mcp", { session: x.id, servers: x.mcp.map((m) => (m.name === name ? { name, status } : m)) });
     for (const x of shown(this.log.state)) {
       if (!x.mcp?.some((m) => m.name === name && m.status !== "connected")) continue;
-      const reread = () => this.control(x.id, { subtype: "mcp_status" }, (r) => { if (Array.isArray(r.response?.mcpServers)) this.noteMcp(x.id, r.response.mcpServers); });
+      const reread = () => this.mcpStatus(x.id);
       if (this.control(x.id, { subtype: "mcp_reconnect", serverName: name }, reread)) { live++; mark(x, "pending"); }
       else { later++; mark(x, "later"); }
     }

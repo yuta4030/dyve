@@ -19,8 +19,9 @@
 //   kanswer { say, answer }                人が係の問いに答えた（空ならおまかせ）。係がその答えを添えて読み直す
 //   agents { session, live }               セッションの中で裏で動いているもの（サブエージェントなど）の名前。変わったときだけ
 //   name  { session, name }                セッションが dyve の道具（name）で自分の名前を付けた
-//   mcp   { session, servers }             セッションが起きたときの MCP のつながり（{ name, status, error }。status は connected・failed・needs-auth・pending・disabled と、
-//                                          dyve が置く later（眠っているので、次に起きたときにつなぐ））。変わったときだけ
+//   mcp   { session, servers }             セッションの MCP のつながり。起きたとき・ターンの終わり・人が一覧を開いたときに読む（{ name, status, error }。
+//                                          status は connected・failed・needs-auth・pending・disabled と、dyve が置く later（眠っているので、次に起きたときにつなぐ））。
+//                                          変わったときと、前に置いてから 5 分より経ったときだけ（記録の時刻が、いつの状態かになる）
 //   plan  { session, items }               セッションが dyve の道具（plan）で書いた、計画・やっている・済んだの並び（{ text, status, note, ask }。status は plan・doing・done）
 //   tree  { session, groups }              前の版の、決まったこと・まだのことの木。読むときに plan に直す（決まったもの→済んだ、まだのもの→計画）
 //   done  { session }                      セッションが dyve の道具（done）で、頼まれたことを終えたと言った。そのターンが終わると「終了」
@@ -49,7 +50,8 @@ export function symOf(n) {
 // 設定：名前 -> 取れる値（最初のものが既定）
 //   send：声の送り方（pause は間があいたらまとめて、each は区切りごとにすぐ）。pause：間の秒数。fair：係が清書するか
 //   opener：返事の中のファイルを押したときに開くもの（os は OS の既定のアプリ）。keys：キー操作（vim なら入力欄と画面を vim のキーで動かす）
-export const SETTINGS = { send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [false, true], opener: ["os", "vscode"], keys: ["plain", "vim"] };
+//   pair：質問が出ているカード（side は幅があれば二枚分で左に答え・右に質問、stack は一枚分で答えの下に質問）
+export const SETTINGS = { send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [false, true], opener: ["os", "vscode"], keys: ["plain", "vim"], pair: ["side", "stack"] };
 const defaults = () => Object.fromEntries(Object.entries(SETTINGS).map(([k, v]) => [k, v[0]]));
 
 // リンクの決まりを確かめる：pattern は正規表現（空の文字に当たらないもの）、url は http か https で、$0（当たった言葉全体）や $1… を差し込める
@@ -256,7 +258,7 @@ export function step(state, r) {
     }
     case "mcp": {
       const x = ses(r.session);
-      if (x) x.mcp = r.servers;
+      if (x) { x.mcp = r.servers; x.mcpAt = r.at; }
       break;
     }
     case "agents": {

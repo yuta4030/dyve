@@ -224,6 +224,8 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 #mcp .tip .failed svg { color: var(--fail); }
 #mcp .tip .needs-auth svg, #mcp .tip .pending svg, #mcp .tip .later svg { color: var(--mark); }
 #mcp .tip .pending > svg { animation: blink 1.2s infinite; }
+#mcp .tip .one { padding-left: 18px; font-size: 11px; }
+#mcp .tip .one svg { width: 11px; height: 11px; }
 #mcp .tip .sub { color: var(--sub); }
 /* 右：決まったこと・まだのことの木 */
 .planlist { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; }
@@ -244,6 +246,14 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .steps .step { display: flex; gap: 6px; align-items: flex-start; min-width: 0; }
 .steps .step > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .steps .step.s-doing { color: var(--ink); }
+.steps .step.s-done > span:last-child { opacity: .7; }
+/* 大きいカードの計画は、カードの高さで全部の項目をスクロールして読める */
+#cards.big .card:not(.asking) > .steps.all { flex: 1 1 0; contain: size; min-height: calc(var(--lines, 4) * 1lh); overflow-y: auto; overscroll-behavior: contain; }
+/* 人に打ってもらうコマンド：答えの行より先に、コードの塊のまま（押せば動く）。長いものはカードの中でスクロール */
+.card .cmds { display: flex; flex-direction: column; gap: 4px; cursor: default; min-width: 0; }
+.card .cmds .code { margin: 0; }
+.card .cmds pre { background: var(--soft); padding: 4px 8px; border-radius: 6px; overflow: auto; max-height: 4.5lh; font-size: 12px; }
+.card .cmds .cbar { opacity: 1; }
 /* 下：答えを待っている質問（会話の下に留まる） */
 .asks { position: sticky; bottom: 0; margin-top: 12px; background: var(--panel); border: 1px solid color-mix(in srgb, var(--run) 40%, var(--line)); border-radius: 12px; box-shadow: 0 -6px 16px rgba(0, 0, 0, .06); }
 .asks .tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
@@ -309,6 +319,7 @@ a.file code { color: inherit; }
 #settings .links input { flex: 1; min-width: 0; font: 12px ui-monospace, Menlo, monospace; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 #settings .links input:first-child { flex: .6; }
 #settings .links button { color: var(--sub); white-space: nowrap; }
+#settings .links span.icon { display: inline-block; width: 22px; flex: none; }
 #settings .links .hint { color: var(--sub); }
 .md pre code { background: none; padding: 0; }
 .md table { border-collapse: collapse; display: block; overflow-x: auto; }
@@ -370,6 +381,10 @@ const L = {
   mcpAuth: "ログインは、ターミナルで claude を起こして /mcp から。済んだらつなぎ直す",
   mcpHead: "MCP",
   mcpSyms: (syms) => `（${syms.join("・")}）`,
+  agoNow: "いま読んだ",
+  agoMin: (n) => `${n} 分前に読んだ`,
+  agoHour: (n) => `${n} 時間前に読んだ`,
+  agoDay: (n) => `${n} 日前に読んだ`,
   mcpUsed: (n) => `${n} 回`,
   mcpBad: (n) => `つながっていない MCP が ${n} つ`,
   cancel: "取り消す",
@@ -410,7 +425,9 @@ const L = {
   linkUrl: "開く URL（$0 が言葉）",
   linkAdd: "決まりを足す",
   linkDel: "この決まりを消す",
-  linkHint: "例：[A-Z]+-\\d+ → https://xxx.atlassian.net/browse/$0",
+  linkUp: "上へ（上の決まりから当てる）",
+  linkDown: "下へ",
+  linkHint: "上の決まりから当てる。例：[A-Z]+-\\d+ → https://xxx.atlassian.net/browse/$0",
   linkBad: (m) => `リンクの決まりを置けなかった：${m}`,
   quota: (five, week) => [five, week].filter(Boolean).join("・"),
   quotaFive: (p) => `5h ${p}%`,
@@ -427,6 +444,7 @@ const L = {
     fair: { label: "清書", values: { false: "しない", true: "する（係が直す）" } },
     opener: { label: "ファイルを開く", values: { os: "OS の既定", vscode: "VS Code" } },
     keys: { label: "キー操作", values: { plain: "ふつう", vim: "vim" } },
+    pair: { label: "質問のカード", values: { side: "横に並べる（幅があれば）", stack: "縦に重ねる" } },
   },
   original: (t) => `元の文：${t}`,
   infoNav: "見たもの・書いたもの",
@@ -711,6 +729,9 @@ const ICON = {
   kask: svg('<path d="M4 5h16v11H9l-5 4z"/><path d="M10 9a2 2 0 1 1 2 2v1M12 14.5v.01"/>'),
   // 止める：四角
   stop: svg('<rect x="6" y="6" width="12" height="12" rx="2"/>'),
+  // 並べ替える：上向き・下向きの山
+  up: svg('<path d="M6 15l6-6 6 6"/>'),
+  down: svg('<path d="M6 9l6 6 6-6"/>'),
   // 足す：十字
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
   // 送る：上向きの矢印
@@ -786,6 +807,7 @@ addEventListener("pointermove", (e) => {
     layout.card = w;
     applyLayout();
     if (bigCard() !== was) renderCards();
+    else recountCards();
     return;
   }
   for (let i = 0; i < 4; i++) {
@@ -888,6 +910,15 @@ const manyRooms = () => new Set([state.room, ...(state.rooms ?? []), ...state.se
 // セッションの場所：色の付いたフォルダのアイコンだけ（名前は title）
 const roomTag = (x) => (x.room && manyRooms() ? `<span title="${esc(L.roomOf(x.room))}">${roomIcon(x.room)}</span>` : "");
 
+// 一覧に入るカードの列の数（CSS の auto-fill と同じ数え方）。最後に数えたものを覚えておく
+let cardCols = null;
+const colsOf = (w) => Math.max(1, Math.floor((w + 12) / ((layout.card ?? CARD) + 12)));
+// 一覧の幅やカードの大きさが変わって列の数が変わったら描き直す（質問のカードを横にするか縦にするかが変わるため）
+const recountCards = () => {
+  const w = $("#cards").clientWidth;
+  if (w && colsOf(w) !== cardCols) renderCards();
+};
+new ResizeObserver(recountCards).observe($("#cards"));
 function renderCards() {
   const el = $("#cards");
   const live = [...state.sessions.filter((x) => !x.hidden)].reverse();
@@ -896,27 +927,41 @@ function renderCards() {
   // 答えていた質問が下がった（送った・セッションが下げた）・覗いたら、答えのモードを抜ける
   if (answering != null && (!ses(answering)?.asks || peek != null)) { answering = null; renderMode(); }
   const open = [...live.filter((x) => !x.folded && asking(x)), ...live.filter((x) => !x.folded && !x.low && !asking(x)), ...live.filter((x) => !x.folded && x.low)], folded = live.filter((x) => x.folded);
-  // 質問が出ているカードは二枚分（一列しか入らないときは一枚分）
-  const cols = Math.max(1, Math.floor((el.clientWidth + 12) / ((layout.card ?? CARD) + 12))), wide = Math.min(2, cols);
+  // 質問が出ているカードは二枚分（一列しか入らないとき・縦に重ねる設定のときは一枚分）。
+  // 列の数は見えている幅から数える。隠れているあいだ（覗いているときなど）は幅が 0 なので、前に数えたままにする
+  if (el.clientWidth) cardCols = colsOf(el.clientWidth);
+  const wide = state.settings?.pair === "stack" ? 1 : Math.min(2, cardCols ?? 2);
   const lowBtn = (x) => `<button class="act icon" data-low="${x.id}" aria-pressed="${!!x.low}" title="${esc(x.low ? L.unlow : L.low)}" aria-label="${esc(x.low ? L.unlow : L.low)}">${ICON.low}</button>`;
   const btn = (x) => stoppable(x)
     ? stopBtn(x)
     : `<button class="act icon" data-fold="${x.id}" title="${esc(L.fold)}" aria-label="${esc(L.fold)}">${ICON.fold}</button>`;
   el.classList.toggle("big", bigCard());
   // 描き直してもスクロールした位置は保つ
-  const scrolled = new Map([...el.querySelectorAll(".card[data-go] > .last")].filter((e) => e.scrollTop).map((e) => [e.parentElement.dataset.go, e.scrollTop]));
+  // 計画は、人が動かしたときだけ保つ（dyve が送った位置のままなら、やっているところへ送り直す）
+  const scrolled = new Map([...el.querySelectorAll(".card[data-go] > .last, .card[data-go] > .steps.all")].filter((e) => e.scrollTop && String(e.scrollTop) !== e.dataset.auto)
+    .map((e) => [`${e.parentElement.dataset.go}${e.className}`, e.scrollTop]));
   el.innerHTML = live.length
     ? open.map((x) => `
     <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${asking(x) ? " asking" : ""}${asking(x) && wide > 1 ? " pair" : ""}${answering === x.id ? " answering" : ""}${vimOn() && sel === x.id ? " sel" : ""}${x.room && manyRooms() ? " roomed" : ""}" data-go="${x.id}" style="${x.room && manyRooms() ? `--rh:${roomHue(x.room)};` : ""}${asking(x) && wide > 1 ? `grid-column: span ${wide}` : ""}">
       <div class="head">${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}<span class="grow"></span>${roomTag(x)}${lowBtn(x)}${btn(x)}</div>
-      ${stepsOf(x) || `<div class="last">${bigCard() || (asking(x) && wide > 1) ? excerptOf(x.last) : inline(headOf(x.last))}</div>`}
+      ${cmdsOf(x)}
+      ${stepsOf(x, bigCard() || (asking(x) && wide > 1)) || `<div class="last">${bigCard() || (asking(x) && wide > 1) ? excerptOf(x.last) : inline(headOf(x.last))}</div>`}
       ${asking(x) ? asksOf(x, answering === x.id) : ""}
       <div class="split" data-split="card" title="${esc(L.split)}"></div>
     </div>`).join("") +
       // 畳んだものは、一覧の下に小さな札で並べる
       (folded.length ? `<div class="shelf">${folded.map((x) => `<span class="tag${marked(x) ? " mark" : ""}" data-go="${x.id}" title="${esc(headOf(x.last))}">${statusOf(x)}<span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span><button class="act icon" data-unfold="${x.id}" title="${esc(L.unfold)}" aria-label="${esc(L.unfold)}">${ICON.unfold}</button></span>`).join("")}</div>` : "")
     : `<div class="empty">${esc(L.emptyCards)}</div>`;
-  for (const [id, top] of scrolled) { const e = el.querySelector(`.card[data-go="${id}"] > .last`); if (e) e.scrollTop = top; }
+  for (const e of el.querySelectorAll(".card[data-go] > .last, .card[data-go] > .steps.all")) {
+    const top = scrolled.get(`${e.parentElement.dataset.go}${e.className}`);
+    if (top != null) { e.scrollTop = top; continue; }
+    // 全部の計画は、やっている項目（なければ次の項目）の一つ上の項目が頭に来るように送る
+    const cur = e.classList.contains("steps") && (e.querySelector(".s-doing") ?? e.querySelector(".s-plan"));
+    if (!cur) continue;
+    const head = cur.previousElementSibling ?? cur;
+    e.scrollTop = Math.max(0, Math.round(head.getBoundingClientRect().top - e.getBoundingClientRect().top + e.scrollTop));
+    e.dataset.auto = String(e.scrollTop);
+  }
 }
 
 // 質問への答え（送るまでは画面の中だけ）：セッション -> { seq（どの質問の束か）, at（いま見ている質問）, picked（質問 -> 選んだ名前）, small（小さくしているか） }
@@ -990,13 +1035,28 @@ function planOf(x) {
   }).join("")}</ol></div>`;
 }
 
-// カードの計画：やっている項目と、次の項目（まだ残っているときだけ）
-function stepsOf(x) {
+// カードの計画（まだ残っているときだけ）。小さいカードは、やっている項目と次の項目。
+// all（大きいカード・二枚分の質問のカード）は、済んだ項目からこれからの項目まで全部を並べ、やっているところが見えるように送る
+function stepsOf(x, all = false) {
   const p = x.plan ?? [];
   const doing = p.filter((it) => it.status === "doing"), next = p.find((it) => it.status === "plan");
   if (!doing.length && !next) return "";
   const row = (it) => `<div class="step s-${it.status}">${markOf(it.status)}<span>${esc(it.text)}</span></div>`;
+  if (all) return `<div class="steps all">${p.map(row).join("")}</div>`;
   return `<div class="steps">${doing.map(row).join("")}${next ? row(next) : ""}</div>`;
+}
+
+// 人に打ってもらうコマンド：いちばん新しい答えのシェルの塊（動いているあいだは出さない。道具の合間の文の塊と見分けがつかないため）
+function cmdsOf(x) {
+  if (x.status === "run") return "";
+  const lines = String(x.flow.findLast((f) => f.who === "ai")?.text ?? "").replace(/\r/g, "").split("\n"), out = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^```/.test(lines[i])) continue;
+    const lang = lines[i].slice(3).trim().split(/\s/)[0], buf = [];
+    for (i++; i < lines.length && !/^```/.test(lines[i]); i++) buf.push(lines[i]);
+    if (SHELL.test(lang) && buf.join("").trim()) out.push(codeBlock(lang, buf.join("\n")));
+  }
+  return out.length ? `<div class="cmds">${out.slice(0, 3).join("")}</div>` : "";
 }
 
 // 計画の札：タイトルの右に、済んだ項目の数と全部の数。全部済んでも残し、載せると項目が並ぶ
@@ -1039,6 +1099,7 @@ function renderPeek() {
 
 let gear = false; // 設定を開いているか（画面の中だけ）
 let linkRows = null; // 書きかけのリンクの決まり（開いているあいだだけ。置けたものは記録に、書きかけはここに残る）
+let linkOrder = 0; // 並べ替えた回数（描き直すかの見分けに使う）
 let shownSettings = ""; // いま描いている設定（同じなら描き直さない。打っている欄を消さないため）
 function renderSettings() {
   const el = $("#settings");
@@ -1047,11 +1108,11 @@ function renderSettings() {
   if (!gear) { linkRows = null; shownSettings = ""; return; }
   linkRows ??= (state.links ?? []).map((r) => ({ ...r }));
   const cur = state.settings ?? {};
-  const key = JSON.stringify([cur, linkRows.length, state.links]);
+  const key = JSON.stringify([cur, linkRows.length, linkOrder, state.links]);
   if (key === shownSettings) return;
   shownSettings = key;
   const links = `<div class="row"><span class="label">${esc(L.links)}</span><div class="links">` +
-    linkRows.map((r, i) => `<div class="lr"><input data-link="${i}" data-part="pattern" value="${esc(r.pattern)}" placeholder="${esc(L.linkPattern)}" spellcheck="false"><input data-link="${i}" data-part="url" value="${esc(r.url)}" placeholder="${esc(L.linkUrl)}" spellcheck="false"><button class="icon" data-link-del="${i}" title="${esc(L.linkDel)}" aria-label="${esc(L.linkDel)}">${ICON.cancel}</button></div>`).join("") +
+    linkRows.map((r, i) => `<div class="lr"><input data-link="${i}" data-part="pattern" value="${esc(r.pattern)}" placeholder="${esc(L.linkPattern)}" spellcheck="false"><input data-link="${i}" data-part="url" value="${esc(r.url)}" placeholder="${esc(L.linkUrl)}" spellcheck="false">${i > 0 ? iconBtn(`data-link-move="${i}" data-by="-1"`, ICON.up, L.linkUp) : `<span class="icon"></span>`}${i < linkRows.length - 1 ? iconBtn(`data-link-move="${i}" data-by="1"`, ICON.down, L.linkDown) : `<span class="icon"></span>`}<button class="icon" data-link-del="${i}" title="${esc(L.linkDel)}" aria-label="${esc(L.linkDel)}">${ICON.cancel}</button></div>`).join("") +
     `<div class="lr">${iconBtn("data-link-add", ICON.plus, L.linkAdd)}<span class="hint">${esc(L.linkHint)}</span></div></div></div>`;
   el.innerHTML = Object.entries(L.settings)
     // 間の長さは、間があいたら送るときだけ
@@ -1088,35 +1149,54 @@ function saveLinks() {
   post("/api/links", { rules: ok }).then((r) => { $("#note").textContent = r ? "" : L.linkBad(""); });
 }
 
-// タイトルの横の利用枠：使った割合。8 割を超えたら目立たせ、止められていたら赤
-// MCP：一覧のセッションの、いちばん新しいつながりをサーバーごとにまとめて、見出しにプラグ一つで出す
-// どれかのセッションでつながっていなければ、そのサーバーはつながっていないとし、そのセッションの記号を添える
+// MCP：一覧のセッションのつながりを、サーバーごとにいちばん新しく読んだもので決め、見出しにプラグ一つで出す
+// （古いセッション一つがつながっていないだけで赤くしない）。読んだ時刻を添え、新しいものと違うセッションは下に一行ずつ出す
 let mcpOpen = false; // プラグを押して吹き出しを開いたままにしている（画面の中だけ）
+// 読んでからの時間（分・時間・日）
+const agoOf = (at) => {
+  const m = Math.max(0, Math.round((Date.now() - Date.parse(at)) / 60000));
+  return m < 1 ? L.agoNow : m < 60 ? L.agoMin(m) : m < 1440 ? L.agoHour(Math.round(m / 60)) : L.agoDay(Math.round(m / 1440));
+};
 function renderMcp() {
   const el = $("#mcp"), rank = { failed: 0, "needs-auth": 1, later: 2, pending: 2, connected: 3, disabled: 4 };
   const by = new Map();
   for (const x of state.sessions.filter((y) => !y.hidden && y.mcp?.length)) for (const m of x.mcp) {
-    const e = by.get(m.name) ?? { name: m.name, status: "connected", syms: [], uses: 0, error: null };
-    if ((rank[m.status] ?? 2) < (rank[e.status] ?? 2)) e.status = m.status;
-    if (m.error) e.error = m.error;
-    if (m.status !== "connected" && m.status !== "disabled") e.syms.push(x.sym);
+    const e = by.get(m.name) ?? { name: m.name, seen: [], uses: 0 };
+    e.seen.push({ sym: x.sym, status: m.status, error: m.error ?? null, at: x.mcpAt ?? "" });
     e.uses += mcpUses(x, m.name);
     by.set(m.name, e);
+  }
+  for (const e of by.values()) {
+    e.seen.sort((a, b) => (b.at > a.at ? 1 : b.at < a.at ? -1 : 0));
+    Object.assign(e, { status: e.seen[0].status, error: e.seen[0].error, at: e.seen[0].at, syms: [e.seen[0].sym] });
+    // いちばん新しいものと同じ状態のセッションは記号だけ並べ、違うものは下に一行ずつ
+    e.other = e.seen.slice(1).filter((o) => o.status !== e.status || (e.syms.push(o.sym), false));
   }
   const all = [...by.values()].sort((a, b) => (rank[a.status] ?? 2) - (rank[b.status] ?? 2) || a.name.localeCompare(b.name));
   el.hidden = !all.length;
   if (el.hidden) return;
-  const bad = all.filter((m) => m.status !== "connected" && m.status !== "disabled");
+  const isBad = (st) => st !== "connected" && st !== "disabled";
+  const bad = all.filter((m) => isBad(m.status));
   el.className = (bad.some((m) => m.status === "failed") ? "failed" : bad.length ? "warn" : "") + (mcpOpen ? " open" : "");
   // つながっていないものには、つなぎ直すボタンを付ける（つないでいるところ・切ってあるものは除く）。理由があれば下に添える
-  const canRe = (m) => !["connected", "pending", "disabled"].includes(m.status);
-  const rows = all.map((m) => `<div class="${esc(m.status)}">${ICON.plug}<b>${esc(m.name)}</b><span class="sub">${esc(L.mcpState[m.status] ?? m.status)}${m.syms.length ? esc(L.mcpSyms(m.syms)) : ""}${m.uses ? ` · ${esc(L.mcpUsed(m.uses))}` : ""}</span>` +
+  const canRe = (m) => [m, ...m.other].some((o) => !["connected", "pending", "disabled"].includes(o.status));
+  const when = (at) => (at ? ` · ${esc(agoOf(at))}` : "");
+  const rows = all.map((m) => `<div class="${esc(m.status)}">${ICON.plug}<b>${esc(m.name)}</b><span class="sub">${esc(L.mcpState[m.status] ?? m.status)}${esc(L.mcpSyms(m.syms))}${when(m.at)}${m.uses ? ` · ${esc(L.mcpUsed(m.uses))}` : ""}</span>` +
     (canRe(m) ? iconBtn(`data-mcp-re="${esc(m.name)}"`, ICON.reconnect, L.mcpRe(m.name)) : "") + `</div>` +
-    (m.status === "needs-auth" ? `<div class="err">${esc(L.mcpAuth)}</div>` : m.status === "failed" && m.error ? `<div class="err">${esc(m.error)}</div>` : ""));
+    (m.status === "needs-auth" ? `<div class="err">${esc(L.mcpAuth)}</div>` : m.status === "failed" && m.error ? `<div class="err">${esc(m.error)}</div>` : "") +
+    m.other.map((o) => `<div class="one ${esc(o.status)}" title="${esc(o.error ?? "")}">${ICON.plug}<span class="sub">${esc(o.sym)} ${esc(L.mcpState[o.status] ?? o.status)}${when(o.at)}</span></div>`).join(""));
   el.setAttribute("aria-label", bad.length ? L.mcpBad(bad.length) : L.mcpHead);
   el.innerHTML = `${ICON.plug}${bad.length ? `<b>${bad.length}</b>` : ""}<span class="tip"><span class="sub">${esc(L.mcpHead)}</span>${rows.join("")}</span>`;
 }
+// 一覧を開いたら、起きているセッションに今のつながりを聞き直す（続けて載せても 15 秒に一度まで）
+let mcpAsked = 0;
+const mcpRefresh = () => {
+  if (Date.now() - mcpAsked < 15000) return;
+  mcpAsked = Date.now();
+  post("/api/mcp/refresh");
+};
 
+// タイトルの横の利用枠：使った割合。8 割を超えたら目立たせ、止められていたら赤
 function renderQuota() {
   const el = $("#quota"), q = state.quota;
   el.hidden = !q || (q.five == null && q.week == null);
@@ -1402,7 +1482,7 @@ document.addEventListener("click", (e) => {
   // カードの中のボタンは、カードを開くより先に見る
   if (t("[data-mcp-re]")) return void post("/api/mcp/reconnect", { name: t("[data-mcp-re]").dataset.mcpRe });
   // プラグを押すと、吹き出しを開いたままにする（もう一度押すか、ほかを押すと閉じる）
-  if (t("#mcp")) { mcpOpen = !mcpOpen; return renderMcp(); }
+  if (t("#mcp")) { mcpOpen = !mcpOpen; if (mcpOpen) mcpRefresh(); return renderMcp(); }
   if (mcpOpen) { mcpOpen = false; renderMcp(); }
   if (t("[data-stop-quit]")) { stopping = null; return render(); }
   // 止める：裏でサブエージェントなどが動いていれば、止めずに名前が返る。その場で見せて、もう一度押したら止める（ダイアログは出さない）
@@ -1415,6 +1495,15 @@ document.addEventListener("click", (e) => {
   }
   if (t("[data-kanswer]")) { const b = t("[data-kanswer]"); return void post("/api/kanswer", { say: Number(b.dataset.kanswer), answer: b.dataset.answer }); }
   if (t("[data-link-add]")) { linkRows.push({ pattern: "", url: "" }); return renderSettings(); }
+  // 決まりは上から当てるので、並べ替えて効く順を変える（書きかけも一緒に動かす）
+  if (t("[data-link-move]")) {
+    const b = t("[data-link-move]"), i = Number(b.dataset.linkMove), j = i + Number(b.dataset.by);
+    if (j < 0 || j >= linkRows.length) return;
+    [linkRows[i], linkRows[j]] = [linkRows[j], linkRows[i]];
+    linkOrder++;
+    renderSettings();
+    return saveLinks();
+  }
   if (t("[data-link-del]")) { linkRows.splice(Number(t("[data-link-del]").dataset.linkDel), 1); renderSettings(); return saveLinks(); }
   // AI の返事を、描く前のマークダウンのままコピーする
   if (t("[data-copy-flow]")) {
@@ -1672,6 +1761,8 @@ const input = {
 
 // 残り時間は載せたときに数え直す
 $("#quota").addEventListener("mouseenter", renderQuota);
+// MCP の一覧を載せて開いたら、つながりを読み直す（読んでからの時間も数え直す）
+$("#mcp").addEventListener("mouseenter", () => { mcpRefresh(); renderMcp(); });
 $("[data-gear]").title = L.gear;
 $("[data-gear]").setAttribute("aria-label", L.gear);
 $("[data-reset]").title = L.resetTitle;

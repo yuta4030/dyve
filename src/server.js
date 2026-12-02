@@ -219,6 +219,11 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const r = sessions.mcpReconnect(String(b.name ?? ""));
         return json(r.ok ? 200 : 409, r);
       }
+      // MCP のつながりを読み直す（人が一覧を開いたとき。起きているセッションに聞く）
+      if (route === "POST /api/mcp/refresh") {
+        if (!sessions) return json(409, { ok: false, message: "セッションがない" });
+        return json(200, { ok: true, live: sessions.mcpRefresh() });
+      }
       // 係の問いに答える（answer が空ならおまかせ）。係が答えを添えて読み直す
       if (route === "POST /api/kanswer") {
         const b = await readJson(req);

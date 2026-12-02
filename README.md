@@ -10,7 +10,7 @@ Node 20 以上と、入れてログインした [Claude Code](https://docs.claud
 npm i -g github:yuta4030/dyve#v0.23.0     # 版はタグで固定する
 ```
 
-入れずに試すだけなら `npx github:yuta4030/dyve#v0.23.0 serve`。
+入れずに試すだけなら `npx github:yuta4030/dyve#v0.23.0 serve`。入っている版は `dyve --version`（`-v`）で出る。
 
 ## 立てる
 
