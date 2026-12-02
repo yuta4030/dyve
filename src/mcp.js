@@ -67,6 +67,7 @@ export const TOOLS = [
         items: {
           type: "array",
           maxItems: 20,
+          description: "項目の配列（JSON の文字列にせず、配列のまま渡す）。空なら計画を空にする",
           items: {
             type: "object",
             properties: {
@@ -111,8 +112,14 @@ export function questionsOf(args) {
 }
 
 const STATUSES = ["plan", "doing", "done"];
+// 項目の並びを取り出す。配列を JSON にした文字列で渡されることがあるので、そのときは読んでみる。読めなければ null
+export function itemsOf(args) {
+  let v = args?.items;
+  if (typeof v === "string") { try { v = JSON.parse(v); } catch { return null; } }
+  return Array.isArray(v) ? v : null;
+}
 export function planOf(args) {
-  const items = Array.isArray(args?.items) ? args.items : [];
+  const items = itemsOf(args) ?? [];
   return items.slice(0, 20).map((it) => ({
     text: clip(it?.text, 80),
     status: STATUSES.includes(it?.status) ? it.status : "plan",
@@ -120,6 +127,7 @@ export function planOf(args) {
     ...(Number.isInteger(it?.ask) && it.ask > 0 ? { ask: it.ask } : {}),
   })).filter((it) => it.text);
 }
+const PLAN_FORM = '形は {"items": [{"text": "何をするか", "status": "plan|doing|done"}]}。items は文字列にせず、配列のまま渡して呼び直して';
 
 // JSON-RPC の一通に答える（道具の口に共通のところ）。call(name, args, ok) が道具を動かす（知らない道具なら null）
 function rpc(m, tools, call) {
@@ -159,8 +167,20 @@ export function answer(log, session, m) {
       return ok({ content: [{ type: "text", text: `${questions.length} 問を人の画面に出した。答えは人の次の発言で届く。plan で答えを待っている項目があれば、この並びの番号で書き直して` }] });
     }
     if (name === "plan") {
-      log.add("plan", { session, items: planOf(args) });
-      return ok({ content: [{ type: "text", text: "人の画面のカードと右に出した。見通しが変わったら、いつでも書き直して" }] });
+      // 読めなかったものを黙って空の計画にしない（セッションは出したと思って人に答えてしまう）。どう直せばよいかを返す
+      const raw = itemsOf(args);
+      if (!raw) return ok({ content: [{ type: "text", text: `計画が読めなかった（items が項目の配列でない）。人の画面には何も出していない。${PLAN_FORM}` }], isError: true });
+      const items = planOf({ items: raw });
+      if (raw.length && !items.length) return ok({ content: [{ type: "text", text: `計画の項目が一つも読めなかった（どの項目にも text がない）。人の画面には何も出していない。${PLAN_FORM}` }], isError: true });
+      log.add("plan", { session, items });
+      // 読み替えたことは、成功の返事に添える（次から直せるように）
+      const notes = [];
+      if (typeof args.items === "string") notes.push("items が文字列で届いたので、JSON として読んだ。次からは配列のまま渡して");
+      const odd = [...new Set(raw.map((it) => it?.status).filter((v) => v !== undefined && !STATUSES.includes(v)).map(String))];
+      if (odd.length) notes.push(`status の ${odd.map((v) => `「${v}」`).join("")} は使えないので plan（これから）として読んだ。status は plan・doing・done のどれか`);
+      const lost = raw.length - items.length;
+      if (lost > 0) notes.push(`${lost} 項目は読めなかった（text がない・20 項目を超えた）ので外した`);
+      return ok({ content: [{ type: "text", text: [items.length ? `人の画面のカードと右に ${items.length} 項目の計画を出した。見通しが変わったら、いつでも書き直して` : "人の画面の計画を空にした", ...notes].join("。") }] });
     }
     if (name === "done") {
       log.add("done", { session });

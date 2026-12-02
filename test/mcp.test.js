@@ -88,6 +88,31 @@ test("plan：計画の並びを記録に置く。長すぎるものや形の崩�
   assert.deepEqual(planOf({}), []);
 });
 
+test("plan：items が JSON の文字列なら読み、読めない・一つも残らないときは空にせずエラーで直し方を返す", () => {
+  const log = setup();
+  const text = (r) => r.result.content[0].text;
+  // 文字列にした配列は読む。enum にない status は読み替えたと添える
+  let r = call(log, "plan", { items: JSON.stringify([{ text: "調べる", status: "todo" }, { text: "書く", status: "doing" }]) });
+  assert.ok(!r.result.isError);
+  assert.deepEqual(log.state.sessions[0].plan, [{ text: "調べる", status: "plan" }, { text: "書く", status: "doing" }]);
+  assert.match(text(r), /2 項目/);
+  assert.match(text(r), /文字列/);
+  assert.match(text(r), /「todo」/);
+  // 読めない文字列・配列でないもの・項目が一つも読めないものは、記録せずにエラー
+  const seq = log.state.seq;
+  for (const items of ["[{", { a: 1 }, undefined, [{ status: "plan" }], [{ title: "見出しだけ" }]]) {
+    r = call(log, "plan", { items });
+    assert.equal(r.result.isError, true);
+    assert.match(text(r), /何も出していない/);
+    assert.match(text(r), /配列のまま/);
+  }
+  assert.equal(log.state.seq, seq);
+  // 空の配列は、計画を空にする
+  r = call(log, "plan", { items: [] });
+  assert.ok(!r.result.isError);
+  assert.deepEqual(log.state.sessions[0].plan, []);
+});
+
 test("前の版の木の記録は、計画の並びに直して読む", () => {
   const log = setup();
   log.add("tree", { session: 1, groups: [{ name: "契約", items: [{ done: true, name: "人数", value: "8 人", why: "会話で決めた" }, { done: false, name: "案", ask: 1 }] }] });

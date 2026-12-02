@@ -30,6 +30,7 @@ const USAGE = `使い方:
   --k2down DIR    決断ルール（k2down）の共有の場所。root に k2down の rules.json がない場所で、場所の名前を範囲にして使う
                   （root に rules.json がある場所は、渡さなくてもそれを使う）
   --k2down-cmd CMD  k2down のコマンド（既定：k2down）
+  -v, --version   入っている版を出す
   -h, --help      この使い方を出す`;
 
 function die(msg) {
@@ -57,10 +58,16 @@ try {
       k2down: { type: "string" },
       "k2down-cmd": { type: "string", default: "k2down" },
       help: { type: "boolean", short: "h", default: false },
+      version: { type: "boolean", short: "v", default: false },
     },
   });
 } catch (e) {
   die(`${e.message}\n${USAGE}`);
+}
+if (args.values.version) {
+  const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  process.stdout.write(`dyve ${pkg.version}\n`);
+  process.exit(0);
 }
 if (args.values.help) {
   process.stdout.write(USAGE + "\n");
@@ -133,6 +140,8 @@ server.listen(port, "127.0.0.1", () => {
   sessions.mcpUrl = (id) => `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/${id}`;
   kakariMcp = `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/kakari`;
   kakari.start();
+  // MCP のつながりは、起きているセッションに 1 分ごとに聞き直す（つながっていないものは、つなぎ直しも頼む）
+  sessions.watchMcp();
   // 届け先は決まったのに、空きを待っていてまだ渡せていなかった発言は、いま渡す
   for (const s of log.state.said) {
     const x = s.session != null && log.state.sessions.find((y) => y.id === s.session);
