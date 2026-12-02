@@ -230,6 +230,11 @@ test("設定は一覧の上に重ねる一枚：フォーカスは動かさず�
   assert.match(script, /data-mcp-login=/);
 });
 
+test("設定は、中身が同じなら描き直さず、描き直しても同じ面なら読んでいた位置を保つ", () => {
+  assert.match(script, /if \(html === shownPrefs\) return;/);
+  assert.match(script, /el\.querySelector\("\.pbody"\)\.scrollTop = top0;/);
+});
+
 test("リンクの決まりは上から当て、設定で並べ替えられる", () => {
   assert.match(script, /data-link-grip="\$\{i\}"/);
   assert.match(script, /linkRows\.splice\(to, 0, row\);/);
