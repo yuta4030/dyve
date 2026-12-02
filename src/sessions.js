@@ -12,7 +12,8 @@ import { rulesPart } from "./k2down.js";
 const PROMPT = fileURLToPath(new URL("../prompts/セッション.md", import.meta.url));
 // 答え終えてから、この間だれも話しかけなければ閉じる（ミリ秒）
 const IDLE = 10 * 60 * 1000;
-// MCP のつながり：変わらなくても、これより経っていれば読んだ時刻を置き直す。つなぎ直しを自分から頼むのは、同じものにこの間に一度まで
+// MCP のつながり：変わらなくても、これより経っていれば読んだ時刻を置き直す。
+// MCP_RETRY ごとに起きているセッションを読み直し、つなぎ直しを自分から頼むのは、同じものにこの間に一度まで
 const MCP_FRESH = 5 * 60 * 1000;
 const MCP_RETRY = 60 * 1000;
 
@@ -374,8 +375,9 @@ export class Sessions {
     });
   }
 
-  // 人が MCP の一覧を開いたとき：起きているセッションのつながりを読み直す。ログインが要る・つながらなかったものは、
+  // 起きているセッションのつながりを読み直す（MCP_RETRY ごとと、人が一覧を開いたとき）。ログインが要る・つながらなかったものは、
   // つなぎ直しも頼む（ターミナルの /mcp でログインし直したあとに、ボタンなしで追いつくように）。同じものは MCP_RETRY に一度まで
+  // どちらも Claude Code への制御の頼みで、モデルは通らない（利用枠を使わない）
   // 返すもの：読み直しを頼んだプロセスの数
   mcpRefresh() {
     let n = 0;
@@ -521,7 +523,16 @@ export class Sessions {
     return { ok: true };
   }
 
+  // MCP のつながりを MCP_RETRY ごとに読み直しはじめる（眠っているセッションは、起きたときに読む）
+  watchMcp() {
+    clearInterval(this.mcpTimer);
+    this.mcpTimer = setInterval(() => this.mcpRefresh(), MCP_RETRY);
+    this.mcpTimer.unref?.();
+    return this;
+  }
+
   stopAll() {
+    clearInterval(this.mcpTimer);
     this.pending.clear();
     for (const p of this.procs.values()) { p.quiet = true; p.h.kill(); }
   }

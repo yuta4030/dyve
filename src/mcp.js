@@ -118,12 +118,10 @@ export function itemsOf(args) {
   if (typeof v === "string") { try { v = JSON.parse(v); } catch { return null; } }
   return Array.isArray(v) ? v : null;
 }
-// 項目を整える。文だけの項目と、text の代わりの title も読む
-const textOf = (it) => (typeof it === "string" ? it : it?.text ?? it?.title);
 export function planOf(args) {
   const items = itemsOf(args) ?? [];
   return items.slice(0, 20).map((it) => ({
-    text: clip(textOf(it), 80),
+    text: clip(it?.text, 80),
     status: STATUSES.includes(it?.status) ? it.status : "plan",
     ...(it?.note ? { note: clip(it.note, 300) } : {}),
     ...(Number.isInteger(it?.ask) && it.ask > 0 ? { ask: it.ask } : {}),

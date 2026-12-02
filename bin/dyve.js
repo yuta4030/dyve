@@ -140,6 +140,8 @@ server.listen(port, "127.0.0.1", () => {
   sessions.mcpUrl = (id) => `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/${id}`;
   kakariMcp = `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/kakari`;
   kakari.start();
+  // MCP のつながりは、起きているセッションに 1 分ごとに聞き直す（つながっていないものは、つなぎ直しも頼む）
+  sessions.watchMcp();
   // 届け先は決まったのに、空きを待っていてまだ渡せていなかった発言は、いま渡す
   for (const s of log.state.said) {
     const x = s.session != null && log.state.sessions.find((y) => y.id === s.session);
