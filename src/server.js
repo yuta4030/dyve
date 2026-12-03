@@ -6,7 +6,8 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { shown } from "./state.js";
-import { quick, toKakari } from "./kakari.js";
+import { quick, toKakari, places } from "./kakari.js";
+import { ownFile, GLOSSARY } from "./user.js";
 import { answer as mcpAnswer, answerKakari } from "./mcp.js";
 import { saveImage, readImage } from "./images.js";
 
@@ -28,7 +29,7 @@ const BATCH = 50;
 // imageDir：貼った画像を置く場所
 // terminal：押したシェルを動かすターミナルの窓を開く関数（テストで差し替える）。runDir：そのための小さなスクリプトと出力を置く場所
 // mcpKey：セッションに貸す道具の口の鍵（/mcp/<鍵>/<セッション>）。なければその口は開けない
-export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), imageDir = path.join(os.tmpdir(), "dyve-images"), mcpKey = null, k2down = null }) {
+export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), imageDir = path.join(os.tmpdir(), "dyve-images"), mcpKey = null, k2down = null, roles = null, home = os.homedir() }) {
   const clients = new Set();
   // 記録に残さない知らせ（ターミナルで動いているシェルの出力）。画面の中だけで使う
   const emit = (event, data) => { const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of clients) res.write(chunk); };
@@ -114,11 +115,18 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         // 記号で別のセッションを呼んでいるときと、新しく起こす頼み・係への呼びかけ（「新規で」「係、」）は係に任せる。違っていたら人が付け替える
         const live = shown(log.state);
         const text = String(body.text ?? "");
-        if (to == null && peek != null && sessions && live.some((x) => x.id === peek) && !quick(text, live) && !toKakari(text)) to = peek;
+        if (to == null && peek != null && sessions && live.some((x) => x.id === peek) && !quick(text, live) && !toKakari(text, log.state.call)) to = peek;
         const record = log.add("say", { text: body.text, images: body.images, peek, ...(to ? { to } : {}) });
         if (to) sessions.send(to, record.seq);
         return json(200, { ok: true, record });
       }
+      // 係の呼び名を変える（空なら「係」に戻す）
+      if (route === "POST /api/call") {
+        const b = await readJson(req);
+        return json(200, { ok: true, record: log.add("call", { name: b.name }) });
+      }
+      // 役の面：役ごとのモデルと、効いている覚え（利用者の書き足し・CLAUDE.md・Claude Code のメモリ・k2down のルール）
+      if (route === "GET /api/roles") return json(200, rolesOf({ log, roles, k2down, home }));
       // リンクの決まりを置き換える
       if (route === "POST /api/links") {
         const b = await readJson(req);
@@ -461,4 +469,44 @@ function readJson(req, max = 1e6) {
       }
     });
   });
+}
+
+// あるファイルなら、その場所（なければ null）
+const fileAt = (p) => {
+  try {
+    return fs.statSync(p).isFile() ? p : null;
+  } catch {
+    return null;
+  }
+};
+// Claude Code がその場所のメモリを置くところ（~/.claude/projects/<場所の / などを - にしたもの>/memory）
+export const memoryDir = (home, room) => path.join(home, ".claude", "projects", path.resolve(room).replace(/[^A-Za-z0-9]/g, "-"), "memory");
+
+// 役の面に出すもの。roles：起動のオプションから（{ user, kakari: { model, hard, tools }, session: { model, effort } }）
+export function rolesOf({ log, roles, k2down = null, home = os.homedir() }) {
+  const user = roles?.user ?? null;
+  const call = log.state.call ?? "係";
+  const own = (name, alias) => (user ? fileAt(ownFile(user, name, alias)) : null);
+  const glossary = user ? fileAt(path.join(user, `${GLOSSARY}.md`)) : null;
+  const userClaude = fileAt(path.join(home, ".claude", "CLAUDE.md"));
+  const rooms = places(log.state).map((room) => {
+    const mem = memoryDir(home, room);
+    let notes = 0;
+    try { notes = fs.readdirSync(mem).filter((n) => n.endsWith(".md") && n !== "MEMORY.md").length; } catch {}
+    const k2 = k2down?.ruleList(room) ?? null;
+    return {
+      path: room,
+      claude: fileAt(path.join(room, "CLAUDE.md")) ?? fileAt(path.join(room, ".claude", "CLAUDE.md")),
+      local: fileAt(path.join(room, "CLAUDE.local.md")),
+      memory: fileAt(path.join(mem, "MEMORY.md")) ? { dir: mem, index: path.join(mem, "MEMORY.md"), notes } : null,
+      k2: k2 ? { dir: k2.dir, scope: k2.scope, rules: k2.rules, ...(k2.error ? { error: k2.error } : {}) } : null,
+    };
+  });
+  return {
+    call,
+    // 係の書き足しは <呼び名>.md、なければ前の名前の 係.md（どちらを読んでいるかを名前で出す）
+    kakari: { ...(roles?.kakari ?? {}), glossary, own: own(call, "係"), ownName: own(call, "係") ? path.basename(own(call, "係")) : `${call}.md`, userClaude },
+    session: { ...(roles?.session ?? {}), glossary, own: own("セッション"), userClaude },
+    rooms,
+  };
 }

@@ -44,6 +44,9 @@
 //   quota { five, fiveAt, week, weekAt, status } Claude の利用枠（使った割合 0〜1 と、戻る時刻の秒）。変わったときだけ
 //   links { rules }                        リンクの決まり（当てはまる言葉を押せるようにする）。まるごと置き換える
 //   set   { key, value }                   設定を変えた（SETTINGS にあるものだけ）
+//   call  { name }                         人が、係の呼び名を変えた（画面の言葉・係への指示・声の呼びかけに使う。前の名前「係」でも呼べる）
+//   k2    { session, act, rules, decision, proposal } セッションが k2down に記録した（act は apply・reject・propose。セッションが打ったコマンドから dyve が拾う）
+//                                          rules はルールの ID、proposal は出した提案の ID（propose のとき）。振り返りで、どのルールがどれだけ使われたかを見るため
 //   reset {}                               画面をまっさらにする（チャットを空にし、動いていないセッションを一覧から外す）。外したものは履歴に残る
 //   restore { era }                        履歴の区切り（era はそのリセットの seq）に戻る。いまの画面は履歴へ入る
 //   undo  {}                               直前のリセットを戻す（リセットのあと、まだ何も話していないときだけ）
@@ -84,12 +87,24 @@ export function linkRules(rules) {
 // history：リセットで外した区切り（古いほうから）。{ at, seq, since, chat, sessions（外したセッションの番号） }
 // 場所を既定にし、扱う場所の先頭に置く
 const ROOMS = 12;
+// 係の呼び名（既定）と、決め方：空白・記号を含まない 8 字まで。記号（A・B…）や「新規」「新しく」で始まる名前は、届け先の見分けとぶつかるので断る
+export const CALL = "係";
+export function callName(v) {
+  const n = String(v ?? "").normalize("NFKC").trim();
+  if (!n) return CALL;
+  if (n.length > 8 || /[\s、。,.:：!?！？「」()（）]/.test(n)) throw new Error("呼び名は空白や記号を含まない 8 字まで");
+  if (/^[A-Za-z]/.test(n) || /^(新規|新しく)/.test(n)) throw new Error("呼び名は英字や「新規」「新しく」で始められない");
+  return n;
+}
+// k2down の記録から拾うもの
+const K2ACTS = ["apply", "reject", "propose"];
+const K2KEEP = 1000;
 function useRoom(state, p) {
   state.room = p;
   state.rooms = [p, ...state.rooms.filter((q) => q !== p)].slice(0, ROOMS);
 }
 
-export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], undo: null, settings: defaults(), quota: null, links: [], room: null, rooms: [], history: [] });
+export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], undo: null, settings: defaults(), call: CALL, k2: [], quota: null, links: [], room: null, rooms: [], history: [] });
 
 // 一覧に出ているセッション
 export const shown = (state) => state.sessions.filter((x) => !x.hidden);
@@ -142,6 +157,10 @@ export const KINDS = {
     if (!Object.hasOwn(SETTINGS, b.key) || !SETTINGS[b.key].includes(b.value)) throw new Error(`変えられない設定：${b.key}=${b.value}`);
     return { key: b.key, value: b.value };
   },
+  call: (b) => ({ name: callName(b.name) }),
+  k2: (b) => ({ session: need(b.session, "セッション"), act: need(K2ACTS.includes(b.act) ? b.act : null, "k2down の記録の種類"),
+    rules: (Array.isArray(b.rules) ? b.rules : []).map(String).filter((id) => /^R(-[0-9a-z]{5}|\d{3,})$/.test(id)).slice(0, 20),
+    ...(b.decision ? { decision: String(b.decision).slice(0, 80) } : {}), ...(b.proposal && /^P-[0-9a-z]{5}$/.test(b.proposal) ? { proposal: String(b.proposal) } : {}) }),
   open: (b) => ({ session: need(b.session, "セッション"), name: String(b.name ?? "").trim() || "頼まれたこと", ...(b.room ? { room: String(b.room) } : {}), ...(b.temp ? { temp: true } : {}) }),
   name: (b) => ({ session: need(b.session, "セッション"), name: need(String(b.name ?? "").trim().slice(0, 30), "名前") }),
   mcp: (b) => ({ session: need(b.session, "セッション"), servers: (Array.isArray(b.servers) ? b.servers : []).slice(0, 40)
@@ -475,6 +494,12 @@ export function step(state, r) {
       break;
     case "links":
       state.links = r.rules;
+      break;
+    case "call":
+      state.call = r.name || CALL;
+      break;
+    case "k2":
+      state.k2 = [...state.k2, { session: r.session, act: r.act, rules: r.rules, ...(r.decision ? { decision: r.decision } : {}), ...(r.proposal ? { proposal: r.proposal } : {}), at: r.at }].slice(-K2KEEP);
       break;
     case "set":
       // 今はもうない値（前の版で選んだもの）は、既定に戻す
