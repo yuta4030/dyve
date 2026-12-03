@@ -290,3 +290,10 @@ test("カード：状態のアイコンはタイトルの左、計画の札は�
   assert.match(planChip({ plan: [{ text: "a", status: "done" }, { text: "b", status: "doing" }] }), /title="計画\nv a\n> b"/);
   delete globalThis.L; delete globalThis.ICON; delete globalThis.esc;
 });
+
+test("計画の「人がやる」項目の印は押せるボタン（iconBtn）。押すとカードを開かずに済みにする・戻す", () => {
+  assert.match(script, /if \(human && x && i != null && i >= 0\) return iconBtn\(`data-check="\$\{x\.id\}:\$\{i\}"`/);
+  // カードを開く（data-go）より先に拾う
+  assert.ok(script.indexOf('closest("[data-check]")') < script.indexOf('closest("[data-go]")'));
+  assert.match(script, /post\("\/api\/check", \{ session, index, text: it\.text, done: it\.status !== "done" \}\)/);
+});

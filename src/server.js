@@ -180,6 +180,15 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         if (!log.state.sessions.some((x) => x.id === b.session)) return json(404, { ok: false, message: "そのセッションはない" });
         return json(200, { ok: true, record: log.add(route === "POST /api/fold" ? "fold" : "low", { session: b.session, on: b.on }) });
       }
+      // 計画の「人がやる」項目を、人が押して済みにする・戻す。動いているセッションにはすぐ伝える
+      if (route === "POST /api/check") {
+        const b = await readJson(req);
+        const it = log.state.sessions.find((x) => x.id === b.session)?.plan?.[b.index];
+        if (!it || it.who !== "human" || it.text !== b.text) return json(409, { ok: false, message: "その項目はもうない（セッションが計画を書き直した）" });
+        const record = log.add("check", { session: b.session, index: b.index, text: b.text, done: b.done });
+        sessions?.checked?.(b.session);
+        return json(200, { ok: true, record });
+      }
       // 設定を変える（決まった名前と値だけ）
       if (route === "POST /api/set") {
         const b = await readJson(req);

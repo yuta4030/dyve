@@ -131,6 +131,16 @@ export function quotaOf(info) {
   return { five: pct(w.five_hour?.utilization), fiveAt: w.five_hour?.resetsAt ?? null, week: pct(w.seven_day?.utilization), weekAt: w.seven_day?.resetsAt ?? null, status: info?.status ?? "allowed" };
 }
 
+// 人が押した「人がやる」項目の知らせ（since より後のもの。なければ空）
+export function checkNote(x, since = 0) {
+  const fresh = (x.checks ?? []).filter((c) => c.seq > since);
+  if (!fresh.length) return "";
+  const last = new Map(fresh.map((c) => [c.text, c.done])); // 同じ項目を何度も押したら、最後のものだけ
+  const list = (done) => [...last].filter(([, d]) => d === done).map(([t]) => `「${clip(oneLine(t), 40)}」`).join("");
+  const parts = [list(true) && `${list(true)}を済みにした`, list(false) && `${list(false)}を済んでいないに戻した`].filter(Boolean).join("。");
+  return `［dyve：人が画面で、計画の「人がやる」項目を押した：${parts}。plan を書き直すときは、これに合わせる］`;
+}
+
 // ほかのセッションの一覧（一行）。一覧に出ているものだけ、新しいほうから 8 つ。最後の一行と、計画でやっている項目
 export function rosterOf(state, self) {
   const others = shown(state).filter((x) => x.id !== self).slice(-8).reverse();
@@ -225,6 +235,10 @@ export class Sessions {
     clearTimeout(p.timer);
     // 清書したものがあればそれを渡す
     const text = says.map((id) => withPointed(this.log.state, this.log.state.said.find((r) => r.id === id))).filter(Boolean).join("\n\n");
+    // 人が計画の「人がやる」項目を押したことを、まだ伝えていなければ添える（伝えたかは、このプロセスで覚えたものか、前のターンの始まり）
+    const told = Math.max(p.toldCheck ?? 0, x.turns?.at(-1)?.seq ?? 0);
+    const checked = checkNote(x, told);
+    if (checked) p.toldCheck = x.checks.at(-1).seq;
     p.busy = true;
     p.says.push(...says);
     p.sent.push(says);
@@ -246,7 +260,7 @@ export class Sessions {
       : `\n［dyve：k2down のルールが変わった。ここからは、起きたときに読んだものに代えて、次のルールを使う］\n\n${rulesPart(rules)}\n`;
     p.rules = rules;
     const temp = x.temp ? "\n［dyve：このセッションの名前は仮（発言の頭を切ったもの）。何の仕事かわかったら、dyve の name で短い名前を付ける］" : "";
-    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${asked}${temp}${renewed}${ruled}`;
+    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${asked}${checked ? `\n${checked}` : ""}${temp}${renewed}${ruled}`;
     // 貼った画像は、文のあとに画像として添える
     const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
     p.h.write(images.length
@@ -581,6 +595,17 @@ export class Sessions {
       p.h.write(`［dyve：人が、さっき届いた発言「${clip(oneLine(s?.fair ?? s?.text), 60)}」を${/^[A-Z]/.test(why) ? " " : ""}${why}。その頼みは進めない。そのために始めたことがあれば、そこでやめる。${back ? "そのあと出し直したり下げたりした質問は、dyve が元に戻した。" : ""}ほかの頼みや、裏で動いているサブエージェントは、そのまま続ける］`);
       return;
     }
+  }
+
+  // 人が計画の「人がやる」項目を押した。答えている途中なら、すぐに知らせる（計画を書き直すときに戻されないように）。止まっていれば次の発言に添える
+  checked(session) {
+    const x = this.log.state.sessions.find((y) => y.id === session);
+    const p = this.procs.get(session);
+    if (!x?.checks?.length || !p?.busy) return;
+    const note = checkNote(x, p.toldCheck ?? 0);
+    if (!note) return;
+    p.toldCheck = x.checks.at(-1).seq;
+    p.h.write(note);
   }
 
   // 取り消す：まだ答え終えていない発言だけ

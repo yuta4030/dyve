@@ -702,3 +702,29 @@ test("出力：書き換えの差分と道具の結果は outputs に置き、�
   // 記録には中身を書かない
   assert.ok(!JSON.stringify(log.state).includes("1 failed"));
 });
+
+test("人が計画の「人がやる」項目を押したら、答えている途中ならすぐ、止まっていれば次の発言の頭で伝える（一度だけ）", async () => {
+  const { log, sessions, say, procs, answer } = setup();
+  const a = sessions.open("権限");
+  say("権限の手順を", a);
+  log.add("plan", { session: a, items: [{ text: "ロールを作る", status: "plan", who: "human" }, { text: "ポリシーを付ける", status: "plan", who: "human" }] });
+  // 答えている途中：すぐ差し込む
+  log.add("check", { session: a, index: 0, text: "ロールを作る", done: true });
+  sessions.checked(a);
+  assert.equal(procs[0].writes.at(-1), "［dyve：人が画面で、計画の「人がやる」項目を押した：「ロールを作る」を済みにした。plan を書き直すときは、これに合わせる］");
+  await answer(0);
+  // 止まっているあいだ：次の発言の頭に添える。押し直したものは最後のものだけ
+  log.add("check", { session: a, index: 1, text: "ポリシーを付ける", done: true });
+  log.add("check", { session: a, index: 1, text: "ポリシーを付ける", done: false });
+  log.add("check", { session: a, index: 1, text: "ポリシーを付ける", done: true });
+  sessions.checked(a);
+  const n = procs[0].writes.length;
+  say("できた", a);
+  assert.equal(procs[0].writes.length, n + 1);
+  const head = procs[0].writes.at(-1);
+  assert.match(head, /\n［dyve：人が画面で、計画の「人がやる」項目を押した：「ポリシーを付ける」を済みにした。/);
+  assert.doesNotMatch(head, /ロールを作る/);
+  await answer(0);
+  say("ほかには", a);
+  assert.doesNotMatch(procs[0].writes.at(-1), /項目を押した/);
+});

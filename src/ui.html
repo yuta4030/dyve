@@ -243,6 +243,15 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .mk.s-doing.live svg { animation: blink 1.2s infinite; }
 .mk.s-wait { color: var(--mark); }
 .mk.who-human:not(.s-done) { color: var(--ink); }
+/* 人がやる項目の印は押せる（済みにする・戻す） */
+.mk.icon { width: auto; height: 1lh; padding: 0 2px; margin: 0 -2px; border-radius: 4px; cursor: pointer; }
+.mk.icon:hover { background: var(--soft); color: var(--wait); }
+/* 押して済みにした項目は、チェックが弾んで線が引かれ、少し置いて消える（次の一つが繰り上がる） */
+.steps .step.just { animation: justdone 2.6s ease-in forwards; }
+.steps .step.just > span:last-child { text-decoration: line-through; }
+.steps .step.just .mk svg { animation: pop .35s ease-out; }
+@keyframes justdone { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes pop { 0% { transform: scale(.4); } 70% { transform: scale(1.25); } 100% { transform: scale(1); } }
 .mk.s-done { color: var(--wait); }
 /* カードの計画：やっている項目と次の項目 */
 .steps { display: flex; flex-direction: column; gap: 2px; color: var(--sub); min-width: 0; }
@@ -556,6 +565,8 @@ const L = {
   askRef: (n) => `Q${n}`,
   plan: { plan: "これから", doing: "やっている", wait: "待っている", done: "済んだ" },
   planHuman: (st) => `人がやる・${st}`,
+  checkDo: "済んだら押す（人がやる項目）",
+  checkUndo: "押すと、済んでいないに戻す",
   planCount: "計画（済んだ項目 / 全部）",
   planMark: { done: "✓", doing: "▸", wait: "⌛", plan: "・" },
   best: "★ ",
@@ -1217,21 +1228,23 @@ function infoOf(x) {
 
 // 計画の項目の印（これから・やっている・済んだ）。名前は title
 // 計画の項目の印：これから（点線の丸）・やっている（点。動いているときだけ点滅）・待っている（砂時計）・済んだ（チェック）。人がやる項目は、済むまで人の形
-const markOf = (it, x) => {
+// 人がやる項目の印は押せる：済みにする・戻す（i は計画の中の番号）
+const markOf = (it, x, i = null) => {
   const st = it.status, human = it.who === "human";
   const icon = human && st !== "done" ? ICON.human : ICON.st[{ plan: "idle", doing: "run", wait: "hold", done: "done" }[st] ?? "idle"];
-  const title = human ? L.planHuman(L.plan[st] ?? st) : L.plan[st] ?? st;
-  return `<span class="mk s-${st}${human ? " who-human" : ""}${x?.status === "run" ? " live" : ""}" title="${esc(title)}">${icon}</span>`;
+  const cls = `mk s-${st}${human ? " who-human" : ""}${x?.status === "run" ? " live" : ""}`;
+  if (human && x && i != null && i >= 0) return iconBtn(`data-check="${x.id}:${i}"`, icon, st === "done" ? L.checkUndo : L.checkDo, cls);
+  return `<span class="${cls}" title="${esc(human ? L.planHuman(L.plan[st] ?? st) : L.plan[st] ?? st)}">${icon}</span>`;
 };
 
 // 右の計画：項目の並び。答えを待っている項目は下の質問とつながり、選んだ答えも仮に出す
 function planOf(x) {
   if (!x.plan?.length) return "";
   const a = x.asks ? answerOf(x) : null;
-  return `<div class="planlist"><ol>${x.plan.map((it) => {
+  return `<div class="planlist"><ol>${x.plan.map((it, i) => {
     const asked = it.status !== "done" && it.ask && x.asks?.questions[it.ask - 1];
     const pick = asked && a?.picked[it.ask - 1];
-    return `<li class="s-${it.status}">${markOf(it, x)}<div><div>${inline(it.text)}${pick ? ` <span class="pick">→ ${esc(pick)}</span>` : ""}${asked ? ` <button class="qref" data-qtab="${it.ask - 1}" data-session="${x.id}">${esc(L.askRef(it.ask))}</button>` : ""}</div>${it.note ? `<div class="note">${inline(it.note)}</div>` : ""}</div></li>`;
+    return `<li class="s-${it.status}">${markOf(it, x, i)}<div><div>${inline(it.text)}${pick ? ` <span class="pick">→ ${esc(pick)}</span>` : ""}${asked ? ` <button class="qref" data-qtab="${it.ask - 1}" data-session="${x.id}">${esc(L.askRef(it.ask))}</button>` : ""}</div>${it.note ? `<div class="note">${inline(it.note)}</div>` : ""}</div></li>`;
   }).join("")}</ol></div>`;
 }
 
@@ -1241,11 +1254,14 @@ function bodyOf(x, all = false) {
   const last = `<div class="last">${all ? excerptOf(x.last) : inline(headOf(x.last))}</div>`;
   if (x.status === "run") return stepsOf(x, all) || last;
   const p = x.plan ?? [];
-  const rest = [...p.filter((it) => it.status === "wait"), p.find((it) => it.who === "human" && it.status !== "done")].filter(Boolean);
-  return last + (rest.length ? `<div class="steps rest">${rest.map((it) => stepRow(it, x)).join("")}</div>` : "");
+  // 押して済みにしたばかりの項目は、少しのあいだ線を引いて残す（済んだ感じと、次の一つが繰り上がるのが見えるように）
+  const just = p.filter((it) => it.who === "human" && it.status === "done" && (x.checks ?? []).some((c) => c.done && c.text === it.text && Date.now() - Date.parse(c.at) < JUST));
+  const rest = [...p.filter((it) => it.status === "wait"), ...just, p.find((it) => it.who === "human" && it.status !== "done")].filter(Boolean);
+  return last + (rest.length ? `<div class="steps rest">${rest.map((it) => stepRow(it, x, just.includes(it) ? "just" : "")).join("")}</div>` : "");
 }
+const JUST = 2600;
 
-const stepRow = (it, x) => `<div class="step s-${it.status}${it.who === "human" ? " who-human" : ""}">${markOf(it, x)}<span>${esc(it.text)}${it.status === "wait" && it.note ? `<span class="note">${esc(it.note)}</span>` : ""}</span></div>`;
+const stepRow = (it, x, cls = "") => `<div class="step s-${it.status}${it.who === "human" ? " who-human" : ""}${cls ? ` ${cls}` : ""}">${markOf(it, x, x?.plan?.indexOf(it))}<span>${esc(it.text)}${it.status === "wait" && it.note ? `<span class="note">${esc(it.note)}</span>` : ""}</span></div>`;
 
 // カードの計画（まだ残っているときだけ）。小さいカードは、やっている項目と次の項目。
 // all（大きいカード・二枚分の質問のカード）は、済んだ項目からこれからの項目まで全部を並べ、やっているところが見えるように送る
@@ -1749,6 +1765,14 @@ document.addEventListener("click", (e) => {
   if (w && /^https?:/.test(w.href) && e.button === 0 && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) {
     e.preventDefault();
     return void openView(w.href);
+  }
+  // 計画の「人がやる」項目を押した：済みにする・戻す（カードを開かない）。済みにしたら、線を引いた項目が消えるころに描き直す
+  const ck = e.target.closest("[data-check]");
+  if (ck) {
+    const [session, index] = ck.dataset.check.split(":").map(Number);
+    const it = ses(session)?.plan?.[index];
+    if (it) post("/api/check", { session, index, text: it.text, done: it.status !== "done" }).then(() => setTimeout(renderCards, JUST + 50));
+    return;
   }
   // 手元のファイルの場所は、ブラウザでは開けないので dyve に開いてもらう
   const f = e.target.closest("a[data-open]");

@@ -30,6 +30,7 @@
 //   plan  { session, items }               セッションが dyve の道具（plan）で書いた、計画・やっている・済んだの並び（{ text, status, note, ask }。status は plan・doing・done）
 //   tree  { session, groups }              前の版の、決まったこと・まだのことの木。読むときに plan に直す（決まったもの→済んだ、まだのもの→計画）
 //   done  { session }                      セッションが dyve の道具（done）で、頼まれたことを終えたと言った。そのターンが終わると「終了」
+//   check { session, index, text, done }  人が、計画の「人がやる」項目を押して済みにした（done が false なら戻した）。セッションには次に伝える
 //   open  { session, name, room, temp }    新しいセッション（room はそのセッションが起きる場所。temp は名前が仮：発言の頭から付けた）
 //   room  { path }                         人が、既定の場所を変えた（扱う場所にも足す）
 //   turn  { session, says }                セッションに発言を渡した（答えている途中なら差し込み）。says が空なら、差し込まれた発言でまた動きだした
@@ -173,6 +174,8 @@ export const KINDS = {
   plan: (b) => ({ session: need(b.session, "セッション"), items: Array.isArray(b.items) ? b.items : [] }),
   tree: (b) => ({ session: need(b.session, "セッション"), groups: Array.isArray(b.groups) ? b.groups : [] }),
   done: (b) => ({ session: need(b.session, "セッション") }),
+  // 人が、計画の「人がやる」項目を済みにした（done が false なら戻した）
+  check: (b) => ({ session: need(b.session, "セッション"), index: need(Number.isInteger(b.index) && b.index >= 0 ? b.index : null, "項目"), text: String(b.text ?? ""), done: !!b.done }),
   reset: () => ({}),
   restore: (b) => ({ era: need(b.era, "区切り") }),
   undo: () => ({}),
@@ -332,6 +335,16 @@ export function step(state, r) {
     case "done": {
       const x = ses(r.session);
       if (x) x.finished = true;
+      break;
+    }
+    case "check": {
+      // 人が押したときの計画の項目と同じものだけ（セッションが書き直していたら触らない）
+      const x = ses(r.session), it = x?.plan?.[r.index];
+      if (!it || it.who !== "human" || it.text !== r.text) break;
+      x.plan = x.plan.map((y, i) => (i === r.index ? { ...y, status: r.done ? "done" : "plan" } : y));
+      if (x.plans?.length) x.plans.at(-1).items = x.plan;
+      // セッションに伝えるまで残す（次の発言の頭か、動いていればすぐに）
+      (x.checks ??= []).push({ seq: r.seq, at: r.at, text: r.text, done: r.done });
       break;
     }
     case "plan":

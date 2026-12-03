@@ -109,6 +109,26 @@ test("覗いているあいだの発言は、係を通さず覗いている先�
   server.closeAll();
 });
 
+test("計画の「人がやる」項目を押すと済みになり、セッションに伝える。押したあとにセッションが書き直していたら断る", async () => {
+  const log = new Log(), told = [];
+  log.add("open", { session: 1, name: "権限" });
+  log.add("plan", { session: 1, items: [{ text: "書く", status: "done" }, { text: "ロールを作る", status: "plan", who: "human" }] });
+  const server = createServer({ log, sessions: { send: () => {}, checked: (s) => told.push(s) } });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const check = (b) => fetch(`http://127.0.0.1:${server.address().port}/api/check`, { method: "POST", body: JSON.stringify(b) });
+  assert.equal((await check({ session: 1, index: 1, text: "ロールを作る", done: true })).status, 200);
+  assert.equal(log.state.sessions[0].plan[1].status, "done");
+  assert.equal(log.state.sessions[0].plans.at(-1).items[1].status, "done");
+  assert.deepEqual(told, [1]);
+  // 戻す
+  await check({ session: 1, index: 1, text: "ロールを作る", done: false });
+  assert.equal(log.state.sessions[0].plan[1].status, "plan");
+  // 人がやる項目でない・書き直されて文が違う
+  assert.equal((await check({ session: 1, index: 0, text: "書く", done: true })).status, 409);
+  assert.equal((await check({ session: 1, index: 1, text: "別の項目", done: true })).status, 409);
+  server.closeAll();
+});
+
 // ターミナルの窓のふり：開くものをそのまま bash で動かす（本物の script で包んだまま）
 const fakeTerminal = (file) => { spawn("/bin/bash", [file], { stdio: "ignore" }); };
 const fakeSessions = () => { const sent = []; return { sent, send: (id, seq) => sent.push([id, seq]) }; };
