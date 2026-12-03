@@ -125,6 +125,16 @@ export function claudeMissing(cmd, run = spawnSync) {
   return `Claude Code（${cmd}）が動きません${r.error ? `（${r.error.code || r.error.message}）` : ""}。入れてログインしてから立て直してください：https://docs.claude.com/en/docs/claude-code/setup`;
 }
 
+// トークンの数え方：入力・出力・キャッシュから読んだ・キャッシュに書いた
+const TOK = ["in", "out", "cr", "cw"];
+const USAGE = { in: "inputTokens", out: "outputTokens", cr: "cacheReadInputTokens", cw: "cacheCreationInputTokens" };
+// modelUsage（モデルごと）を足し合わせる。数が一つもなければ null
+export function sumUsage(usage) {
+  const ms = Object.values(usage ?? {}).filter((m) => m && TOK.some((k) => Number.isFinite(m[USAGE[k]])));
+  if (!ms.length) return null;
+  return Object.fromEntries(TOK.map((k) => [k, ms.reduce((n, m) => n + (Number.isFinite(m[USAGE[k]]) ? m[USAGE[k]] : 0), 0)]));
+}
+
 // rate_limit_event の中身から、記録に置く利用枠（使った割合は 1% 刻みにまるめる）
 export function quotaOf(info) {
   const w = info?.unifiedWindows ?? {};
@@ -274,7 +284,7 @@ export class Sessions {
     const x = this.log.state.sessions.find((y) => y.id === session);
     // live：裏で動いているもの（サブエージェント・裏のシェルなど）。鍵は道具の呼び出しの ID か、タスクの ID
     // used・window：いまのコンテキストの大きさと窓（トークン）。stopping：interrupt を頼んで、ターンの終わりを待っている
-    const p = { busy: false, says: [], sent: [], stopped: false, stopping: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map(), ctrl: new Map(), used: null, window: x.ctx?.window ?? null };
+    const p = { busy: false, says: [], sent: [], stopped: false, stopping: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map(), ctrl: new Map(), used: null, window: x.ctx?.window ?? null, resumed: !!x.claude, cum: null };
     const sync = () => {
       const now = [...p.live.values()], keys = [...p.live.keys()].map((k) => (this.taskOf(p, k) ? k : null));
       const y = this.log.state.sessions.find((z) => z.id === session), was = y?.agents ?? [], wasKeys = y?.agentKeys ?? [];
@@ -402,6 +412,7 @@ export class Sessions {
         const win = Math.max(0, ...Object.values(ev.modelUsage ?? {}).map((m) => m?.contextWindow).filter(Number.isFinite));
         if (win) p.window = win;
         ctx(true);
+        const tok = this.tokens(p, session, ev.modelUsage);
         p.busy = false;
         p.says = [];
         p.compacting = false;
@@ -412,8 +423,8 @@ export class Sessions {
           this.log.add("end", { session, claude: p.claude, stopped: true, mark: p.mark, kept: [...p.live.values()] });
         }
         else this.log.add("end", ev.is_error
-          ? { session, claude: p.claude, error: oneLine(ev.result || ev.subtype || "失敗した") }
-          : { session, claude: p.claude, result: String(ev.result ?? "").trim(), mark: p.mark });
+          ? { session, claude: p.claude, error: oneLine(ev.result || ev.subtype || "失敗した"), ...tok }
+          : { session, claude: p.claude, result: String(ev.result ?? "").trim(), mark: p.mark, ...tok });
         this.rest(session, p);
         this.pump();
       }
@@ -441,6 +452,19 @@ export class Sessions {
       this.pump();
     });
     return p;
+  }
+
+  // このターンに使ったトークン（振り返りに出す）。modelUsage は、プロセスが起きてからの累計（サブエージェントも込み）なので、前のターンとの差を置く。
+  // --resume で起きると、前のプロセスの累計から数え始めることがある（その会話が場所で最後に閉じたものなら）。
+  // 起きて最初のターンは、前のプロセスの終わりの累計（cum）以上なら、そこから数え始めたとみなす
+  tokens(p, session, usage) {
+    const cum = sumUsage(usage);
+    if (!cum) return {};
+    const x = this.log.state.sessions.find((y) => y.id === session);
+    const prev = p.resumed && x?.cum && TOK.every((k) => cum[k] >= x.cum[k]) ? x.cum : null;
+    const base = p.cum ?? prev ?? Object.fromEntries(TOK.map((k) => [k, 0]));
+    p.cum = cum;
+    return { tok: Object.fromEntries(TOK.map((k) => [k, Math.max(0, cum[k] - base[k])])), cum };
   }
 
   // 答え終えたら、しばらく待って閉じる（次に話しかけられたら起こし直す）

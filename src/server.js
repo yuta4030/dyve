@@ -10,6 +10,7 @@ import { quick, toKakari, places } from "./kakari.js";
 import { ownFile, GLOSSARY } from "./user.js";
 import { answer as mcpAnswer, answerKakari } from "./mcp.js";
 import { saveImage, readImage } from "./images.js";
+import { review } from "./review.js";
 
 const UI = new URL("./ui.html", import.meta.url);
 // 画面は一枚。外のものを読まず、ほかのページに埋め込ませない
@@ -61,6 +62,8 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         return res.end(fs.readFileSync(UI));
       }
       if (route === "GET /api/state") return json(200, log.state);
+      // 振り返り：いまのボードと、履歴の一枚ずつ（履歴を開いたときに読む）
+      if (route === "GET /api/review") return json(200, review(log.records(), log.state));
       // 貼った画像を置く（画面から貼ったときだけ）。名前を返し、発言にはその名前を添える
       if (route === "POST /api/image") {
         if (!origin) return json(403, { ok: false, message: "画面から貼ったときだけ" });

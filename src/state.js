@@ -38,9 +38,11 @@
 //   step  { session, what, text, sub, id, diff, key, talk } ターンの中の出来事（what は text・tool・think。sub はサブエージェントの中のとき、その名前）
 //                                          id は道具の呼び出しの ID（結果を outputs から引く）。diff は書き換えの差分を outputs に置いたもの
 //                                          key は、中身を outputs に置いた考え・サブエージェントの文の鍵。talk はサブエージェントの文
-//   end   { session, claude, result, error, stopped, mark, lost, kept } ターンが終わった（stopped は人が止めた。mark はそのターンの最後の答えの ID。
+//   end   { session, claude, result, error, stopped, mark, lost, kept, tok, cum } ターンが終わった（stopped は人が止めた。mark はそのターンの最後の答えの ID。
 //                                          lost は、止めたときにいっしょに止まった裏のもの（サブエージェントなど）の名前。
-//                                          kept は、ターンだけを止めて、裏で動いたままのものの名前）
+//                                          kept は、ターンだけを止めて、裏で動いたままのものの名前。
+//                                          tok は、このターンに使ったトークン { in, out, cr, cw }（入力・出力・キャッシュから読んだ・書いた。サブエージェントも込み）。
+//                                          cum は、そのプロセスが起きてからの累計（次に --resume で起きたとき、どこから数え始めたかを見分ける））
 //   quota { five, fiveAt, week, weekAt, status } Claude の利用枠（使った割合 0〜1 と、戻る時刻の秒）。変わったときだけ
 //   links { rules }                        リンクの決まり（当てはまる言葉を押せるようにする）。まるごと置き換える
 //   set   { key, value }                   設定を変えた（SETTINGS にあるものだけ）
@@ -130,6 +132,9 @@ const fromTree = (groups) => (Array.isArray(groups) ? groups : []).flatMap((g) =
   text: [it.name, it.value].filter(Boolean).join("："), status: it.done ? "done" : "plan", ...(it.why ? { note: it.why } : {}), ...(it.ask ? { ask: it.ask } : {}),
 })));
 
+// トークンの数（入力・出力・キャッシュから読んだ・キャッシュに書いた）。数でなければ null
+const tokens = (t) => (t && ["in", "out", "cr", "cw"].every((k) => Number.isFinite(t[k])) ? { in: t.in, out: t.out, cr: t.cr, cw: t.cw } : null);
+
 const need = (v, what) => {
   if (v == null || v === "") throw new Error(`${what}がない`);
   return v;
@@ -181,7 +186,8 @@ export const KINDS = {
   step: (b) => ({ session: need(b.session, "セッション"), what: ["tool", "think"].includes(b.what) ? b.what : "text", text: String(b.text ?? ""), ...(b.sub ? { sub: String(b.sub) } : {}),
     ...(b.id ? { id: String(b.id) } : {}), ...(b.diff ? { diff: true } : {}), ...(b.key ? { key: String(b.key) } : {}), ...(b.talk ? { talk: true } : {}) }),
   end: (b) => ({ session: need(b.session, "セッション"), claude: b.claude ?? null, result: b.result ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.stopped ? { stopped: true } : {}), ...(b.mark ? { mark: String(b.mark) } : {}),
-    ...(Array.isArray(b.lost) && b.lost.length ? { lost: b.lost.map(String) } : {}), ...(Array.isArray(b.kept) && b.kept.length ? { kept: b.kept.map(String) } : {}) }),
+    ...(Array.isArray(b.lost) && b.lost.length ? { lost: b.lost.map(String) } : {}), ...(Array.isArray(b.kept) && b.kept.length ? { kept: b.kept.map(String) } : {}),
+    ...(tokens(b.tok) ? { tok: tokens(b.tok) } : {}), ...(tokens(b.cum) ? { cum: tokens(b.cum) } : {}) }),
   rewind: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), ...(b.files ? { files: true } : {}) }),
   prompt: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), uuid: String(need(b.uuid, "ID")) }),
   cancel: (b) => ({ say: need(b.say, "発言") }),
@@ -437,6 +443,7 @@ export function step(state, r) {
       const x = ses(r.session);
       if (!x) break;
       if (r.claude) x.claude = r.claude;
+      if (r.cum) x.cum = r.cum;
       if (r.mark && x.turns?.length) x.turns.at(-1).mark = r.mark;
       // 答え終えた発言（ほかへ付け替えたものは除く）。人が止めたときは、待たせていた発言も渡さないので同じく終える
       for (const s of state.said) if (s.session === x.id && ((x.turn ?? []).includes(s.id) || r.stopped)) s.done = true;
