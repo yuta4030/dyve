@@ -148,15 +148,36 @@ test("道具の一行", () => {
   assert.equal(toolLine("Task", {}), "Task");
 });
 
-test("止める：答えている途中を止め、空きを待っていた発言も渡さない。チャットには返さない。続きを話せば起き直す", async () => {
+test("止める：答えている途中はターンだけを止める（interrupt）。プロセスは残し、止まるまで次の発言は待たせる。チャットには返さない", async () => {
   const { log, sessions, say, procs, tick } = setup();
   const id = sessions.open("料金");
   say("料金を調べて", id);
   assert.ok(sessions.stop(id).ok);
+  assert.deepEqual(procs[0].controls.at(-1).request, { subtype: "interrupt" });
+  assert.ok(!procs[0].killed);
+  // 止まるまでに届いた発言は、止めたターンに混ぜずに待たせる
+  say("やっぱり続けて", id);
+  assert.equal(procs[0].writes.length, 1);
+  procs[0].emit({ type: "result", subtype: "error_during_execution", is_error: true, session_id: "c0" });
+  await tick();
+  const x = log.state.sessions[0];
+  assert.equal(x.flow.findLast((f) => f.who === "note").text, "止めた");
+  assert.equal(log.state.chat.filter((c) => c.reply).length, 0);
+  // 止まったら、待たせていた発言を同じプロセスに渡す（起こし直さない）
+  assert.equal(procs.length, 1);
+  assert.equal(body(procs[0].writes.at(-1)), "やっぱり続けて");
+  assert.equal(log.state.sessions[0].status, "run");
+});
+
+test("止める：止めている途中にもう一度押したら、プロセスごと止める。続きを話せば起き直す", async () => {
+  const { log, sessions, say, procs, tick } = setup();
+  const id = sessions.open("料金");
+  say("料金を調べて", id);
+  assert.ok(sessions.stop(id).ok);
+  assert.ok(sessions.stop(id).ok);
   await tick();
   assert.ok(procs[0].killed);
   assert.equal(log.state.sessions[0].status, "stop");
-  assert.equal(log.state.chat.filter((c) => c.reply).length, 0);
   say("やっぱり続けて", id);
   assert.equal(procs.length, 2);
 });
@@ -247,15 +268,41 @@ test("裏で動いているサブエージェント：始まりと終わりを�
   // 本体のターンが終わっても、裏で動いているあいだは閉じない。止めるには確かめが要る
   p.emit({ type: "result", is_error: false, result: "待っている" });
   assert.equal(log.state.sessions[0].status, "wait");
-  assert.deepEqual(sessions.stop(id), { ok: false, agents: ["料金を調べる"] });
+  // 一つずつ止められるもの（Claude Code のタスク）は、その鍵も返す
+  assert.deepEqual(sessions.stop(id), { ok: false, agents: ["料金を調べる"], keys: ["a1"] });
+  assert.deepEqual(log.state.sessions[0].agentKeys, ["a1"]);
   assert.ok(!p.killed);
+  // 確かめたら、プロセスは止めずに、裏のものを一つずつ止める
+  assert.ok(sessions.stop(id, true).ok);
+  await tick();
+  assert.ok(!p.killed);
+  assert.deepEqual(p.controls.at(-1).request, { subtype: "stop_task", task_id: "t1" });
+  assert.equal(log.state.sessions[0].flow.at(-1).text, "裏の 料金を調べる を止めた");
+  p.emit({ type: "system", subtype: "task_notification", task_id: "t1", status: "stopped" });
+  assert.deepEqual(log.state.sessions[0].agents, []);
+});
+
+test("裏のものが動いたままターンを止めたら、裏のものは残す。一つずつ止められないものが残っていれば、確かめてプロセスごと止める", async () => {
+  const { log, sessions, say, procs, tick } = setup();
+  const id = sessions.open("調べ");
+  say("調べて", id);
+  const p = procs[0];
+  p.emit({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "a1", name: "Agent", input: { description: "下調べ", run_in_background: true } }] } });
+  assert.ok(sessions.stop(id).ok);
+  p.emit({ type: "result", subtype: "error_during_execution", is_error: true });
+  await tick();
+  let x = log.state.sessions[0];
+  assert.equal(x.status, "stop");
+  assert.equal(x.flow.at(-1).text, "止めた。裏の 下調べ は動いたまま");
+  assert.deepEqual(x.agents, ["下調べ"]);
+  // タスクの ID がわからないものは、一つずつは止められない
+  assert.deepEqual(sessions.stop(id), { ok: false, agents: ["下調べ"], keys: [null] });
   log.add("ask" + "s", { session: id, questions: [{ title: "案", options: [{ label: "甲" }, { label: "乙" }] }] });
   assert.ok(sessions.stop(id, true).ok);
   await tick();
   assert.ok(p.killed);
-  const x = log.state.sessions[0];
-  assert.equal(x.status, "stop");
-  assert.equal(x.flow.at(-1).text, "止めた。裏で動いていた 料金を調べる も止まった。質問は画面に残してある");
+  x = log.state.sessions[0];
+  assert.equal(x.flow.at(-1).text, "止めた。裏で動いていた 下調べ も止まった。質問は画面に残してある");
   assert.deepEqual(x.agents, []);
 });
 
@@ -591,4 +638,58 @@ test("MCP にログインする：ログインを待っている起きたセッ�
   // 返事がなければ、待つのをやめる
   assert.deepEqual(await sessions.mcpLogin("slack", 10), { ok: false, message: "timeout" });
   assert.equal(log.state.sessions.length, 2);
+});
+
+test("コンテキスト：答えの usage から大きさを、ターンの終わりに窓を読み、2% より動いたときだけ記録に置く。要約したら流れに書く", async () => {
+  const { log, sessions, say, procs, tick } = setup();
+  const id = sessions.open("長い");
+  say("調べて", id);
+  const p = procs[0];
+  const msg = (n) => p.emit({ type: "assistant", parent_tool_use_id: null, message: { usage: { input_tokens: 10, cache_read_input_tokens: n, cache_creation_input_tokens: 0, output_tokens: 90 }, content: [{ type: "text", text: "途中" }] } });
+  msg(39900);
+  // 窓がわかるまでは置かない
+  assert.equal(log.state.sessions[0].ctx, undefined);
+  p.emit({ type: "result", is_error: false, result: "答え", modelUsage: { "claude-x": { contextWindow: 200000 }, small: { contextWindow: 100000 } } });
+  await tick();
+  assert.deepEqual(log.state.sessions[0].ctx, { used: 40000, window: 200000 });
+  say("続き", id);
+  const n = log.state.seq;
+  msg(41900);
+  assert.equal(log.state.seq, n + 1, "2% より小さい動きは置かない（step だけ）");
+  msg(49900);
+  assert.equal(log.state.sessions[0].ctx.used, 50000);
+  p.emit({ type: "system", subtype: "status", status: "compacting" });
+  assert.equal(log.state.sessions[0].compacting, true);
+  p.emit({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "auto", pre_tokens: 165000 } });
+  const x = log.state.sessions[0];
+  assert.equal(x.compacting, false);
+  assert.equal(x.ctx.used, null);
+  assert.equal(x.flow.at(-1).text, "会話を要約した（自動・16.5 万トークンから）");
+});
+
+test("出力：書き換えの差分と道具の結果は outputs に置き、記録には ID だけ。考えとサブエージェントの文も鍵で引く", async () => {
+  const log = new Log(), f = fakeSpawn();
+  const sessions = new Sessions({ log, spawn: f.spawn, room: "/room", prompt: "P", subText: true });
+  const id = sessions.open("直し");
+  const s = log.add("say", { text: "直して" }).seq;
+  log.add("route", { say: s, session: id });
+  sessions.send(id, s);
+  const p = f.procs[0];
+  assert.ok(p.job.args.includes("--forward-subagent-text"));
+  p.emit({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "thinking", thinking: "まず a.js を読む\nそれから" }, { type: "tool_use", id: "e1", name: "Edit", input: { file_path: "a.js", old_string: "x = 1", new_string: "x = 2" } }, { type: "tool_use", id: "b1", name: "Bash", input: { command: "npm test" } }] } });
+  p.emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "e1", content: "ok" }, { type: "tool_result", tool_use_id: "b1", content: [{ type: "text", text: "1 failed" }], is_error: true }] } });
+  p.emit({ type: "assistant", parent_tool_use_id: "e1", message: { content: [{ type: "text", text: "中を見た" }] } });
+  const flow = log.state.sessions[0].flow;
+  const think = flow.find((x) => x.who === "think");
+  assert.equal(think.text, "まず a.js を読む それから");
+  assert.deepEqual(sessions.outputs.get(id, think.key), { text: "まず a.js を読む\nそれから" });
+  const edit = flow.find((x) => x.id === "e1");
+  assert.equal(edit.diff, true);
+  assert.deepEqual(sessions.outputs.get(id, "e1"), { diff: { file: "a.js", edits: [{ old: "x = 1", new: "x = 2" }] }, out: "ok" });
+  assert.deepEqual(sessions.outputs.get(id, "b1"), { out: "1 failed", error: true });
+  const talk = flow.at(-1);
+  assert.equal(talk.talk, true);
+  assert.equal(sessions.outputs.get(id, talk.key).text, "中を見た");
+  // 記録には中身を書かない
+  assert.ok(!JSON.stringify(log.state).includes("1 failed"));
 });

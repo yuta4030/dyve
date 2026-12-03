@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { cancelable, rewindable, shown } from "./state.js";
 import { withUser, userPart } from "./user.js";
 import { rulesPart } from "./k2down.js";
+import { Outputs, diffOf, resultText, clipOut } from "./outputs.js";
 
 const PROMPT = fileURLToPath(new URL("../prompts/セッション.md", import.meta.url));
 // 答え終えてから、この間だれも話しかけなければ閉じる（ミリ秒）
@@ -30,7 +31,8 @@ export function tempName(text) {
 // mcp：dyve が貸す道具の口の URL（あれば --mcp-config で足し、その道具だけは聞かずに使えるようにする）
 // resumeAt：巻き戻したとき、その答えまでで会話を切り、枝分かれさせて続ける
 // effort：考える深さ（渡さなければ Claude Code の設定のまま）
-export function claudeArgs({ prompt, resume = null, resumeAt = null, model = null, effort = null, mcp = null }) {
+// subText：サブエージェントの文と考えも流してもらう（その口を持つ Claude Code のときだけ）
+export function claudeArgs({ prompt, resume = null, resumeAt = null, model = null, effort = null, mcp = null, subText = false }) {
   return [
     "-p",
     "--input-format", "stream-json",
@@ -38,6 +40,7 @@ export function claudeArgs({ prompt, resume = null, resumeAt = null, model = nul
     "--verbose",
     // 渡した発言を ID 付きで返してもらう（ファイルをその時点に戻すときの目印）
     "--replay-user-messages",
+    ...(subText ? ["--forward-subagent-text"] : []),
     ...(resume ? ["--resume", resume] : []),
     ...(resume && resumeAt ? ["--resume-session-at", resumeAt, "--fork-session"] : []),
     "--append-system-prompt", prompt,
@@ -108,6 +111,12 @@ export function claudeRestore(cmd = "claude", timeout = 60 * 1000) {
   });
 }
 
+// その Claude Code が、そのオプションを持っているか（--help に出るか）。古い版に知らないオプションを渡すと起きないため
+export function claudeHas(cmd, flag, run = spawnSync) {
+  const r = run(cmd, ["--help"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10000 });
+  return !r.error && String(r.stdout ?? "").includes(flag);
+}
+
 // claude が動くかを確かめる。動かなければ、どうすればよいかを返す（動けば null）
 export function claudeMissing(cmd, run = spawnSync) {
   const r = run(cmd, ["--version"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
@@ -160,9 +169,12 @@ export class Sessions {
   // user：利用者の書き足し（用語.md とセッション.md）を置くフォルダ。起こすたびに読み、ターンごとにも読み直す
   // mcpUrl(session)：そのセッションに貸す道具の口の URL（サーバーが待ちはじめてから決まる）
   // restore(job)：ファイルを戻す（claudeRestore と同じ形）
-  constructor({ log, spawn, room, model = null, effort = null, slots = 3, prompt = null, idle = IDLE, user = null, mcpUrl = null, restore = null, images = null, k2down = null }) {
+  // outputs：道具の中身・考え・サブエージェントの文を置くところ（Outputs。なければ覚えておくだけ）
+  // subText：サブエージェントの文と考えも流してもらう（claudeHas で確かめてから）
+  constructor({ log, spawn, room, model = null, effort = null, slots = 3, prompt = null, idle = IDLE, user = null, mcpUrl = null, restore = null, images = null, k2down = null, outputs = null, subText = false }) {
     // k2down：決断ルール（その場所で使うときだけ、使い方といまのルールを指示に足す）
-    Object.assign(this, { log, spawn, room, model, effort, slots, idle, user, mcpUrl, restore, images, k2down });
+    Object.assign(this, { log, spawn, room, model, effort, slots, idle, user, mcpUrl, restore, images, k2down, subText });
+    this.outputs = outputs ?? new Outputs();
     this.prompt = prompt ?? fs.readFileSync(PROMPT, "utf8").trim();
     this.pending = new Map(); // セッション -> 空きを待っている発言（動いているセッションが slots に達しているとき）
     this.procs = new Map(); // セッション -> 起きている Claude Code { h, busy, says（いまのターンで渡した発言）, stopped, quiet, timer }
@@ -183,9 +195,11 @@ export class Sessions {
   }
 
   // 発言を渡す。答えている途中なら、そのまま差し込む。空きがなければ待たせる
+  // 止めている途中（interrupt の答えを待っている）なら、止まってから渡す（止めたターンに混ざらないように）
   send(session, say) {
     if (!this.log.state.sessions.some((x) => x.id === session)) return false;
-    if (this.procs.get(session)?.busy || this.busy() < this.slots) this.deliver(session, [say]);
+    const p = this.procs.get(session);
+    if (!p?.stopping && (p?.busy || this.busy() < this.slots)) this.deliver(session, [say]);
     else {
       if (!this.pending.has(session)) this.pending.set(session, []);
       this.pending.get(session).push(say);
@@ -196,6 +210,7 @@ export class Sessions {
   pump() {
     for (const [session, says] of this.pending) {
       if (this.busy() >= this.slots) return;
+      if (this.procs.get(session)?.stopping) continue;
       this.pending.delete(session);
       this.deliver(session, says);
     }
@@ -240,12 +255,22 @@ export class Sessions {
   wake(session) {
     const x = this.log.state.sessions.find((y) => y.id === session);
     // live：裏で動いているもの（サブエージェント・裏のシェルなど）。鍵は道具の呼び出しの ID か、タスクの ID
-    const p = { busy: false, says: [], sent: [], stopped: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map(), ctrl: new Map() };
+    // used・window：いまのコンテキストの大きさと窓（トークン）。stopping：interrupt を頼んで、ターンの終わりを待っている
+    const p = { busy: false, says: [], sent: [], stopped: false, stopping: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map(), ctrl: new Map(), used: null, window: x.ctx?.window ?? null };
     const sync = () => {
-      const now = [...p.live.values()], was = this.log.state.sessions.find((y) => y.id === session)?.agents ?? [];
-      if (now.length !== was.length || now.some((n, i) => n !== was[i])) this.log.add("agents", { session, live: now });
+      const now = [...p.live.values()], keys = [...p.live.keys()].map((k) => (this.taskOf(p, k) ? k : null));
+      const y = this.log.state.sessions.find((z) => z.id === session), was = y?.agents ?? [], wasKeys = y?.agentKeys ?? [];
+      if (now.length !== was.length || now.some((n, i) => n !== was[i] || keys[i] !== (wasKeys[i] ?? null))) this.log.add("agents", { session, live: now, keys });
       // 裏のものが終わって、答えてもいなければ、しばらく待って閉じる
       if (!now.length && !p.busy && !p.quiet && this.procs.get(session) === p) this.rest(session, p);
+    };
+    // コンテキストの大きさを記録に置く：窓がわかっていて、前に置いたものから窓の 2% より動いたとき（force ならいつでも、変わっていれば）
+    const ctx = (force = false) => {
+      if (p.used == null || !p.window) return;
+      const cur = this.log.state.sessions.find((y) => y.id === session)?.ctx;
+      if (cur && cur.used === p.used && cur.window === p.window) return;
+      if (!force && cur?.used != null && cur.window === p.window && Math.abs(cur.used - p.used) < p.window * 0.02) return;
+      this.log.add("ctx", { session, used: p.used, window: p.window });
     };
     const emit = (ev) => {
       if (ev.session_id && ev.session_id !== p.claude) {
@@ -258,6 +283,10 @@ export class Sessions {
         const isResult = Array.isArray(content) && content.some((c) => c?.type === "tool_result");
         const says = isResult ? null : p.sent.shift();
         if (says?.length) this.log.add("prompt", { session, say: says[0], uuid: ev.uuid });
+      }
+      // 道具の結果は、記録ではなく outputs に置く（画面で開いたときに読む）。サブエージェントの中の道具も同じ
+      if (ev.type === "user" && Array.isArray(ev.message?.content)) {
+        for (const c of ev.message.content) if (c?.type === "tool_result" && c.tool_use_id) this.outputs.put(session, c.tool_use_id, { out: clipOut(resultText(c.content)), ...(c.is_error ? { error: true } : {}) });
       }
       // サブエージェントの答えが返ったら、もう動いていない（裏で動かしたものは、終わりの知らせまで待つ）
       if (ev.type === "user" && !ev.parent_tool_use_id && Array.isArray(ev.message?.content)) {
@@ -277,17 +306,36 @@ export class Sessions {
         const key = p.tasks.get(ev.task_id) ?? ev.tool_use_id ?? ev.task_id;
         if (p.live.delete(key)) sync();
       }
-      // サブエージェントの中の出来事：道具だけを、呼んだ側の一行の下に出す（文は返事ではないので出さない）
-      // 動いているあいだも画面が止まって見えないように
+      // サブエージェントの中の出来事：道具を、呼んだ側の一行の下に出す（動いているあいだも画面が止まって見えないように）
+      // 文は返事ではないので、道具と同じ一行にし、中身は outputs に置く（流してもらうときだけ届く）
       if (ev.type === "assistant" && ev.parent_tool_use_id) {
         const sub = p.agents?.get(ev.parent_tool_use_id) ?? "サブエージェント";
-        for (const c of ev.message?.content ?? []) if (c.type === "tool_use") this.log.add("step", { session, what: "tool", text: toolLine(c.name, c.input), sub });
+        for (const c of ev.message?.content ?? []) {
+          if (c.type === "tool_use") this.toolStep(session, c, sub);
+          if (c.type === "text" && c.text?.trim() && this.subText) {
+            const key = this.keyOf();
+            this.outputs.put(session, key, { text: c.text.trim() });
+            this.log.add("step", { session, what: "tool", text: clip(oneLine(c.text), 120), sub, key, talk: true });
+          }
+        }
       }
       if (ev.type === "assistant" && !ev.parent_tool_use_id) {
         if (ev.uuid) p.mark = ev.uuid;
         // 答え終えたあとに、差し込まれた発言でまた動きだしたら、動いていることにする
         if (!p.busy) { p.busy = true; this.log.add("turn", { session, says: [] }); }
+        // いまのコンテキストの大きさ：この呼び出しに渡したもの（キャッシュも含む）と、書いたもの
+        const u = ev.message?.usage;
+        if (u && Number.isFinite(u.input_tokens)) {
+          p.used = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"].reduce((n, k) => n + (Number.isFinite(u[k]) ? u[k] : 0), 0);
+          ctx();
+        }
         for (const c of ev.message?.content ?? []) {
+          // 考え：頭の一行だけを記録に、中身は outputs に（空や伏せられたものは出さない）
+          if (c.type === "thinking" && c.thinking?.trim()) {
+            const key = this.keyOf();
+            this.outputs.put(session, key, { text: c.thinking.trim() });
+            this.log.add("step", { session, what: "think", text: clip(oneLine(c.thinking), 120), key });
+          }
           if (c.type === "text" && c.text.trim()) this.log.add("step", { session, what: "text", text: c.text.trim() });
           if (c.type === "tool_use") {
             // サブエージェントを呼んだら、その中の出来事に付ける名前を覚える
@@ -298,9 +346,20 @@ export class Sessions {
               if (c.input?.run_in_background) p.bg.add(c.id);
               sync();
             }
-            this.log.add("step", { session, what: "tool", text: toolLine(c.name, c.input) });
+            this.toolStep(session, c);
           }
         }
+      }
+      // 要約（compact）：始まりと終わり。終わりには、自動か手で頼んだかと、要約する前の大きさが届く
+      if (ev.type === "system" && ev.subtype === "status" && ev.status === "compacting" && !p.compacting) {
+        p.compacting = true;
+        this.log.add("compact", { session, phase: "start" });
+      }
+      if (ev.type === "system" && ev.subtype === "compact_boundary") {
+        p.compacting = false;
+        p.used = null;
+        const m = ev.compact_metadata ?? {};
+        this.log.add("compact", { session, phase: "done", trigger: m.trigger, pre: m.pre_tokens });
       }
       // 起きたときの MCP のつながり（どれがつながり、どれが落ちたか）。変わったときだけ記録に置く
       if (ev.type === "system" && ev.subtype === "init" && Array.isArray(ev.mcp_servers)) this.noteMcp(session, ev.mcp_servers);
@@ -316,12 +375,22 @@ export class Sessions {
         if (!cur || ["five", "fiveAt", "week", "weekAt", "status"].some((k) => cur[k] !== q[k])) this.log.add("quota", q);
       }
       // ターンの終わり。プロセスは起こしたまま、次の発言を待つ
+      // 人が止めた（interrupt）ターンは、止めたこととして終える。裏で動いているものは残る
       if (ev.type === "result" && !p.stopped) {
+        // 窓の大きさは、ターンの終わりに使ったモデルごとに届く
+        const win = Math.max(0, ...Object.values(ev.modelUsage ?? {}).map((m) => m?.contextWindow).filter(Number.isFinite));
+        if (win) p.window = win;
+        ctx(true);
         p.busy = false;
         p.says = [];
+        p.compacting = false;
         // MCP のつながりは起きたときのものなので、ターンの終わりに読み直す（あとからつながった・切れたものに追いつく）
         this.mcpStatus(session);
-        this.log.add("end", ev.is_error
+        if (p.stopping) {
+          p.stopping = false;
+          this.log.add("end", { session, claude: p.claude, stopped: true, mark: p.mark, kept: [...p.live.values()] });
+        }
+        else this.log.add("end", ev.is_error
           ? { session, claude: p.claude, error: oneLine(ev.result || ev.subtype || "失敗した") }
           : { session, claude: p.claude, result: String(ev.result ?? "").trim(), mark: p.mark });
         this.rest(session, p);
@@ -333,7 +402,7 @@ export class Sessions {
     // 決断ルールは、使い方といまのルールを dyve の指示の後ろ（利用者の書き足しの前）に足す（その場所で使うときだけ）
     p.rules = this.k2down?.rules(x.room ?? this.room) ?? null;
     const base = p.rules !== null ? `${this.prompt}\n\n${this.k2down.prompt(x.room ?? this.room)}\n\n${rulesPart(p.rules)}` : this.prompt;
-    p.h = this.spawn({ args: claudeArgs({ prompt: withUser(base, this.user, "セッション"), resume: x.claude, resumeAt: x.resumeAt, model: this.model, effort: this.effort, mcp: this.mcpUrl?.(session) ?? null }), cwd: x.room ?? this.room }, emit);
+    p.h = this.spawn({ args: claudeArgs({ prompt: withUser(base, this.user, "セッション"), resume: x.claude, resumeAt: x.resumeAt, model: this.model, effort: this.effort, mcp: this.mcpUrl?.(session) ?? null, subText: this.subText }), cwd: x.room ?? this.room }, emit);
     this.procs.set(session, p);
     p.h.done.then(({ code, stderr }) => {
       clearTimeout(p.timer);
@@ -341,6 +410,8 @@ export class Sessions {
       const lost = [...p.live.values()];
       p.live.clear();
       if (p.stopped) this.log.add("end", { session, claude: p.claude, stopped: true, mark: p.mark, lost });
+      // interrupt を待っているあいだに落ちたら、止めたことにする
+      else if (p.stopping) this.log.add("end", { session, claude: p.claude, stopped: true, mark: p.mark, lost });
       else if (lost.length) sync();
       // 答えている途中で落ちたら、そうとわかるように終わらせる（しばらく使わなくて閉じたときは何も書かない）
       else if (p.busy && !p.quiet) this.log.add("end", { session, claude: p.claude, error: stderr?.trim() ? clip(oneLine(stderr.trim().split("\n").at(-1)), 200) : `結果を出さずに終わった（終了コード ${code}）` });
@@ -427,14 +498,26 @@ export class Sessions {
     return [...(this.procs.get(session)?.live.values() ?? [])];
   }
 
-  // 人が止める：答えている途中か、裏で何かが動いていれば止め、待たせていた発言も渡さない。続きを話せば --resume で起き直す
-  // 裏でサブエージェントなどが動いているときは、force でなければ止めずに、その名前を返す（人に見せて確かめる）
-  // 返すもの：{ ok, agents? }
+  // 人が止める。待たせていた発言も渡さない
+  // 答えている途中なら、いまのターンだけを止める（Claude Code に interrupt を頼む。プロセスも、裏で動いているサブエージェントやシェルも残る）。
+  // 止めている途中にもう一度頼まれたら（interrupt が効かないとき）、プロセスごと止める。続きを話せば --resume で起き直す
+  // 答えていなくて裏で何かが動いているときは、force でなければ止めずに、その名前と止める鍵を返す（人に見せて確かめる）。
+  // force なら裏のものを一つずつ止める（一つずつ止められないものがあれば、プロセスごと）
+  // 返すもの：{ ok, agents?, keys? }
   stop(session, force = false) {
     const p = this.procs.get(session);
     const agents = this.live(session);
-    if (agents.length && !force) return { ok: false, agents };
+    if (p?.busy && !p.stopping && this.control(session, { subtype: "interrupt" }, () => {})) {
+      this.pending.delete(session);
+      p.stopping = true;
+      return { ok: true };
+    }
+    if (!p?.busy && agents.length && !force) return { ok: false, agents, keys: [...p.live.keys()].map((k) => (this.taskOf(p, k) ? k : null)) };
     this.pending.delete(session);
+    if (p && !p.busy && agents.length && [...p.live.keys()].every((k) => this.taskOf(p, k))) {
+      for (const k of [...p.live.keys()]) this.stopTask(session, k);
+      return { ok: true };
+    }
     if (p && (p.busy || agents.length)) {
       p.stopped = true;
       p.h.kill();
@@ -443,6 +526,33 @@ export class Sessions {
     const x = this.log.state.sessions.find((y) => y.id === session);
     if (x?.status === "idle") this.log.add("end", { session, stopped: true });
     return { ok: !!x };
+  }
+
+  // 裏で動いているもの（鍵は live の鍵）の、Claude Code のタスクの ID（一つずつ止められるもの。なければ null）
+  taskOf(p, key) {
+    for (const [task, k] of p.tasks) if (k === key) return task;
+    return null;
+  }
+
+  // 裏で動いているものを一つ止める（Claude Code に stop_task を頼む。止まったら task_notification が届いて一覧から消える）
+  stopTask(session, key) {
+    const p = this.procs.get(session), task = p ? this.taskOf(p, key) : null;
+    if (!task) return false;
+    this.control(session, { subtype: "stop_task", task_id: task }, () => {});
+    this.log.add("halt", { session, names: [p.live.get(key)] });
+    return true;
+  }
+
+  // 道具を使ったことを記録に置く（id は道具の呼び出しの ID。結果を outputs から引くため）。書き換える道具なら差分を outputs に置く
+  toolStep(session, c, sub = null) {
+    const diff = diffOf(c.name, c.input);
+    if (diff && c.id) this.outputs.put(session, c.id, { diff });
+    this.log.add("step", { session, what: "tool", text: toolLine(c.name, c.input), ...(sub ? { sub } : {}), ...(c.id ? { id: String(c.id) } : {}), ...(diff && c.id ? { diff: true } : {}) });
+  }
+
+  // outputs に置く中身の鍵（考え・サブエージェントの文）
+  keyOf() {
+    return `k${Date.now().toString(36)}-${(this.keySeq = (this.keySeq ?? 0) + 1)}`;
   }
 
   // 発言をセッションから引き上げる：空きを待っているなら外す。いま答えているところなら、セッションは止めずに、その発言は進めないよう知らせる
