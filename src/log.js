@@ -10,6 +10,7 @@ export class Log {
     this.state = empty();
     this.skipped = 0; // 読めなかった行の数（書きかけなど）。消さずに残し、飛ばして読む
     this.listeners = new Set();
+    this.mem = file ? null : []; // ファイルがないとき（テスト）の記録
     if (!file) return;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const raw = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
@@ -28,9 +29,22 @@ export class Log {
     if (!Object.hasOwn(KINDS, kind)) throw new Error(`知らない種類：${kind}`);
     const record = { seq: this.state.seq + 1, at: new Date().toISOString(), kind, ...KINDS[kind](body) };
     if (this.file) fs.appendFileSync(this.file, JSON.stringify(record) + "\n");
+    else this.mem.push(record);
     step(this.state, record);
     for (const fn of this.listeners) fn(record);
     return record;
+  }
+
+  // 記録を頭から全部（振り返りに使う。状態に持たないものを数えるため、そのつどファイルを読む）
+  records() {
+    if (!this.file) return [...this.mem];
+    const out = [];
+    let seq = 0;
+    for (const line of (fs.existsSync(this.file) ? fs.readFileSync(this.file, "utf8") : "").split("\n")) {
+      const r = line.trim() ? parse(line) : null;
+      if (r && r.seq > seq) { out.push(r); seq = r.seq; }
+    }
+    return out;
   }
 
   on(fn) {
