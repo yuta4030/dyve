@@ -205,7 +205,8 @@ test("カード：質問のカードを横にするかは、見えている幅�
 test("カード：大きいカードは計画を全部並べ、人に打ってもらうコマンドは答えの行より先に出す", () => {
   const stepsOf = fn("stepsOf"), cmdsOf = fn("cmdsOf");
   globalThis.esc = (s) => s;
-  globalThis.markOf = (st) => `[${st}]`;
+  globalThis.markOf = (it) => `[${it.status}]`;
+  globalThis.stepRow = (it) => `<div>[${it.status}]${it.text}</div>`;
   globalThis.SHELL = /^(sh|bash|zsh|shell|console|terminal)$/i;
   globalThis.codeBlock = (lang, text) => `<code>${text}</code>`;
   const plan = [{ text: "済1", status: "done" }, { text: "中2", status: "doing" }, { text: "次3", status: "plan" }, { text: "後4", status: "plan" }];
@@ -217,8 +218,44 @@ test("カード：大きいカードは計画を全部並べ、人に打って�
   assert.equal(cmdsOf({ status: "wait", flow }), '<div class="cmds"><code>npm i\nnpm test</code></div>');
   assert.equal(cmdsOf({ status: "run", flow }), "");
   assert.equal(cmdsOf({ status: "wait", flow: [{ who: "ai", text: "```js\nx()\n```" }] }), "");
-  assert.match(script, /\$\{cmdsOf\(x\)\}\s*\$\{stepsOf\(x, bigCard\(\) \|\| \(asking\(x\) && wide > 1\)\)/);
-  delete globalThis.esc; delete globalThis.markOf; delete globalThis.SHELL; delete globalThis.codeBlock;
+  assert.match(script, /\$\{cmdsOf\(x\)\}\s*\$\{bodyOf\(x, bigCard\(\) \|\| \(asking\(x\) && wide > 1\)\)/);
+  // 待っている項目も、やっている項目と並べる
+  assert.match(stepsOf({ plan: [{ text: "済1", status: "done" }, { text: "待2", status: "wait" }, { text: "次3", status: "plan" }] }), /待2[\s\S]*次3/);
+  delete globalThis.esc; delete globalThis.markOf; delete globalThis.SHELL; delete globalThis.codeBlock; delete globalThis.stepRow;
+});
+
+test("カード：動いているあいだは計画を、止まっていれば答えを先に出し、その下に待っている項目と人がやる次の一つだけ", () => {
+  const stepsOf = fn("stepsOf"), bodyOf = fn("bodyOf");
+  globalThis.stepsOf = stepsOf;
+  globalThis.stepRow = (it) => `<div>[${it.status}${it.who ? `:${it.who}` : ""}]${it.text}</div>`;
+  globalThis.inline = (s) => s;
+  globalThis.headOf = (s) => s.split("\n")[0];
+  globalThis.excerptOf = (s) => s;
+  const plan = [{ text: "出す", status: "done" }, { text: "直す", status: "doing" }, { text: "CI", status: "wait", note: "#12" }, { text: "権限を付ける", status: "plan", who: "human" }, { text: "確かめる", status: "plan", who: "human" }];
+  const run = bodyOf({ status: "run", plan, last: "途中" });
+  assert.match(run, /class="steps"[\s\S]*直す/);
+  assert.doesNotMatch(run, /途中/);
+  for (const status of ["wait", "done"]) {
+    const stopped = bodyOf({ status, plan, last: "出しました\n詳しく" });
+    assert.match(stopped, /^<div class="last">出しました<\/div><div class="steps rest"><div>\[wait\]CI<\/div><div>\[plan:human\]権限を付ける<\/div><\/div>$/);
+  }
+  assert.equal(bodyOf({ status: "done", plan: [{ text: "直す", status: "doing" }], last: "済んだ" }), '<div class="last">済んだ</div>');
+  for (const k of ["stepsOf", "stepRow", "inline", "headOf", "excerptOf"]) delete globalThis[k];
+});
+
+test("保留：止まっていて、計画が外のものを待っているとき（やっている項目・人がやる項目・質問がない）。点滅は動いているときだけ", () => {
+  assert.match(html, /\.mk\.s-doing\.live svg \{ animation: blink/);
+  assert.doesNotMatch(html, /\.mk\.s-doing svg \{ animation/);
+  const held = new Function(`${html.match(/^const held = [\s\S]*?;$/m)[0]}; return held;`)();
+  const plan = (...st) => st.map((status) => ({ text: status, status }));
+  assert.equal(held({ status: "done", plan: plan("done", "wait") }), true);
+  assert.equal(held({ status: "wait", plan: plan("wait") }), true);
+  assert.equal(held({ status: "run", plan: plan("wait") }), false);
+  assert.equal(held({ status: "wait", plan: plan("done", "wait", "plan") }), true);
+  assert.equal(held({ status: "done", plan: plan("wait", "doing") }), false);
+  assert.equal(held({ status: "done", plan: [{ text: "a", status: "wait" }, { text: "b", status: "plan", who: "human" }] }), false);
+  assert.equal(held({ status: "wait", plan: plan("wait"), asks: { questions: [{}] } }), false);
+  assert.equal(held({ status: "done", plan: plan("done") }), false);
 });
 
 test("設定は一覧の上に重ねる一枚：フォーカスは動かさず、歯車・Esc・外を押すと閉じる。プラグを押すと MCP の面", () => {

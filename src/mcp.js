@@ -60,6 +60,8 @@ export const TOOLS = [
       "手を動かす前に、まず計画を書いて呼ぶ。人はそれを読んで、ずれていれば途中で言い直す（待たずに進めてよい）。",
       "計画は約束ではなく、いまの見通し。いつ呼び直してもよい（ターンの途中でも、道具の合間でも）。項目を始めたら doing、済んだら done にし、やってみて違った・人に言い直されたときは足したり消したり並べ替えたりして、そのたびに並びの全体を書き直して呼ぶ。人に言い直されたら、続ける前にまず書き直す。",
       "聞かずに自分で決めたことは、その項目の note に「〜にした（理由）」と書く。項目が ask の質問の答えを待っているなら、ask にその質問の番号（1 から。いま画面に出ている並び）を書く。",
+      "外のもの（CI・デプロイ・相手の返事・決めた日付など）が終わるのを待っている項目は wait にし、note に何を待っているかを書く（人のカードに砂時計で出る。待つものだけが残ったセッションは、人には保留と見える）。",
+      "人にやってもらう手順は、who を human にした項目として並べる（人のカードに人の形で、次にやる一つが出る）。人が済ませたと言ったら done にして書き直す。",
     ].join(""),
     inputSchema: {
       type: "object",
@@ -72,7 +74,8 @@ export const TOOLS = [
             type: "object",
             properties: {
               text: { type: "string", description: "何をするか（短く）" },
-              status: { type: "string", enum: ["plan", "doing", "done"], description: "plan：これから。doing：やっている。done：済んだ" },
+              status: { type: "string", enum: ["plan", "doing", "wait", "done"], description: "plan：これから。doing：やっている。wait：外のものを待っている（note に何を）。done：済んだ" },
+              who: { type: "string", enum: ["human"], description: "人がやる項目なら human（あなたがやる項目には書かない）" },
               note: { type: "string", description: "自分で決めたことと理由・結果の一言（なければ書かない）" },
               ask: { type: "integer", description: "答えを待っている質問の番号（1 から）" },
             },
@@ -111,7 +114,7 @@ export function questionsOf(args) {
   })).filter((q) => q.title && q.options.length);
 }
 
-const STATUSES = ["plan", "doing", "done"];
+const STATUSES = ["plan", "doing", "wait", "done"];
 // 項目の並びを取り出す。配列を JSON にした文字列で渡されることがあるので、そのときは読んでみる。読めなければ null
 export function itemsOf(args) {
   let v = args?.items;
@@ -125,9 +128,10 @@ export function planOf(args) {
     status: STATUSES.includes(it?.status) ? it.status : "plan",
     ...(it?.note ? { note: clip(it.note, 300) } : {}),
     ...(Number.isInteger(it?.ask) && it.ask > 0 ? { ask: it.ask } : {}),
+    ...(it?.who === "human" ? { who: "human" } : {}),
   })).filter((it) => it.text);
 }
-const PLAN_FORM = '形は {"items": [{"text": "何をするか", "status": "plan|doing|done"}]}。items は文字列にせず、配列のまま渡して呼び直して';
+const PLAN_FORM = '形は {"items": [{"text": "何をするか", "status": "plan|doing|wait|done"}]}。items は文字列にせず、配列のまま渡して呼び直して';
 
 // JSON-RPC の一通に答える（道具の口に共通のところ）。call(name, args, ok) が道具を動かす（知らない道具なら null）
 function rpc(m, tools, call) {
@@ -177,14 +181,17 @@ export function answer(log, session, m) {
       const notes = [];
       if (typeof args.items === "string") notes.push("items が文字列で届いたので、JSON として読んだ。次からは配列のまま渡して");
       const odd = [...new Set(raw.map((it) => it?.status).filter((v) => v !== undefined && !STATUSES.includes(v)).map(String))];
-      if (odd.length) notes.push(`status の ${odd.map((v) => `「${v}」`).join("")} は使えないので plan（これから）として読んだ。status は plan・doing・done のどれか`);
+      if (odd.length) notes.push(`status の ${odd.map((v) => `「${v}」`).join("")} は使えないので plan（これから）として読んだ。status は plan・doing・wait・done のどれか`);
       const lost = raw.length - items.length;
       if (lost > 0) notes.push(`${lost} 項目は読めなかった（text がない・20 項目を超えた）ので外した`);
       return ok({ content: [{ type: "text", text: [items.length ? `人の画面のカードと右に ${items.length} 項目の計画を出した。見通しが変わったら、いつでも書き直して` : "人の画面の計画を空にした", ...notes].join("。") }] });
     }
     if (name === "done") {
       log.add("done", { session });
-      return ok({ content: [{ type: "text", text: "ターンが終わると、人の画面のカードが「終了」になる。このあとに人への答えを一度だけ書いて終える（もう答えを書いてあれば、書き直さずに一言で終える）" }] });
+      // 計画を閉じ忘れたまま終えると、カードが作業中に見える。あなたの項目が残っていれば、書き直してもらう
+      const left = (log.state.sessions.find((x) => x.id === session)?.plan ?? []).filter((it) => it.who !== "human" && (it.status === "plan" || it.status === "doing"));
+      const fix = left.length ? `。ただ、計画にまだ済んでいないあなたの項目がある（${left.map((it) => `「${it.text}」`).join("")}）。済んだなら done に、外のものを待つなら wait に、やらないなら消して、先に plan を書き直して` : "";
+      return ok({ content: [{ type: "text", text: `ターンが終わると、人の画面のカードが「終了」になる。このあとに人への答えを一度だけ書いて終える（もう答えを書いてあれば、書き直さずに一言で終える）${fix}` }] });
     }
     if (name === "name") {
       const n = clip(String(args.name ?? "").replace(/\s+/g, " "), 20);

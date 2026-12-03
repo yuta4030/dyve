@@ -4,7 +4,7 @@ import { Log } from "../src/log.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Sessions, claudeArgs, toolLine, tempName } from "../src/sessions.js";
+import { Sessions, claudeArgs, toolLine, tempName, rosterOf } from "../src/sessions.js";
 
 // 偽の起こし方：起こしたプロセスを覚える。writes は流し込んだ発言。answer(i) で i 番目のプロセスが一ターン答え、exit(i) で落ちる
 function fakeSpawn() {
@@ -512,6 +512,15 @@ test("流し込むたびに、自分の記号と名前、ほかのセッショ�
   const head = procs[1].writes[0].split("\n")[0];
   assert.match(head, /このセッションは B「競合」/);
   assert.match(head, /ほかのセッション：A「料金」（最後：月 20 ドル 詳しくは…）/);
+});
+
+test("ほかのセッションの一覧に、計画でやっている項目も添える（人がやる項目は除く）", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "リリース" });
+  log.add("say", { text: "出して", to: 1 });
+  log.add("plan", { session: 1, items: [{ text: "出す", status: "done" }, { text: "feature-x の不具合を直す", status: "doing" }, { text: "画面を見る", status: "doing", who: "human" }] });
+  log.add("open", { session: 2, name: "PR" });
+  assert.equal(rosterOf(log.state, 2), "ほかのセッション：A「リリース」（やっている：feature-x の不具合を直す）");
 });
 
 test("画面に出ている自分の質問を、ターンの頭に添える", async () => {

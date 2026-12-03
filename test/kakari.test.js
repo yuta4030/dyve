@@ -449,7 +449,7 @@ test("係が答えるときのボード：状態・計画・聞いているこ�
   log.add("open", { session: 1, name: "リリース" });
   log.add("say", { text: "検証に出して", to: 1 });
   log.add("turn", { session: 1, says: [2] });
-  log.add("plan", { session: 1, items: [{ text: "検証に出す", status: "done" }, { text: "パイプラインを待つ", status: "doing", note: "#123" }] });
+  log.add("plan", { session: 1, items: [{ text: "検証に出す", status: "done" }, { text: "パイプラインを待つ", status: "wait", note: "#123" }, { text: "画面を確かめる", status: "plan", who: "human" }] });
   log.add("asks", { session: 1, questions: [{ title: "出す先", options: [{ label: "検証" }, { label: "本番" }] }] });
   log.add("end", { session: 1, result: "出しました。\n\n次はパイプラインです\n三行目\n四行目\n五行目" });
   const at = Date.parse(log.state.sessions[0].endedAt);
@@ -457,7 +457,8 @@ test("係が答えるときのボード：状態・計画・聞いているこ�
   const t = boardPrompt(log.state, log.state.said.find((s) => s.id === p.seq), at + 5 * 60000);
   assert.match(t, /^- A「リリース」人の番（答え終えて人を待っている）・5 分前から$/m);
   assert.match(t, /計画［済み］検証に出す/);
-  assert.match(t, /計画［やっている］パイプラインを待つ（#123）/);
+  assert.match(t, /計画［待っている］パイプラインを待つ（#123）/);
+  assert.match(t, /計画［人がやる・これから］画面を確かめる/);
   assert.match(t, /人に聞いている：出す先/);
   assert.match(t, /    四行目/);
   assert.doesNotMatch(t, /五行目/);

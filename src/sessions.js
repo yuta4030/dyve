@@ -131,12 +131,15 @@ export function quotaOf(info) {
   return { five: pct(w.five_hour?.utilization), fiveAt: w.five_hour?.resetsAt ?? null, week: pct(w.seven_day?.utilization), weekAt: w.seven_day?.resetsAt ?? null, status: info?.status ?? "allowed" };
 }
 
-// ほかのセッションの一覧（一行）。一覧に出ているものだけ、新しいほうから 8 つ
+// ほかのセッションの一覧（一行）。一覧に出ているものだけ、新しいほうから 8 つ。最後の一行と、計画でやっている項目
 export function rosterOf(state, self) {
   const others = shown(state).filter((x) => x.id !== self).slice(-8).reverse();
   if (!others.length) return "ほかのセッションはない";
   const last = (x) => clip(oneLine(x.last).replace(/[［］]/g, ""), 60);
-  return `ほかのセッション：${others.map((x) => `${x.sym}「${x.name}」${x.last ? `（最後：${last(x)}）` : ""}`).join("／")}`;
+  // 計画でやっている項目も添える（ほかのセッションの受け持ちと重なる頼みに気づけるように）
+  const doing = (x) => (x.plan ?? []).filter((it) => it.status === "doing" && it.who !== "human").slice(0, 2).map((it) => clip(oneLine(it.text).replace(/[［］]/g, ""), 40)).join("・");
+  const about = (x) => [x.last ? `最後：${last(x)}` : "", doing(x) ? `やっている：${doing(x)}` : ""].filter(Boolean).join("。");
+  return `ほかのセッション：${others.map((x) => `${x.sym}「${x.name}」${about(x) ? `（${about(x)}）` : ""}`).join("／")}`;
 }
 
 // 道具を使ったことの一行（「Read README.md」など）

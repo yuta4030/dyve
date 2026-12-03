@@ -122,7 +122,7 @@ export function routePrompt(state, batch) {
 
 // 係が答えるときに渡す一通：ボードの様子（セッションごとの状態・計画・聞いていること・最後の答え）と、近ごろの発言と、問い
 const TURN = { idle: "まだ動いていない", run: "実行中", wait: "人の番（答え終えて人を待っている）", done: "終了", fail: "失敗", stop: "人が止めた" };
-const MARK = { plan: "これから", doing: "やっている", done: "済み" };
+const MARK = { plan: "これから", doing: "やっている", wait: "待っている", done: "済み" };
 const RECENT = 10;
 export function boardPrompt(state, p, now = Date.now()) {
   const live = shown(state);
@@ -134,7 +134,7 @@ export function boardPrompt(state, p, now = Date.now()) {
   };
   const card = (x) => [
     `- ${x.sym}「${x.name}」${TURN[x.status] ?? x.status}${x.agents?.length ? `（裏で ${x.agents.length} 件動いている）` : ""}${x.status !== "run" && x.endedAt ? `・${ago(x.endedAt)}から` : ""}${many && x.room ? `・場所：${baseOf(x.room)}` : ""}`,
-    ...(x.plan ?? []).map((it) => `  - 計画［${MARK[it.status] ?? it.status}］${clip(oneLine(it.text), 80)}${it.note ? `（${clip(oneLine(it.note), 100)}）` : ""}`),
+    ...(x.plan ?? []).map((it) => `  - 計画［${it.who === "human" ? "人がやる・" : ""}${MARK[it.status] ?? it.status}］${clip(oneLine(it.text), 80)}${it.note ? `（${clip(oneLine(it.note), 100)}）` : ""}`),
     ...(x.asks?.questions?.length ? [`  - 人に聞いている：${x.asks.questions.map((q) => clip(oneLine(q.title), 30)).join("・")}`] : []),
     ...(x.last?.trim() ? ["  - 最後の答え：", ...x.last.trim().split("\n").filter((l) => l.trim()).slice(0, 4).map((l) => `    ${clip(l.trim(), 120)}`)] : []),
   ];
