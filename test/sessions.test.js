@@ -728,3 +728,39 @@ test("人が計画の「人がやる」項目を押したら、答えている�
   say("ほかには", a);
   assert.doesNotMatch(procs[0].writes.at(-1), /項目を押した/);
 });
+
+test("トークン：ターンの終わりに、プロセスの累計（modelUsage）から前のターンとの差を置く。--resume で前の累計から数え始めたときも差にする", async () => {
+  const { log, sessions, say, procs, tick } = setup({ idle: 5 });
+  const id = sessions.open("x");
+  const usage = (i, inp, out, cr, cw) => {
+    procs[i].emit({ type: "system", subtype: "init", session_id: "c1" });
+    procs[i].emit({ type: "result", is_error: false, result: "答え", session_id: "c1",
+      modelUsage: { a: { inputTokens: inp, outputTokens: out, cacheReadInputTokens: cr, cacheCreationInputTokens: cw, contextWindow: 200000 }, b: { inputTokens: 0, outputTokens: 0, cacheReadInputTokens: 0, cacheCreationInputTokens: 0 } } });
+    return tick();
+  };
+  const last = () => log.records().filter((r) => r.kind === "end").at(-1);
+  say("やって", id);
+  await usage(0, 100, 10, 1000, 50);
+  assert.deepEqual(last().tok, { in: 100, out: 10, cr: 1000, cw: 50 });
+  say("続き", id);
+  await usage(0, 150, 20, 1500, 60);
+  assert.deepEqual(last().tok, { in: 50, out: 10, cr: 500, cw: 10 });
+  assert.deepEqual(log.state.sessions[0].cum, { in: 150, out: 20, cr: 1500, cw: 60 });
+  // 閉じて --resume で起きる。前の累計から数え始めていれば、そこからの差
+  await new Promise((r) => setTimeout(r, 20));
+  say("また", id);
+  assert.equal(procs.length, 2);
+  await usage(1, 160, 25, 1600, 70);
+  assert.deepEqual(last().tok, { in: 10, out: 5, cr: 100, cw: 10 });
+  // 前の累計より小さければ、0 から数え始めた
+  await new Promise((r) => setTimeout(r, 20));
+  say("さらに", id);
+  assert.equal(procs.length, 3);
+  await usage(2, 30, 3, 300, 0);
+  assert.deepEqual(last().tok, { in: 30, out: 3, cr: 300, cw: 0 });
+  // modelUsage がなければ置かない
+  say("最後", id);
+  procs[2].emit({ type: "result", is_error: false, result: "答え", session_id: "c1" });
+  await tick();
+  assert.equal(last().tok, undefined);
+});

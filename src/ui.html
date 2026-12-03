@@ -71,6 +71,30 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #history .lines { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; font-size: 13px; }
 #history .lines .r { color: var(--sub); }
 #history .empty { color: var(--sub); }
+/* 振り返り：数字の列と、時間の帯（人の発言・同時に動いていた数・セッションごとの段）。濃い緑ほど、そのセッションが忙しかった */
+#history { --g1: #b9e0c3; --g2: #7fc495; --g3: #3f9a62; --g4: #1f6b3f; --g5: #0f4426; }
+@media (prefers-color-scheme: dark) { #history { --g1: #1d4a2c; --g2: #2a6b3f; --g3: #3f9a5e; --g4: #6cc48a; --g5: #a8e6bb; } }
+.rv { display: flex; flex-direction: column; gap: 10px; }
+.rv-stats { display: flex; flex-wrap: wrap; gap: 4px 22px; }
+.rv-stats span { display: inline-flex; align-items: center; gap: 6px; color: var(--sub); }
+.rv-stats b { font-size: 20px; line-height: 1.1; color: var(--ink); font-variant-numeric: tabular-nums; }
+.rv-tl { display: grid; grid-template-columns: 18px 1fr; gap: 3px 8px; align-items: center; }
+.rv-tl .lab { display: flex; justify-content: flex-end; color: var(--sub); font-size: 10px; font-variant-numeric: tabular-nums; }
+.rv-tl .lane { position: relative; height: 12px; background: var(--soft); border-radius: 3px; }
+.rv-tl .lane.you { height: 12px; background: none; border-bottom: 1px solid var(--line); border-radius: 0; }
+.rv-tl .lane.par { height: 6px; background: none; }
+.rv-tl .tick { position: absolute; bottom: 0; height: 10px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--ink); opacity: .5; }
+.rv-tl .par i { position: absolute; top: 0; bottom: 0; background: var(--ink); }
+.rv-tl .life { position: absolute; top: 2px; bottom: 2px; border-radius: 4px; background: color-mix(in srgb, var(--g1) 45%, var(--soft)); box-shadow: 0 0 0 1.5px var(--panel); }
+.rv-tl .life.roomed { border-left: 3px solid hsl(var(--rh) 60% 50%); }
+.rv-tl .life i { position: absolute; top: -2px; bottom: -2px; }
+.rv-tl .gap { position: absolute; top: 50%; height: 0; margin-top: -1px; border-top: 2px dotted var(--g3); }
+.rv-tl.hl [data-rx] { opacity: .2; }
+.rv-tl.hl [data-rx].on { opacity: 1; }
+.rv-tl .axis { position: relative; height: 14px; color: var(--sub); font-size: 10px; font-variant-numeric: tabular-nums; }
+.rv-tl .axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.rv-key { display: flex; align-items: center; gap: 3px; justify-content: flex-end; color: var(--sub); }
+.rv-key i { width: 12px; height: 7px; border-radius: 2px; }
 #top .brand { margin-right: 0; }
 #quota { position: relative; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
 /* マウスを載せたらすぐ出る吹き出し：いつ戻るか */
@@ -587,6 +611,21 @@ const L = {
   historyEmpty: "まだリセットしていない",
   historyWhen: (t, n) => `${t} にリセット・セッション ${n} 本`,
   historyChat: (n) => `チャット（${n}）`,
+  rvNow: "いまのボード",
+  rvNone: "まだ動いたセッションがない",
+  rvAsks: "人が答えた問い",
+  rvDone: "セッションが done と言った回数",
+  rvPlan: "計画の済んだ項目",
+  rvMax: "同時に動いていた数の最大",
+  rvAvg: "動いていたあいだに、同時に動いていた数の平均",
+  rvTok: (t, f) => `トークン（入力 ${f(t.in)}・出力 ${f(t.out)}・キャッシュから読んだ ${f(t.cr)}・キャッシュに書いた ${f(t.cw)}）`,
+  rvSays: (n) => `人の発言（${n}）`,
+  rvConc: (a, n) => `${a}　${n} 本動いていた`,
+  rvConcLab: "同時に動いていた数（濃いほど多い）",
+  rvRun: (x, a, b, n) => `${x}　${a}–${b}・出来事 ${n}`,
+  rvWait: (x) => `${x}　待ち`,
+  rvGap: (x, a, b) => `${x}　畳んでいた ${a}–${b}`,
+  rvKey: "セッションごとの、10 分の出来事（道具を使った・答えを書いた）の数：3 未満・8 未満・15 未満・25 未満・25 以上",
   reset: "リセット",
   resetTitle: "チャットを空にし、動いていないセッションを一覧から外す（記録は消えない）",
   undo: "元に戻す",
@@ -932,6 +971,13 @@ const ICON = {
     // 砂時計：上下の板と、くびれたガラス。下に溜まった砂
     hold: svg('<path d="M5 3h14M5 21h14"/><path d="M7 3v2.5c0 2.5 5 4.5 5 6.5s-5 4-5 6.5V21M17 3v2.5c0 2.5-5 4.5-5 6.5s5 4 5 6.5V21"/><path d="M8.5 20.2c.6-1.6 2-2.6 3.5-3.4 1.5.8 2.9 1.8 3.5 3.4z" fill="currentColor" stroke="none"/>'),
   },
+  // 振り返りの数字：問い（丸に？）・計画（チェックの並び）・並行（横の線）・平均（波）・トークン（硬貨）・出来事（稲妻）
+  rvAsk: svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14"/><path d="M12 17.5h.01"/>'),
+  rvPlan: svg('<path d="M10 6h10M10 12h10M10 18h10"/><path d="M3 6l1.5 1.5L7 5M3 12l1.5 1.5L7 11"/><circle cx="5" cy="18" r="1.3"/>'),
+  rvMax: svg('<path d="M4 7h16M4 12h16M4 17h10"/>'),
+  rvAvg: svg('<path d="M4 18h16"/><path d="M4 13h4l3-6 3 9 2-4h4"/>'),
+  rvTok: svg('<circle cx="12" cy="12" r="9"/><path d="M12 6.5v11M15 9.5c0-1.2-1.3-2-3-2s-3 .8-3 2 1.3 1.8 3 2.3 3 1.1 3 2.3-1.3 2-3 2-3-.8-3-2"/>'),
+  rvBolt: svg('<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>'),
   human: svg('<circle cx="12" cy="7" r="3.5"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>'),
 };
 // 状態の印：アイコンだけ。名前はマウスを載せると出る
@@ -1723,13 +1769,85 @@ function renderHistory() {
     }).join("");
     const first = h.chat.map((c) => said.get(c.say)).find(Boolean);
     return `<div class="era"><div class="when">${esc(L.historyWhen(whenOf(h.at), xs.length))}${chipBtn(`data-era="${h.seq}"`, ICON.undo, L.eraBack, L.eraBackTitle)}</div>` +
+      reviewOf(h.seq) +
       (first ? `<div class="first">${esc(first.fair ?? first.text)}</div>` : "") +
       (xs.length ? `<div class="tags">${xs.map((x) => `<span class="tag" data-era-go="${h.seq}:${x.id}" title="${esc(headOf(x.last))}"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${statusOf(x)}</span>`).join("")}</div>` : "") +
       (h.chat.length ? `<details><summary>${esc(L.historyChat(h.chat.length))}</summary><div class="lines">${lines}</div></details>` : "") + `</div>`;
   };
+  loadReview();
+  const now = reviewOf(null);
   $("#history").innerHTML = `<div class="bar"><span>${esc(L.historyHead)}</span>${iconBtn("data-history-close", ICON.close, L.historyClose)}</div>` +
+    (now ? `<div class="era"><div class="when">${esc(L.rvNow)}</div>${now}</div>` : "") +
     (eras.length ? eras.map(era).join("") : `<div class="empty">${esc(L.historyEmpty)}</div>`);
 }
+
+// 振り返り：履歴を開いたときに記録から数えてもらう（開いているあいだは 30 秒ごとに読み直す）
+let reviews = null, reviewAt = 0;
+function loadReview() {
+  if (Date.now() - reviewAt < 30000) return;
+  reviewAt = Date.now();
+  fetch("/api/review").then((r) => (r.ok ? r.json() : null)).then((j) => {
+    if (!Array.isArray(j)) return;
+    reviews = j;
+    if (hist && peek == null) renderHistory();
+  }).catch(() => {});
+}
+const hm = (t) => { const d = new Date(t); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
+const kilo = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+// 濃さ：10 分の出来事の数を 5 段に（日をまたいで比べられるよう、決まった目盛り）
+const rvLevel = (n) => (n < 3 ? 1 : n < 8 ? 2 : n < 15 ? 3 : n < 25 ? 4 : 5);
+const RV_BUCKET = 10 * 60 * 1000;
+// 一枚のボードの振り返り（era が null ならいまのボード）。まだ数えていなければ空
+function reviewOf(era) {
+  const b = reviews?.find((r) => r.era === era);
+  if (!b) return "";
+  if (b.from == null) return era == null ? "" : `<div class="rv"><span class="empty">${esc(L.rvNone)}</span></div>`;
+  const span = Math.max(b.to - b.from, 60000), at = (t) => ((t - b.from) / span) * 100, w = (a, z) => Math.max(((z - a) / span) * 100, 0.15);
+  const s = b.stats, tok = s.tok.in + s.tok.out + s.tok.cr + s.tok.cw;
+  const stat = (icon, v, title) => `<span title="${esc(title)}">${icon}<b>${esc(v)}</b></span>`;
+  const stats = [stat(ICON.rvAsk, s.asks, L.rvAsks), stat(ICON.st.done, s.done, L.rvDone), stat(ICON.rvPlan, s.plan, L.rvPlan),
+    stat(ICON.rvMax, s.max, L.rvMax), stat(ICON.rvAvg, s.avg, L.rvAvg), stat(ICON.rvTok, kilo(tok), L.rvTok(s.tok, kilo))].join("");
+  const you = b.says.map((t) => `<i class="tick" style="left:${at(t)}%"></i>`).join("");
+  const par = b.conc.map(([t, n], i) => (n && b.conc[i + 1] ? `<i style="left:${at(t)}%;width:${w(t, b.conc[i + 1][0])}%;opacity:${n / s.max}" title="${esc(L.rvConc(hm(t), n))}"></i>` : "")).join("");
+  const lane = (xs) => xs.map((x) => {
+    const who = `${x.sym} ${x.name}`.trim(), room = x.room && manyRooms() ? ` roomed" style="--rh:${roomHue(x.room)};` : `" style="`;
+    return x.lives.map(([a, z], j) => {
+      const gap = j ? `<span class="gap" data-rx="${x.id}" style="left:${at(x.lives[j - 1][1])}%;width:${w(x.lives[j - 1][1], a)}%" title="${esc(L.rvGap(who, hm(x.lives[j - 1][1]), hm(a)))}"></span>` : "";
+      // 答えていたあいだを、10 分の区切りごとに、そのセッションの出来事の数で塗る
+      const segs = x.runs.filter(([p, q]) => q > a && p < z).flatMap(([p, q]) => {
+        const out = [];
+        for (let k = Math.floor(p / RV_BUCKET) * RV_BUCKET; k < q; k += RV_BUCKET) {
+          const c = Math.max(p, k), d = Math.min(q, k + RV_BUCKET), n = x.acts[k] ?? 0;
+          out.push(`<i style="left:${((c - a) / Math.max(z - a, 1)) * 100}%;width:${((d - c) / Math.max(z - a, 1)) * 100}%;background:var(--g${rvLevel(n)})" title="${esc(L.rvRun(who, hm(c), hm(d), n))}"></i>`);
+        }
+        return out;
+      }).join("");
+      return `${gap}<span class="life${room}left:${at(a)}%;width:${w(a, z)}%" data-rx="${x.id}" title="${esc(L.rvWait(who))}">${segs}</span>`;
+    }).join("");
+  }).join("");
+  // 時刻の目盛り：一時間ごと（長ければ二時間ごと）
+  const step = span > 8 * 3600e3 ? 2 : 1, ticks = [];
+  for (let d = new Date(b.from); ; ) {
+    d.setMinutes(0, 0, 0); d.setHours(d.getHours() + (ticks.length ? step : 1));
+    if (d.getTime() > b.to) break;
+    ticks.push(d.getTime());
+  }
+  return `<div class="rv"><div class="rv-stats">${stats}</div><div class="rv-tl">` +
+    `<span class="lab" title="${esc(L.rvSays(b.says.length))}">${ICON.human}</span><div class="lane you">${you}</div>` +
+    `<span class="lab" title="${esc(L.rvConcLab)}">${ICON.rvMax}</span><div class="lane par">${par}</div>` +
+    b.lanes.map((xs, i) => `<span class="lab">${i + 1}</span><div class="lane">${lane(xs)}</div>`).join("") +
+    `<span></span><div class="axis">${ticks.map((t) => `<span style="left:${at(t)}%">${hm(t)}</span>`).join("")}</div>` +
+    `<span></span><div class="rv-key" title="${esc(L.rvKey)}">${ICON.rvBolt}${[1, 2, 3, 4, 5].map((k) => `<i style="background:var(--g${k})"></i>`).join("")}</div>` +
+    `</div></div>`;
+}
+// 段の棒に当てると、そのセッションの棒と点線だけを残す
+$("#history").addEventListener("mouseover", (e) => {
+  const t = e.target.closest("[data-rx]"), tl = e.target.closest(".rv-tl");
+  for (const el of $("#history").querySelectorAll(".rv-tl.hl")) if (el !== tl || !t) el.classList.remove("hl");
+  if (!t || !tl) return;
+  tl.classList.add("hl");
+  for (const el of tl.querySelectorAll("[data-rx]")) el.classList.toggle("on", el.dataset.rx === t.dataset.rx);
+});
 
 function render() {
   renderSettings();
@@ -1910,7 +2028,7 @@ document.addEventListener("click", (e) => {
     opening = id;
     return void post("/api/restore", { era }).then(openBack);
   }
-  if (t("[data-history]") || t("[data-history-close]")) { hist = !hist && !t("[data-history-close]"); peek = null; return render(); }
+  if (t("[data-history]") || t("[data-history-close]")) { hist = !hist && !t("[data-history-close]"); peek = null; if (hist) reviewAt = 0; return render(); }
   if (e.target.closest("[data-side]")) { layout.sideOff = !layout.sideOff; saveLayout(); return renderPeek(); }
   // リセットは確かめずに走らせる（記録は消えず、次に話すまでは「元に戻す」で戻せる）
   if (e.target.closest("[data-reset]")) post("/api/reset").then(() => open(null));
