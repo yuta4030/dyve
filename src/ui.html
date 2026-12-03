@@ -464,7 +464,17 @@ main.dim > * { filter: blur(1.5px); opacity: .35; pointer-events: none; }
 #prefs .ru .rt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #prefs .ru .rid { color: var(--sub); font: 11px ui-monospace, Menlo, monospace; }
 #prefs .props { display: flex; gap: 6px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 6px; margin-top: 4px; }
-.info a.no { color: var(--fail) !important; }
+.info a.no, .infopop a.no { color: var(--fail) !important; }
+.info.merged { -webkit-mask-image: none; mask-image: none; flex-wrap: wrap; overflow: visible; }
+.info .pill { flex: none; color: var(--ink); }
+.info .pill.on { border-color: var(--ink); }
+.info .infotog { flex: none; margin-inline: 2px; }
+.infopop { order: 2; flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 4px; max-height: 30vh; overflow: auto; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.infopop a { display: inline-flex; align-items: center; gap: 4px; max-width: 260px; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--ink); font-size: 12px; text-decoration: none; }
+.infopop a:hover { border-color: var(--sub); }
+.infopop a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.infopop svg { flex: none; }
+.info a svg, .infopop a svg { width: 13px; height: 13px; }
 #prefs a { color: var(--run); }
 @media (max-width: 760px) { #prefs { left: 8px; right: 8px; top: 8px; bottom: calc(45vh + 8px); grid-template-columns: 44px minmax(0, 1fr); } #prefs .rail span, #prefs .rail .h { display: none; } #prefs .rail { padding: 10px 4px; } #prefs .rail button { justify-content: center; padding: 8px 0; } #prefs .pbody { padding: 44px 12px 12px; } }
 </style>
@@ -637,6 +647,9 @@ const L = {
   },
   original: (t) => `元の文：${t}`,
   infoNav: "見たもの・書いたもの",
+  infoKinds: { page: "見たページ", file: "書いたファイル", k2: "決断ルール", link: (host) => `リンク（${host}）` },
+  infoMerge: "種類ごとにまとめる",
+  infoSpread: "一つずつ並べる",
   askSend: "送る",
   askSendTitle: "選んだ答えを、まとめてこのセッションに送る",
   askDrop: "質問を下げる",
@@ -1309,39 +1322,64 @@ const mcpUses = (x, name) => {
   return x.flow.filter((f) => f.who === "tool" && f.text.startsWith(head)).length;
 };
 
+// 見出しの帯の札：見たページ・書いたファイル・決断ルール・リンクの決まりごと（種類）に分ける
+// まとめる（既定）：二つ以上ある種類は、アイコンと数の一つのチップにし、押すと帯の下にその種類を全部並べる。並べる：これまでどおり一つずつ
+let infoOpen = null; // 開いている種類（画面の中だけ）
 function infoOf(x) {
   const icon = { page: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>', file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/>', rule: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>' };
   const ico = (k) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon[k]}</svg>`;
-  const items = (x.info ?? []).map((i) => {
+  const groups = [];
+  const group = (key, ic, name) => {
+    let g = groups.find((y) => y.key === key);
+    if (!g) groups.push((g = { key, ic, name, items: [] }));
+    return g;
+  };
+  // 新しいものを先に
+  for (const i of [...(x.info ?? [])].reverse()) {
     if (i.kind === "page") {
       let host = i.ref;
       try { host = new URL(i.ref).host.replace(/^www\./, ""); } catch {}
-      return `<a href="${esc(i.ref)}" target="_blank" rel="noopener" title="${esc(i.ref)}" style="color: var(--ink)">${ico("page")}<span>${esc(host)}</span></a>`;
-    }
-    return `<a href="#" class="file" data-open="${esc(i.ref)}" title="${esc(i.ref)}" style="color: var(--ink); text-decoration: none">${ico("file")}<span>${esc(i.ref.split("/").pop())}</span></a>`;
-  });
-  // リンクの決まりに当てはまる言葉（新しく出たものから 6 つ）
-  const seenRef = new Set(), rules = [];
-  for (const f of [...x.flow].reverse()) {
-    if (f.who !== "ai") continue;
-    for (const r of LINK_RULES) for (const m of f.text.matchAll(r.re)) {
-      if (seenRef.has(m[0]) || rules.length >= 6) continue;
-      seenRef.add(m[0]);
-      rules.push(`<a href="${esc(r.url.replace(/\$(\d)/g, (_, n) => m[Number(n)] ?? ""))}" target="_blank" rel="noopener" title="${esc(m[0])}">${ico("rule")}<span>${esc(m[0])}</span></a>`);
-    }
+      group("page", ico("page"), L.infoKinds.page).items.push(`<a href="${esc(i.ref)}" target="_blank" rel="noopener" title="${esc(i.ref)}" style="color: var(--ink)">${ico("page")}<span>${esc(host)}</span></a>`);
+    } else group("file", ico("file"), L.infoKinds.file).items.push(`<a href="#" class="file" data-open="${esc(i.ref)}" title="${esc(i.ref)}" style="color: var(--ink); text-decoration: none">${ico("file")}<span>${esc(i.ref.split("/").pop())}</span></a>`);
   }
   // 決断ルール：このセッションがルールで決めた・言い直された・出した提案（押すと役の面）
-  const k2 = [];
+  const seenRef = new Set();
   for (const e of [...(state.k2 ?? [])].reverse()) {
-    if (e.session !== x.id || k2.length >= 6) continue;
+    if (e.session !== x.id) continue;
     for (const id of e.act === "propose" ? [e.proposal].filter(Boolean) : e.rules) {
-      if (seenRef.has(id) || k2.length >= 6) continue;
+      if (seenRef.has(id)) continue;
       seenRef.add(id);
-      k2.push(`<a href="#" data-k2-open class="${e.act === "reject" ? "no" : ""}" title="${esc(`${L.k2Chip[e.act]}${e.decision ? ` · ${e.decision}` : ""}`)}">${e.act === "propose" ? ICON.pen : ICON.rule}<span>${esc(id)}</span></a>`);
+      group("k2", ICON.rule, L.infoKinds.k2).items.push(`<a href="#" data-k2-open class="${e.act === "reject" ? "no" : ""}" title="${esc(`${L.k2Chip[e.act]}${e.decision ? ` · ${e.decision}` : ""}`)}">${e.act === "propose" ? ICON.pen : ICON.rule}<span>${esc(id)}</span></a>`);
     }
   }
-  const all = [...items.reverse(), ...k2, ...rules];
-  return all.length ? `<nav class="info" aria-label="${esc(L.infoNav)}">${all.join("")}</nav>` : "";
+  // リンクの決まりに当てはまる言葉（新しく出たものから。決まりごとに一つの種類。並べるときは 6 つまで）
+  for (const f of [...x.flow].reverse()) {
+    if (f.who !== "ai") continue;
+    LINK_RULES.forEach((r, n) => {
+      for (const m of f.text.matchAll(r.re)) {
+        if (seenRef.has(m[0])) continue;
+        seenRef.add(m[0]);
+        let host = r.url;
+        try { host = new URL(r.url.replace(/\$\d/g, "x")).host.replace(/^www\./, ""); } catch {}
+        group(`link${n}`, ICON.link, L.infoKinds.link(host)).items.push(`<a href="${esc(r.url.replace(/\$(\d)/g, (_, k) => m[Number(k)] ?? ""))}" target="_blank" rel="noopener" title="${esc(m[0])}">${ICON.link}<span>${esc(m[0])}</span></a>`);
+      }
+    });
+  }
+  const count = groups.reduce((n, g) => n + g.items.length, 0);
+  if (!count) return "";
+  const all = !!layout.infoAll;
+  // 種類が並ぶより多いときだけ、まとめる・並べるを切り替えられる
+  const toggle = count > groups.length ? iconBtn(`data-info-all aria-pressed="${all}"`, all ? ICON.fold : ICON.unfold, all ? L.infoMerge : L.infoSpread, "infotog") : "";
+  if (all) {
+    infoOpen = null;
+    return `<nav class="info" aria-label="${esc(L.infoNav)}">${toggle}${groups.flatMap((g) => (g.key.startsWith("link") ? g.items.slice(0, 6) : g.items)).join("")}</nav>`;
+  }
+  if (!groups.some((g) => g.key === infoOpen && g.items.length > 1)) infoOpen = null;
+  const chips = groups.map((g) => (g.items.length === 1 ? g.items[0]
+    : chipBtn(`data-info-group="${esc(g.key)}" aria-expanded="${infoOpen === g.key}"`, g.ic, String(g.items.length), `${g.name}（${g.items.length}）`, infoOpen === g.key ? "on" : "")));
+  const open = groups.find((g) => g.key === infoOpen);
+  return `<nav class="info merged" aria-label="${esc(L.infoNav)}">${chips.join("")}${toggle}</nav>` +
+    (open ? `<div class="infopop" aria-label="${esc(open.name)}">${open.items.join("")}</div>` : "");
 }
 
 // 計画の項目の印（これから・やっている・済んだ）。名前は title
@@ -2157,6 +2195,9 @@ document.addEventListener("click", (e) => {
   }
   if (t("[data-history]") || t("[data-history-close]")) { hist = !hist && !t("[data-history-close]"); peek = null; if (hist) reviewAt = 0; return render(); }
   if (e.target.closest("[data-side]")) { layout.sideOff = !layout.sideOff; saveLayout(); return renderPeek(); }
+  // 帯の札：種類のチップを押すと、その種類を帯の下に並べる（もう一度押すと閉じる）。まとめる・並べるはブラウザに覚える
+  if (e.target.closest("[data-info-group]")) { const k = e.target.closest("[data-info-group]").dataset.infoGroup; infoOpen = infoOpen === k ? null : k; return renderPeek(); }
+  if (e.target.closest("[data-info-all]")) { layout.infoAll = !layout.infoAll; saveLayout(); return renderPeek(); }
   // リセットは確かめずに走らせる（記録は消えず、次に話すまでは「元に戻す」で戻せる）
   if (e.target.closest("[data-reset]")) post("/api/reset").then(() => open(null));
   if (t("[data-gear]")) return gear ? closePrefs() : openPrefs();
@@ -2181,6 +2222,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && gear && !e.isComposing) { e.preventDefault(); return closePrefs(); }
   if (screenKey(e)) { e.preventDefault(); return; }
   if (e.key === "Escape" && roomOpen) { roomOpen = false; return renderRoomPick(); }
+  if (e.key === "Escape" && infoOpen != null && peek != null) { infoOpen = null; return renderPeek(); }
   if (e.key === "Escape" && peek != null) open(null);
   // 作業する場所の欄は Enter で変える（変換中の Enter は除く）
   if (e.key === "Enter" && !e.isComposing && e.target.matches?.("[data-room]")) { e.preventDefault(); setRoom(e.target.value); }

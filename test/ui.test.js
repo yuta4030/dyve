@@ -297,3 +297,9 @@ test("計画の「人がやる」項目の印は押せるボタン（iconBtn）�
   assert.ok(script.indexOf('closest("[data-check]")') < script.indexOf('closest("[data-go]")'));
   assert.match(script, /post\("\/api\/check", \{ session, index, text: it\.text, done: it\.status !== "done" \}\)/);
 });
+
+test("見出しの帯の札は種類ごとにまとめ、まとめたものはチップ（chipBtn）。押すと帯の下に並べ、並べ方はブラウザに覚える", () => {
+  assert.match(script, /chipBtn\(`data-info-group="\$\{esc\(g\.key\)\}"/);
+  assert.match(script, /layout\.infoAll = !layout\.infoAll; saveLayout\(\)/);
+  assert.match(script, /<div class="infopop"/);
+});

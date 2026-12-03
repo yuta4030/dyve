@@ -208,14 +208,14 @@ export const KINDS = {
   shadow: (b) => ({ say: need(b.say, "発言"), ...(b.by && typeof b.by === "object" && Array.isArray(b.by.says) ? { by: b.by } : {}), ...(b.error ? { error: String(b.error) } : {}) }),
 };
 
-// 右上の情報：道具の一行から、見たページと書いたファイルを拾う（新しいものを後ろに、同じものは一つに、12 まで）
+// 右上の情報：道具の一行から、見たページと書いたファイルを拾う（新しいものを後ろに、同じものは一つに、40 まで。画面では種類ごとにまとめる）
 const PAGE = /^(WebFetch) (https?:\/\/\S+)/;
 const FILE = /^(Edit|Write|MultiEdit|NotebookEdit) (\S.*)$/;
 function noteInfo(x, line) {
   const m = line.match(PAGE) ?? line.match(FILE);
   if (!m) return;
   const it = { kind: PAGE.test(line) ? "page" : "file", ref: m[2].trim() };
-  x.info = [...(x.info ?? []).filter((i) => i.ref !== it.ref), it].slice(-12);
+  x.info = [...(x.info ?? []).filter((i) => i.ref !== it.ref), it].slice(-40);
 }
 
 // まだ取り消せる発言：届けていて（または届け先を決めているところで）、セッションがまだ答え終えていないもの
