@@ -7,7 +7,8 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { cancelable, rewindable, shown } from "./state.js";
 import { withUser, userPart } from "./user.js";
-import { rulesPart } from "./k2down.js";
+import { rulesPart, k2Of, k2Proposal } from "./k2down.js";
+import { callIn } from "./kakari.js";
 import { Outputs, diffOf, resultText, clipOut } from "./outputs.js";
 
 const PROMPT = fileURLToPath(new URL("../prompts/セッション.md", import.meta.url));
@@ -172,7 +173,7 @@ export function toolLine(name, input = {}) {
 export function withPointed(state, q) {
   if (!q) return "";
   // 清書したものは頼みとして渡し、元の文も削らずに添える（貼り付けた材料が清書で落ちても、届くように）
-  const text = q.fair && q.fair !== q.text ? `${q.fair}\n\n［dyve：上は係が清書した文。人が言った・貼った元の文はそのまま次に写す］\n${q.text}` : q.text;
+  const text = q.fair && q.fair !== q.text ? `${q.fair}\n\n［dyve：上は${state.call ?? "係"}が清書した文。人が言った・貼った元の文はそのまま次に写す］\n${q.text}` : q.text;
   const refs = (q.ref ?? []).map((id) => state.said.find((r) => r.id === id)).filter((r) => r && !r.canceled);
   const from = q.quote ? state.sessions.find((x) => x.id === q.from) : null;
   const root = q.of ?? q.id;
@@ -266,7 +267,7 @@ export class Sessions {
     const rules = this.k2down?.rules(x.room ?? this.room) ?? null;
     const ruled = rules === p.rules ? ""
       : rules === null ? "\n［dyve：k2down のルールはこの場所では使わなくなった。ここからは決断ルールの指示に従わない］\n"
-      : p.rules === null ? `\n［dyve：この場所で k2down の決断ルールを使いはじめた。ここからは次に従う］\n\n${this.k2down.prompt(x.room ?? this.room)}\n\n${rulesPart(rules)}\n`
+      : p.rules === null ? `\n［dyve：この場所で k2down の決断ルールを使いはじめた。ここからは次に従う］\n\n${this.k2down.prompt(x.room ?? this.room, session)}\n\n${rulesPart(rules)}\n`
       : `\n［dyve：k2down のルールが変わった。ここからは、起きたときに読んだものに代えて、次のルールを使う］\n\n${rulesPart(rules)}\n`;
     p.rules = rules;
     const temp = x.temp ? "\n［dyve：このセッションの名前は仮（発言の頭を切ったもの）。何の仕事かわかったら、dyve の name で短い名前を付ける］" : "";
@@ -313,7 +314,10 @@ export class Sessions {
       }
       // 道具の結果は、記録ではなく outputs に置く（画面で開いたときに読む）。サブエージェントの中の道具も同じ
       if (ev.type === "user" && Array.isArray(ev.message?.content)) {
-        for (const c of ev.message.content) if (c?.type === "tool_result" && c.tool_use_id) this.outputs.put(session, c.tool_use_id, { out: clipOut(resultText(c.content)), ...(c.is_error ? { error: true } : {}) });
+        for (const c of ev.message.content) if (c?.type === "tool_result" && c.tool_use_id) {
+          this.outputs.put(session, c.tool_use_id, { out: clipOut(resultText(c.content)), ...(c.is_error ? { error: true } : {}) });
+          this.k2done(c);
+        }
       }
       // サブエージェントの答えが返ったら、もう動いていない（裏で動かしたものは、終わりの知らせまで待つ）
       if (ev.type === "user" && !ev.parent_tool_use_id && Array.isArray(ev.message?.content)) {
@@ -429,7 +433,9 @@ export class Sessions {
     p.userNote = userPart(this.user, "セッション");
     // 決断ルールは、使い方といまのルールを dyve の指示の後ろ（利用者の書き足しの前）に足す（その場所で使うときだけ）
     p.rules = this.k2down?.rules(x.room ?? this.room) ?? null;
-    const base = p.rules !== null ? `${this.prompt}\n\n${this.k2down.prompt(x.room ?? this.room)}\n\n${rulesPart(p.rules)}` : this.prompt;
+    // 係の呼び名を変えていれば、指示の「係」もそれにする
+    const own = callIn(this.prompt, this.log.state.call);
+    const base = p.rules !== null ? `${own}\n\n${this.k2down.prompt(x.room ?? this.room, session)}\n\n${rulesPart(p.rules)}` : own;
     p.h = this.spawn({ args: claudeArgs({ prompt: withUser(base, this.user, "セッション"), resume: x.claude, resumeAt: x.resumeAt, model: this.model, effort: this.effort, mcp: this.mcpUrl?.(session) ?? null, subText: this.subText }), cwd: x.room ?? this.room }, emit);
     this.procs.set(session, p);
     p.h.done.then(({ code, stderr }) => {
@@ -586,9 +592,23 @@ export class Sessions {
 
   // 道具を使ったことを記録に置く（id は道具の呼び出しの ID。結果を outputs から引くため）。書き換える道具なら差分を outputs に置く
   toolStep(session, c, sub = null) {
+    // k2down に記録したコマンド（apply・reject・propose）は、結果が返ってうまくいったら記録に残す（振り返りで、どのルールがどれだけ使われたかを見るため）
+    const k2 = c.name === "Bash" && c.id ? k2Of(c.input?.command, this.k2down?.cmd) : null;
+    if (k2) (this.k2wait ??= new Map()).set(String(c.id), { session, ...k2 });
     const diff = diffOf(c.name, c.input);
     if (diff && c.id) this.outputs.put(session, c.id, { diff });
     this.log.add("step", { session, what: "tool", text: toolLine(c.name, c.input), ...(sub ? { sub } : {}), ...(c.id ? { id: String(c.id) } : {}), ...(diff && c.id ? { diff: true } : {}) });
+  }
+
+  // k2down に記録したコマンドの結果が返った：うまくいっていれば記録に残す（提案なら、返った提案の ID も）
+  k2done(c) {
+    const w = this.k2wait?.get(String(c.tool_use_id));
+    if (!w) return;
+    this.k2wait.delete(String(c.tool_use_id));
+    const out = resultText(c.content);
+    if (c.is_error || /^error:/m.test(out)) return;
+    const proposal = w.act === "propose" ? k2Proposal(out) : null;
+    this.log.add("k2", { session: w.session, act: w.act, rules: w.rules, ...(w.decision ? { decision: w.decision } : {}), ...(proposal ? { proposal } : {}) });
   }
 
   // outputs に置く中身の鍵（考え・サブエージェントの文）

@@ -4,6 +4,8 @@
 //     人が答えを押した          → k2down decide --outcome none（人が決めた。新しいルールの候補になる）
 //   セッションに渡すもの：使い方（prompts/k2down.md）と、いまのルール（k2down list。rules.json が変わったときだけ読み直す）
 //   ルールで決めた（apply）・言い直された（reject）・ルールにする提案（propose）は、意味がわかるセッションが自分で記録する
+//     決断 ID は dyve-s<セッション>-<番号>（k2down の report から、どのセッションの話かをたどれるように）
+//     dyve は、セッションが打ったそのコマンドを拾って記録（k2）にも残す（振り返りで、どのルールがどれだけ使われたかを見るため）
 // どこのルールを使うか（場所ごと）
 //   1. 場所の root に k2down の rules.json があれば、その場所の store（k2down を場所で打ったときと同じ。範囲は付けない）
 //   2. なければ、--k2down で渡した共有の store。範囲（scope）に場所のフォルダの名前を使い、その範囲と範囲のないルールを渡す
@@ -53,7 +55,46 @@ const isRules = (file) => {
 const execRun = (cmd) => (dir, args) => new Promise((resolve, reject) => {
   execFile(cmd, ["--dir", dir, ...args], { timeout: 30000 }, (e, out, err) => (e ? reject(new Error(oneLine(err) || e.message)) : resolve(out)));
 });
-const execList = (cmd) => (dir, scope) => execFileSync(cmd, ["--dir", dir, "list", ...(scope ? ["--scope", scope] : [])], { encoding: "utf8", timeout: 10000 });
+const execList = (cmd) => (dir, scope, json = false) => execFileSync(cmd, ["--dir", dir, "list", ...(scope ? ["--scope", scope] : []), ...(json ? ["--json"] : [])], { encoding: "utf8", timeout: 10000 });
+
+// 決断 ID の頭：dyve-s<セッション>-（セッションが番号を足す。人に聞いた問いの dyve-<記録の番号>-<並び> とは別）
+export const decisionOf = (session) => `dyve-s${session}-`;
+
+const RULE_ID = /^R(-[0-9a-z]{5}|\d{3,})$/;
+const ACTS = new Set(["apply", "reject", "propose"]);
+// シェルの一行を、ざっと語に分ける（引用符はほどく）
+const words = (line) => [...line.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'|(\S+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+
+// セッションが打ったコマンドから、k2down への記録（apply・reject・propose）を拾う。なければ null
+// { act, rules, decision }。cmd：dyve が呼ぶ k2down のコマンド（その名前でも拾う）
+export function k2Of(command, cmd = "k2down") {
+  if (typeof command !== "string" || !command.includes("k2down") && !(cmd && command.includes(path.basename(cmd)))) return null;
+  const names = new Set(["k2down", cmd ? path.basename(cmd) : null].filter(Boolean));
+  for (const part of command.split(/\n|;|&&|\|\||\|/)) {
+    const w = words(part);
+    const at = w.findIndex((t) => names.has(path.basename(t)));
+    if (at < 0) continue;
+    const rest = w.slice(at + 1);
+    const i = rest.findIndex((t) => ACTS.has(t));
+    if (i < 0) continue;
+    const args = rest.slice(i + 1);
+    let decision = null;
+    const rules = [];
+    for (let j = 0; j < args.length; j++) {
+      const t = args[j];
+      if (t === "--decision") { decision = args[++j] ?? null; continue; }
+      if (t.startsWith("--decision=")) { decision = t.slice(11); continue; }
+      // 値をとるほかのオプションは、値ごと飛ばす
+      if (/^--(problem|reason|scope|source|dir|predicted|actual|outcome)$/.test(t)) { j++; continue; }
+      if (RULE_ID.test(t)) rules.push(t);
+    }
+    return { act: rest[i], rules: [...new Set(rules)], ...(decision ? { decision } : {}) };
+  }
+  return null;
+}
+
+// propose の答えから、提案の ID を取る（なければ null）
+export const k2Proposal = (out) => String(out ?? "").match(/\bP-[0-9a-z]{5}\b/)?.[0] ?? null;
 
 export class K2down {
   // dir：共有の store（--k2down。なければ場所の root のものだけ使う）。room：セッションの場所がわからないときの場所
@@ -136,8 +177,21 @@ export class K2down {
     return this.cache.get(id)?.text ?? "";
   }
 
-  // セッションへの指示：使い方（room はそのセッションが起きる場所）。範囲を使わない store なら、範囲の行は外す。使わない場所は null
-  prompt(room = null) {
+  // その場所のいまのルールを、一つずつ（{ id, rule, scopes }）。役の面で並べるため。使わない場所は null、読めなければ error
+  ruleList(room = null) {
+    const store = this.storeOf(room);
+    if (!store) return null;
+    if (stamp(store.dir) === null) return { ...store, rules: [] };
+    try {
+      const j = JSON.parse(String(this.list(store.dir, store.scope, true)));
+      return { ...store, rules: (j.rules ?? []).map((r) => ({ id: String(r.id), rule: String(r.rule ?? ""), ...(r.scopes?.length ? { scopes: r.scopes.map(String) } : {}) })) };
+    } catch (e) {
+      return { ...store, rules: [], error: oneLine(e.stderr || e.message) };
+    }
+  }
+
+  // セッションへの指示：使い方（room はそのセッションが起きる場所、session は決断 ID に使う）。範囲を使わない store なら、範囲の行は外す。使わない場所は null
+  prompt(room = null, session = 0) {
     const store = this.storeOf(room);
     if (!store) return null;
     const cmd = /\s/.test(this.cmd) ? JSON.stringify(this.cmd) : this.cmd;
@@ -145,7 +199,8 @@ export class K2down {
       .filter((l) => store.scope || !l.includes("{scope}"))
       .join("\n")
       .replaceAll("{k2down}", `${cmd} --dir ${JSON.stringify(store.dir)}`)
-      .replaceAll("{scope}", store.scope ?? "");
+      .replaceAll("{scope}", store.scope ?? "")
+      .replaceAll("{decision}", decisionOf(session));
   }
 }
 

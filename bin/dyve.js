@@ -132,15 +132,17 @@ const sessions = new Sessions({ log, room, model: v.model ?? null, effort: v.eff
 const kakariDir = path.join(path.dirname(file), "kakari");
 fs.mkdirSync(kakariDir, { recursive: true });
 let kakariMcp = null;
-const askOf = (model) => claudeAsk({ cmd: claude, model, cwd: kakariDir, user: place, name: "係", tools: v["kakari-tools"], mcp: () => kakariMcp,
+const askOf = (model) => claudeAsk({ cmd: claude, model, cwd: kakariDir, user: place, call: () => log.state.call, tools: v["kakari-tools"], mcp: () => kakariMcp,
   dirs: () => places(log.state) });
 const hard = v["kakari-hard"] && v["kakari-hard"] !== "none" ? askOf(v["kakari-hard"]) : null;
 // 係は、道具の口が決まってから（サーバーが待ちはじめてから）読みはじめる
 // 係が dyve の様子についての問いに答えるときは、上のモデル（なければ係と同じモデル）に、読む道具だけを持たせて書かせる
-const answer = claudeAsk({ cmd: claude, model: hard ? v["kakari-hard"] : v.kakari, cwd: kakariDir, user: place, name: "係", tools: v["kakari-tools"], mcp: () => kakariMcp,
+const answer = claudeAsk({ cmd: claude, model: hard ? v["kakari-hard"] : v.kakari, cwd: kakariDir, user: place, call: () => log.state.call, tools: v["kakari-tools"], mcp: () => kakariMcp,
   dirs: () => places(log.state), prompt: ANSWER_PROMPT, schema: ANSWER_SCHEMA, key: "answer", dyve: ANSWER_DYVE_TOOLS, timeout: 180 * 1000 });
 const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard, answer, shadow: v["kakari-shadow"] !== "off" });
-const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images"), k2down });
+const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images"), k2down,
+  // 役の面に出すもの：役ごとのモデルと、利用者の書き足しを置く場所
+  roles: { user: place, kakari: { model: v.kakari, hard: hard ? v["kakari-hard"] : null, tools: v["kakari-tools"] }, session: { model: v.model ?? null, effort: v.effort ?? null } } });
 server.on("error", (e) => die(e.code === "EADDRINUSE" ? `ポート ${port} はもう使われている` : e.message));
 server.listen(port, "127.0.0.1", () => {
   sessions.mcpUrl = (id) => `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/${id}`;

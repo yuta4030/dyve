@@ -8,7 +8,7 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { shown } from "./state.js";
+import { shown, CALL } from "./state.js";
 import { tempName } from "./sessions.js";
 import { withUser } from "./user.js";
 
@@ -67,10 +67,15 @@ export function quick(text, sessions) {
   return m ? sessions.find((x) => x.sym === m[1]) ?? null : null;
 }
 
-// 覗いていても係に回す発言：新しく起こす頼み（「新規で」「新しく」）と、係への呼びかけ（「係、」）
-export function toKakari(text) {
-  return /^(?:新規|新しく|係[\s、,:：はにへ]|係$)/.test(String(text ?? "").normalize("NFKC").trim());
+// 覗いていても係に回す発言：新しく起こす頼み（「新規で」「新しく」）と、係への呼びかけ（「係、」。人が付けた呼び名でも）
+export function toKakari(text, name = CALL) {
+  const t = String(text ?? "").normalize("NFKC").trim();
+  if (/^(?:新規|新しく)/.test(t)) return true;
+  return [...new Set([CALL, name].filter(Boolean))].some((n) => t.startsWith(n) && (t.length === n.length || /^[\s、,:：はにへ]/.test(t.slice(n.length))));
 }
+
+// 係への指示の「係」を、人が付けた呼び名にする（「関係」は変えない）
+export const callIn = (text, name = CALL) => (name && name !== CALL ? String(text).replace(/(?<!関)係/g, name) : String(text));
 
 // ボードが扱う場所（既定を先に）
 export function places(state) {
@@ -92,6 +97,7 @@ export function roomOf(state, room) {
 
 // 係に渡す一通
 export function routePrompt(state, batch) {
+  const me = state.call ?? CALL;
   const symOf = (id) => state.sessions.find((x) => x.id === id)?.sym ?? "?";
   const first = (x) => state.said.find((p) => p.session === x.id)?.text ?? "";
   // 取り消した発言は見せない（取り消す前の届け先を後押ししてしまうため）
@@ -111,12 +117,12 @@ export function routePrompt(state, batch) {
     ...(live.length
       ? live.map((x) => `- ${x.sym}「${x.name}」${status(x)}。${at(x)}最初の頼み：${clip(oneLine(first(x)), 80)}。${recent(x) ? `近ごろの頼み：${recent(x)}。` : ""}${touched(x) ? `扱っているもの：${touched(x)}。` : ""}最後：${clip(oneLine(x.last), 80)}`)
       : ["（なし）"]),
-    ...(before.length ? ["", "直前の発言：", ...before.map((p) => `- ${p.id}（${p.self ? "係が答えた" : p.session == null ? "届けていない" : `→ ${symOf(p.session)}`}）：${clip(oneLine(p.text), 120)}`)] : []),
+    ...(before.length ? ["", "直前の発言：", ...before.map((p) => `- ${p.id}（${p.self ? `${me}が答えた` : p.session == null ? "届けていない" : `→ ${symOf(p.session)}`}）：${clip(oneLine(p.text), 120)}`)] : []),
     "",
     `清書：${state.settings?.fair ? "する" : "しない"}`,
     "",
     "新しい発言：",
-    ...batch.map((p) => `- ${p.id}${p.peek != null ? `（${symOf(p.peek)} を覗いていた）` : ""}：${p.text}${p.answer ? `\n  （係の問い「${p.answer.title}」への人の答え：${p.answer.answer || "おまかせ"}）` : ""}`),
+    ...batch.map((p) => `- ${p.id}${p.peek != null ? `（${symOf(p.peek)} を覗いていた）` : ""}：${p.text}${p.answer ? `\n  （${me}の問い「${p.answer.title}」への人の答え：${p.answer.answer || "おまかせ"}）` : ""}`),
   ].join("\n");
 }
 
@@ -125,6 +131,7 @@ const TURN = { idle: "まだ動いていない", run: "実行中", wait: "人の
 const MARK = { plan: "これから", doing: "やっている", wait: "待っている", done: "済み" };
 const RECENT = 10;
 export function boardPrompt(state, p, now = Date.now()) {
+  const me = state.call ?? CALL;
   const live = shown(state);
   const many = places(state).length > 1;
   const symOf = (id) => state.sessions.find((x) => x.id === id)?.sym ?? "?";
@@ -143,8 +150,8 @@ export function boardPrompt(state, p, now = Date.now()) {
     "いまのセッション：",
     ...(live.length ? live.flatMap(card) : ["（なし）"]),
     ...(recent.length ? ["", "近ごろの人の発言：", ...recent.flatMap((q) => [
-      `- ${ago(q.at)}（${q.self ? "係が答えた" : q.session == null ? "届けていない" : `→ ${symOf(q.session)}`}）：${clip(oneLine(q.text), 120)}`,
-      ...(q.reply ? [`  係の答え：${clip(oneLine(q.reply), 200)}`] : []),
+      `- ${ago(q.at)}（${q.self ? `${me}が答えた` : q.session == null ? "届けていない" : `→ ${symOf(q.session)}`}）：${clip(oneLine(q.text), 120)}`,
+      ...(q.reply ? [`  ${me}の答え：${clip(oneLine(q.reply), 200)}`] : []),
     ])] : []),
     "",
     `人の問い${p.peek != null ? `（${symOf(p.peek)} を覗いていた）` : ""}：`,
@@ -154,17 +161,18 @@ export function boardPrompt(state, p, now = Date.now()) {
 
 // 本物の聞き方：道具を持たない Claude Code を一回ごとに起こし、決まった形の JSON で受ける
 // prompt：指示のファイル。schema：返す形。key：返したものに必ずある項目。返すもの：Promise<{ ok, json?, error? }>
-// user：利用者の書き足し（用語.md と <name>.md）を置くフォルダ。呼ぶたびに読み直す
+// user：利用者の書き足し（用語.md と <呼び名>.md。なければ 係.md）を置くフォルダ。呼ぶたびに読み直す
+// call()：いまの呼び名（人が設定で変える）。指示の「係」をこれにする
 // tools：係に持たせる組み込みの道具（Claude Code の --tools の形）。読むものだけにする
 // mcp()：dyve が係に貸す道具の口の URL（サーバーが待ちはじめてから決まる。なければ貸さない）
 // dirs()：係が読んでよい場所（セッションが起きる場所）。係は空のフォルダで起き、ここを --add-dir で足す
 // 許しは聞かない（dontAsk）。持たせた道具と dyve の道具だけを許し、ほかは断られる
 // dyve：dyve が貸す道具のうち許すもの
-export function claudeAsk({ cmd = "claude", model = "haiku", cwd, timeout = TIMEOUT, prompt = PROMPT, schema = SCHEMA, key = "says", user = null, name = "係", tools = KAKARI_TOOLS, dyve = DYVE_TOOLS, mcp = () => null, dirs = () => [] }) {
+export function claudeAsk({ cmd = "claude", model = "haiku", cwd, timeout = TIMEOUT, prompt = PROMPT, schema = SCHEMA, key = "says", user = null, call = () => CALL, tools = KAKARI_TOOLS, dyve = DYVE_TOOLS, mcp = () => null, dirs = () => [] }) {
   const base = fs.readFileSync(prompt, "utf8").trim();
   const argsOf = () => [
     ...kakariArgs({ tools, dyve, mcp: mcp(), dirs: dirs() }),
-    "--system-prompt", withUser(base, user, name),
+    "--system-prompt", withUser(callAs(base, call()), user, call(), CALL),
     "--json-schema", JSON.stringify(schema),
     ...(model ? ["--model", model] : []),
   ];
@@ -194,6 +202,11 @@ export function claudeAsk({ cmd = "claude", model = "haiku", cwd, timeout = TIME
       resolve(json?.[key] != null ? { ok: true, json, meta } : { ok: false, error: "決まった形で返らなかった" });
     });
   });
+}
+
+// 呼び名を変えていれば、指示の「係」を呼び名にし、前の名前でも呼ばれることを書き添える
+function callAs(base, name) {
+  return name && name !== CALL ? `${callIn(base, name)}\n\n人はあなたを、前の名前の「${CALL}」で呼ぶこともあります。` : base;
 }
 
 // 係の道具と許しの引数
