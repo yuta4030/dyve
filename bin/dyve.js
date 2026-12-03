@@ -9,7 +9,7 @@ import { Log } from "../src/log.js";
 import { createServer } from "../src/server.js";
 import { Sessions, claudeSpawn, claudeRestore, claudeMissing, claudeHas } from "../src/sessions.js";
 import { Outputs } from "../src/outputs.js";
-import { Kakari, claudeAsk, places, KAKARI_TOOLS } from "../src/kakari.js";
+import { Kakari, claudeAsk, places, KAKARI_TOOLS, ANSWER_PROMPT, ANSWER_SCHEMA, ANSWER_DYVE_TOOLS } from "../src/kakari.js";
 import { K2down, k2downMissing } from "../src/k2down.js";
 
 const HOME = path.join(os.homedir(), ".dyve");
@@ -23,7 +23,7 @@ const USAGE = `使い方:
   --model NAME    セッションのモデル（既定：Claude Code の既定）
   --effort LEVEL  セッションの考える深さ（low・medium・high・xhigh・max。既定：Claude Code の設定のまま）
   --kakari NAME   係のモデル（既定：haiku）
-  --kakari-hard NAME  係が迷ったときだけ聞き直すモデル（既定：sonnet。none で聞き直さない）
+  --kakari-hard NAME  係が迷ったときだけ聞き直すモデル。dyve の様子についての問いに係が答えるときも使う（既定：sonnet。none で聞き直さず、答えは --kakari のモデルで書く）
   --kakari-tools LIST 係に持たせる読む道具（Claude Code の --tools の形。既定：Read,Grep,Glob。"" で持たせない）
   --kakari-shadow on|off  覗いて直に届けた発言も、裏で係に読ませて記録に残す（既定：on。届け先は変えない）
   --slots N       同時に答えていられるセッションの数（既定：3）
@@ -136,7 +136,10 @@ const askOf = (model) => claudeAsk({ cmd: claude, model, cwd: kakariDir, user: p
   dirs: () => places(log.state) });
 const hard = v["kakari-hard"] && v["kakari-hard"] !== "none" ? askOf(v["kakari-hard"]) : null;
 // 係は、道具の口が決まってから（サーバーが待ちはじめてから）読みはじめる
-const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard, shadow: v["kakari-shadow"] !== "off" });
+// 係が dyve の様子についての問いに答えるときは、上のモデル（なければ係と同じモデル）に、読む道具だけを持たせて書かせる
+const answer = claudeAsk({ cmd: claude, model: hard ? v["kakari-hard"] : v.kakari, cwd: kakariDir, user: place, name: "係", tools: v["kakari-tools"], mcp: () => kakariMcp,
+  dirs: () => places(log.state), prompt: ANSWER_PROMPT, schema: ANSWER_SCHEMA, key: "answer", dyve: ANSWER_DYVE_TOOLS, timeout: 180 * 1000 });
+const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard, answer, shadow: v["kakari-shadow"] !== "off" });
 const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images"), k2down });
 server.on("error", (e) => die(e.code === "EADDRINUSE" ? `ポート ${port} はもう使われている` : e.message));
 server.listen(port, "127.0.0.1", () => {

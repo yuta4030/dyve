@@ -103,6 +103,15 @@ button.chip:hover { color: var(--ink); text-decoration: underline; }
 .ret { border-left: 3px solid var(--wait); padding: 2px 0 2px 8px; font-size: 13px; }
 .ret.fail { border-color: var(--fail); }
 .ret .rs { font-weight: 700; margin-right: 4px; }
+/* 係の答え（dyve の様子についての問いに、係がチャットで答えたもの） */
+.kret { display: flex; gap: 6px; border-left: 3px solid var(--run); padding: 2px 0 2px 8px; font-size: 13px; }
+.kret.fail { border-color: var(--fail); color: var(--sub); }
+.kret > .who { flex: none; color: var(--run); }
+.kret > .who svg { width: 15px; height: 15px; }
+.kret > .md { min-width: 0; overflow-wrap: anywhere; }
+.kret .md ul { padding-left: 0; list-style: none; }
+.kret li { margin: 2px 0; }
+.chip svg { width: 12px; height: 12px; vertical-align: -2px; margin-right: 3px; }
 #input { border-top: 1px solid var(--line); padding: 10px 12px; }
 #input .row { display: flex; align-items: flex-end; gap: 8px; }
 #attach { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
@@ -418,6 +427,10 @@ const L = {
   micDenied: "マイクが使えない（ブラウザの設定でマイクを許す）",
   pending: "…",
   aside: "どこにも届けていない",
+  self: "係が答えた",
+  selfWait: "係が答えを書いている",
+  kakari: "係の答え",
+  kakariFail: (e) => `係が答えられなかった：${e}`,
   missed: (e) => `届け先が決まらなかった（次に話したとき読み直す）：${e}`,
   to: (sym, name) => `→ ${sym} ${name}`,
   failed: "置けなかった。Enter でもう一度",
@@ -1023,6 +1036,7 @@ function chipOf(s) {
       iconBtn(`data-kanswer="${s.id}" data-answer=""`, ICON.close, L.kaskLeave) + `</div>`;
   }
   if (s.session === undefined) return s.error ? `<span class="chip">${esc(L.missed(s.error))}</span>` : `<span class="chip">${L.pending}</span>`;
+  if (s.session === null && s.self) return `<span class="chip">${ICON.kask}${esc(s.reply || s.replyError ? L.self : L.selfWait)}</span>`;
   if (s.session === null) return `<span class="chip">${esc(L.aside)}</span>`;
   const x = ses(s.session);
   return x ? chipBtn(`data-go="${x.id}"`, `<b>${esc(x.sym)}</b>`, x.name, L.to(x.sym, x.name), "small") : "";
@@ -1039,10 +1053,22 @@ function renderChat() {
       const copies = state.said.filter((r) => r.of === s.id);
       return `<div class="say${s.canceled && copies.every((r) => r.canceled) ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${[s, ...copies].map(actsOf).join("")}</div>`;
     }
+    if (c.kakari != null) return kretOf(c);
     const x = ses(c.reply);
     return `<button class="ret${c.error ? " fail" : ""}" data-go="${x.id}"><span class="rs">${esc(x.sym)}</span>${inline(headOf(c.text))}</button>`;
   }).join("") : `<div class="empty">${esc(L.emptyChat)}</div>`;
   if (keep || first) el.scrollTop = el.scrollHeight;
+}
+
+// 係の答え。「- A：…」の行の記号は、そのセッションを開くチップにする
+function kretOf(c) {
+  const live = new Map(state.sessions.filter((x) => !x.hidden).map((x) => [x.sym, x]));
+  const body = c.error ? `<div>${esc(L.kakariFail(c.text))}</div>`
+    : `<div class="md">${md(c.text).replace(/<li>([A-Z]{1,2})[：:]\s*/g, (m, sym) => {
+      const x = live.get(sym);
+      return x ? `<li>${chipBtn(`data-go="${x.id}"`, `<b>${esc(x.sym)}</b>`, x.name, L.to(x.sym, x.name), "small")} ` : m;
+    })}</div>`;
+  return `<div class="kret${c.error ? " fail" : ""}"><span class="who" role="img" title="${esc(L.kakari)}" aria-label="${esc(L.kakari)}">${ICON.kask}</span>${body}</div>`;
 }
 
 function marked(x) {
@@ -1643,6 +1669,7 @@ function renderHistory() {
     const xs = h.sessions.map(ses).filter(Boolean);
     const lines = h.chat.map((c) => {
       if (c.say != null) { const s = said.get(c.say); return s ? `<div>${esc(s.fair ?? s.text)}</div>` : ""; }
+      if (c.kakari != null) return `<div class="r">${esc(L.kakari)}　${esc(headOf(c.text))}</div>`;
       const x = ses(c.reply);
       return x ? `<div class="r">${esc(x.sym)}　${esc(headOf(c.text))}</div>` : "";
     }).join("");

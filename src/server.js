@@ -6,7 +6,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { shown } from "./state.js";
-import { quick } from "./kakari.js";
+import { quick, toKakari } from "./kakari.js";
 import { answer as mcpAnswer, answerKakari } from "./mcp.js";
 import { saveImage, readImage } from "./images.js";
 
@@ -111,9 +111,10 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         // to：選択肢を押したときの届け先。係を通さず、そのセッションへ直に渡す
         let to = Number.isInteger(body.to) && sessions && log.state.sessions.some((x) => x.id === body.to && !x.hidden) ? body.to : null;
         // 覗いているあいだの発言は、係を通さず覗いている先へ直に渡す（ほとんどがそこ宛てで、係を待つぶん遅いため）。
-        // 記号で別のセッションを呼んでいるときだけは係に任せる。違っていたら人が付け替える
+        // 記号で別のセッションを呼んでいるときと、新しく起こす頼み・係への呼びかけ（「新規で」「係、」）は係に任せる。違っていたら人が付け替える
         const live = shown(log.state);
-        if (to == null && peek != null && sessions && live.some((x) => x.id === peek) && !quick(String(body.text ?? ""), live)) to = peek;
+        const text = String(body.text ?? "");
+        if (to == null && peek != null && sessions && live.some((x) => x.id === peek) && !quick(text, live) && !toKakari(text)) to = peek;
         const record = log.add("say", { text: body.text, images: body.images, peek, ...(to ? { to } : {}) });
         if (to) sessions.send(to, record.seq);
         return json(200, { ok: true, record });

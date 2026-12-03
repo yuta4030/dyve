@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Log } from "../src/log.js";
-import { Kakari, quick, routePrompt, kakariArgs, roomOf } from "../src/kakari.js";
+import { Kakari, quick, toKakari, routePrompt, boardPrompt, kakariArgs, roomOf, ANSWER_DYVE_TOOLS } from "../src/kakari.js";
 import { answerKakari } from "../src/mcp.js";
 
 // セッションの代わり：開いたものと、届いた発言を覚えるだけ
@@ -331,6 +331,26 @@ test("影：覗いて直送した発言も係に読ませ、答えを記録に�
   kakari.stop();
 });
 
+test("影：先にほかの発言があっても読み、読めない発言が混じっても止まらない", async () => {
+  const log = new Log(), sessions = fakeSessions(log), asked = [];
+  const kakari = new Kakari({ log, sessions, shadow: true, ask: async (t) => { asked.push(t); return { ok: true, json: { says: [] } }; } });
+  log.add("open", { session: 1, name: "朝会" });
+  log.add("say", { text: "朝会して", to: 1 });
+  kakari.start();
+  const a = log.add("say", { text: "それでいい", peek: 1, to: 1 }).seq;
+  await kakari.shadowing;
+  // 見つからない発言だけなら、一度も待たずに読み終える。そのあとも次の発言を読む
+  await kakari.watch(999);
+  assert.equal(kakari.shadowing, null);
+  const c = log.add("say", { text: "あと一つ", peek: 1, to: 1 }).seq;
+  await kakari.shadowing;
+  assert.equal(asked.length, 2);
+  assert.match(asked[0], /：それでいい/);
+  assert.match(asked[1], /：あと一つ/);
+  assert.deepEqual(log.state.said.filter((p) => p.id === a || p.id === c).map((p) => p.session), [1, 1]);
+  kakari.stop();
+});
+
 test("影は既定では読まない", async () => {
   const { log, kakari, asked } = setup(() => ({ ok: true, json: { says: [] } }));
   log.add("open", { session: 1, name: "朝会" });
@@ -362,4 +382,92 @@ test("場所が一つなら、場所の一覧を見せない", () => {
   log.add("room", { path: "/w/web" });
   log.add("say", { text: "a" });
   assert.doesNotMatch(routePrompt(log.state, log.state.said), /場所/);
+});
+
+test("覗いていても係に回す発言：新しく起こす頼みと、係への呼びかけ", () => {
+  for (const t of ["新規で料金調べて", "新規：API の仕様", "新しくセッション起こして見積もり", "係、いまどうなってる？", "係は何してる", "係"]) assert.ok(toKakari(t), t);
+  for (const t of ["それで新規の分も", "A は新規で", "係数を調べて", "いまどうなってる？"]) assert.ok(!toKakari(t), t);
+});
+
+test("係が答える（self）：どこにも届けず、上のモデルに答えを書かせてチャットに返す", async () => {
+  const log = new Log(), sessions = fakeSessions(log), boards = [];
+  const kakari = new Kakari({ log, sessions, ask: async () => ({ ok: true, json: { says: [{ id: 3, to: "self" }] } }),
+    answer: async (t) => { boards.push(t); return { ok: true, json: { answer: "- A：人の番。質問に答える" } }; } });
+  log.add("open", { session: 1, name: "料金" });
+  log.add("say", { text: "料金調べて", to: 1 });
+  kakari.start();
+  const id = log.add("say", { text: "いまどうなってる？" }).seq;
+  await kakari.kick();
+  const s = log.state.said.find((p) => p.id === id);
+  assert.equal(s.session, null);
+  assert.equal(s.self, true);
+  assert.deepEqual(sessions.sent, []);
+  await Promise.all(kakari.replying);
+  assert.equal(boards.length, 1);
+  assert.match(boards[0], /^- A「料金」まだ動いていない/m);
+  assert.match(boards[0], /人の問い：\nいまどうなってる？$/);
+  assert.equal(s.reply, "- A：人の番。質問に答える");
+  assert.deepEqual(log.state.chat.at(-1), { kakari: id, text: "- A：人の番。質問に答える" });
+  // 続けて聞いたときの係には、前に係が答えたと見える
+  log.add("say", { text: "じゃあ次は？" });
+  assert.match(routePrompt(log.state, [log.state.said.at(-1)]), new RegExp(`- ${id}（係が答えた）：いまどうなってる`));
+  kakari.stop();
+});
+
+test("係が答えられなければ、そうとチャットに返す。答える手がなければ、どこにも届けないのと同じ", async () => {
+  const { log, kakari } = setup(() => ({ ok: true, json: { says: [{ id: 1, to: "self" }] } }));
+  kakari.start();
+  log.add("say", { text: "係、まとめて" });
+  await kakari.kick();
+  assert.equal(log.state.said[0].session, null);
+  assert.equal(log.state.said[0].self, undefined);
+  assert.equal(log.state.chat.length, 1);
+  kakari.stop();
+
+  const log2 = new Log(), k2 = new Kakari({ log: log2, sessions: fakeSessions(log2), ask: async () => ({ ok: true, json: { says: [{ id: 1, to: "self" }] } }), answer: async () => ({ ok: false, error: "180 秒で返らなかった" }) });
+  k2.start();
+  log2.add("say", { text: "係、まとめて" });
+  await k2.kick();
+  await Promise.all(k2.replying);
+  assert.deepEqual(log2.state.chat.at(-1), { kakari: 1, text: "180 秒で返らなかった", error: true });
+  assert.equal(log2.state.said[0].replyError, "180 秒で返らなかった");
+  k2.stop();
+});
+
+test("人が付け替えたら、係が答える印は外れる", async () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "料金" });
+  log.add("say", { text: "いまどうなってる？" });
+  log.add("route", { say: 2, session: null, self: true });
+  assert.equal(log.state.said[0].self, true);
+  log.add("route", { say: 2, session: 1 });
+  assert.equal(log.state.said[0].self, undefined);
+});
+
+test("係が答えるときのボード：状態・計画・聞いていること・最後の答えの頭と、近ごろの発言", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "リリース" });
+  log.add("say", { text: "検証に出して", to: 1 });
+  log.add("turn", { session: 1, says: [2] });
+  log.add("plan", { session: 1, items: [{ text: "検証に出す", status: "done" }, { text: "パイプラインを待つ", status: "doing", note: "#123" }] });
+  log.add("asks", { session: 1, questions: [{ title: "出す先", options: [{ label: "検証" }, { label: "本番" }] }] });
+  log.add("end", { session: 1, result: "出しました。\n\n次はパイプラインです\n三行目\n四行目\n五行目" });
+  const at = Date.parse(log.state.sessions[0].endedAt);
+  const p = log.add("say", { text: "何待ちだっけ", peek: 1 });
+  const t = boardPrompt(log.state, log.state.said.find((s) => s.id === p.seq), at + 5 * 60000);
+  assert.match(t, /^- A「リリース」人の番（答え終えて人を待っている）・5 分前から$/m);
+  assert.match(t, /計画［済み］検証に出す/);
+  assert.match(t, /計画［やっている］パイプラインを待つ（#123）/);
+  assert.match(t, /人に聞いている：出す先/);
+  assert.match(t, /    四行目/);
+  assert.doesNotMatch(t, /五行目/);
+  assert.match(t, /- 5 分前（→ A）：検証に出して/);
+  assert.match(t, /人の問い（A を覗いていた）：\n何待ちだっけ$/);
+});
+
+test("係が答えるときは、dyve の道具は読むものだけ", () => {
+  const args = kakariArgs({ mcp: "http://x", dyve: ANSWER_DYVE_TOOLS });
+  const allow = args.slice(args.indexOf("--allowedTools") + 1);
+  assert.ok(allow.includes("mcp__dyve__session"));
+  assert.ok(!allow.includes("mcp__dyve__ask"));
 });
