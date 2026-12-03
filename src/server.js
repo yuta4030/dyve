@@ -201,6 +201,19 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const r = await sessions.rewind(Number(b.session), Number(b.say), !!b.files);
         return json(r.ok ? 200 : 409, r);
       }
+      // 裏で動いているものを一つ止める（key は状態の agentKeys のもの）
+      if (route === "POST /api/stop-task") {
+        if (!sessions) return json(409, { ok: false, message: "セッションがない" });
+        const b = await readJson(req);
+        const ok = sessions.stopTask(Number(b.session), String(b.key ?? ""));
+        return json(ok ? 200 : 409, { ok });
+      }
+      // 道具の中身（差分・結果）と、考え・サブエージェントの文。画面で開いたときに読む（記録と状態には入れていない）
+      if (route === "GET /api/out") {
+        const q = new URL(req.url, "http://localhost").searchParams;
+        const out = sessions?.outputs.get(Number(q.get("session")), String(q.get("key") ?? ""));
+        return out ? json(200, { ok: true, ...out }) : json(404, { ok: false, message: "ない" });
+      }
       if (route === "POST /api/cancel" || route === "POST /api/stop" || route === "POST /api/move") {
         if (!sessions) return json(409, { ok: false, message: "セッションがない" });
         const b = await readJson(req);

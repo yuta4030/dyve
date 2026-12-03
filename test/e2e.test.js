@@ -182,3 +182,26 @@ test("貼った画像は記録と同じフォルダに置かれ、発言に添�
   assert.match(s.sessions[0].last, /（画像）［画像 1 枚］/);
   await stop();
 });
+
+test("止めるとターンだけが止まり、続きは同じ会話で動く。道具の中身とコンテキストの大きさが見える", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-e2e-"));
+  const { base, stop } = await serve(dir);
+  const post = (url, body) => fetch(`${base}${url}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+  await say(base, "ゆっくり調べて");
+  let s = await until(base, (s) => s.sessions[0]?.flow.some((f) => f.who === "ai"));
+  assert.ok((await post("/api/stop", { session: 1 })).ok);
+  s = await until(base, (s) => s.sessions[0].status === "stop");
+  assert.equal(s.sessions[0].flow.at(-1).text, "止めた");
+  await say(base, "A は書いて");
+  s = await until(base, (s) => s.sessions[0].status === "wait");
+  const x = s.sessions[0];
+  assert.match(x.last, /書いて/);
+  assert.equal(x.ctx.window, 200000);
+  assert.ok(x.flow.some((f) => f.who === "think"));
+  const w = x.flow.find((f) => f.who === "tool" && f.diff);
+  const out = await (await fetch(`${base}/api/out?session=1&key=${w.id}`)).json();
+  assert.deepEqual(out.diff.edits, [{ old: "", new: "# 書いた" }]);
+  assert.equal(out.out, "書いた");
+  assert.ok(fs.readdirSync(path.join(dir, "outputs")).includes("1.jsonl"));
+  await stop();
+});

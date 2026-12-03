@@ -8,6 +8,8 @@
 //   それ以外：セッション。発言は標準入力に stream-json で届く（下の session を見る）。答えには uuid を付ける。
 //     --resume-session-at で起きたら、最初の答えに「（<ID> から）」と付ける。--replay-user-messages なら、渡された発言を ID 付きで返す
 //   「書いて」を含むと、道具は Read ではなく Write にする（ファイルを書いたことにする）
+//   人が止める（control_request の interrupt）と、いまのターンをやめて error_during_execution の結果を出す
+//   答えには usage を、結果には窓の大きさ（modelUsage）を付ける。道具には結果を返す
 //   --rewind-files：ファイルを戻すふり（作業場の rewound.txt に、会話の ID と発言の ID を書く）
 const args = process.argv.slice(2);
 const after = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null);
@@ -63,9 +65,16 @@ async function session() {
   const id = after("--resume") && !args.includes("--fork-session") ? after("--resume") : `fake-${process.pid}-${Date.now()}`;
   const at = after("--resume-session-at");
   let n = 0;
-  let turns = after("--resume") ? 1 : 0, buf = "", closed = false, working = false;
+  let turns = after("--resume") ? 1 : 0, buf = "", closed = false, working = false, abort = false;
   const queue = [];
-  const say = (text) => out({ type: "assistant", uuid: `${id}-m${++n}`, message: { role: "assistant", content: [{ type: "text", text }] }, parent_tool_use_id: null, session_id: id });
+  const say = (text) => out({ type: "assistant", uuid: `${id}-m${++n}`, message: { role: "assistant", content: [{ type: "text", text }], usage: { input_tokens: 3, cache_read_input_tokens: 12000 + 1000 * turns, output_tokens: 40 } }, parent_tool_use_id: null, session_id: id });
+  // 止められていたら、ターンをやめて結果を出す（本物の interrupt と同じ形）
+  const stopped = () => {
+    if (!abort) return false;
+    abort = false;
+    out({ type: "result", subtype: "error_during_execution", is_error: true, session_id: id });
+    return true;
+  };
   // dyve が頭に添える［dyve：…］の行（記号と名前・画面に出ている質問）は読み飛ばす
   const take = () => queue.splice(0).map((t) => t.trim().replace(/^(［dyve：[^\n]*］\n)+\n/, ""));
   out({ type: "system", subtype: "init", session_id: id, cwd: process.cwd(), permissionMode: after("--permission-mode") });
@@ -82,8 +91,12 @@ async function session() {
       out({ type: "rate_limit_event", rate_limit_info: { status: "allowed", unifiedWindows: { five_hour: { utilization: 0.21, resetsAt: 1795602000 }, seven_day: { utilization: 0.39, resetsAt: 1795680000 } } } });
       say("調べはじめます。");
       await sleep(slow);
-      out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t1", name: asked.some((t) => /書いて/.test(t)) ? "Write" : "Read", input: { file_path: "README.md" } }] }, parent_tool_use_id: null, session_id: id });
+      if (stopped()) continue;
+      const write = asked.some((t) => /書いて/.test(t)), tid = `t${++n}`;
+      out({ type: "assistant", message: { role: "assistant", content: [{ type: "thinking", thinking: "README を見ればわかる" }, { type: "tool_use", id: tid, name: write ? "Write" : "Read", input: write ? { file_path: "README.md", content: "# 書いた" } : { file_path: "README.md" } }] }, parent_tool_use_id: null, session_id: id });
+      out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: tid, content: write ? "書いた" : "# README の中身" }] }, parent_tool_use_id: null, session_id: id });
       await sleep(slow);
+      if (stopped()) continue;
       // 道具の合間に届いた発言は、このターンで一緒に答える
       asked.push(...take());
       const first = asked[0].split("\n")[0];
@@ -102,7 +115,7 @@ async function session() {
       if (asked.length > 1) answer += `（途中で：${asked.slice(1).map((t) => t.split("\n")[0]).join("／")}）`;
       turns++;
       say(answer);
-      out({ type: "result", subtype: "success", is_error: false, result: answer, session_id: id, total_cost_usd: 0.001 });
+      out({ type: "result", subtype: "success", is_error: false, result: answer, session_id: id, total_cost_usd: 0.001, modelUsage: { fake: { contextWindow: 200000 } } });
     }
     working = false;
     if (closed) process.exit(0);
@@ -115,8 +128,14 @@ async function session() {
       const line = buf.slice(0, i);
       buf = buf.slice(i + 1);
       try {
+        const j = JSON.parse(line);
+        // 制御の頼み：interrupt だけを受け、答える（ほかは読み流す）
+        if (j.type === "control_request") {
+          if (j.request?.subtype === "interrupt") { abort = working; out({ type: "control_response", response: { subtype: "success", request_id: j.request_id } }); }
+          continue;
+        }
         // 画像を添えた発言は、文のあとに枚数を書いたことにする
-        const c = JSON.parse(line).message.content;
+        const c = j.message.content;
         const text = typeof c === "string" ? c : c.filter((x) => x.type === "text").map((x) => x.text).join("") + (c.some((x) => x.type === "image") ? `［画像 ${c.filter((x) => x.type === "image").length} 枚］` : "");
         queue.push(text);
         // 渡された発言を ID 付きで返す（本物の --replay-user-messages と同じ）

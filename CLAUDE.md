@@ -16,6 +16,7 @@
 - `src/mcp.js`：セッションと係に貸す道具（MCP の口。セッションには ask・plan・done・name、係には session・ask）
 - `src/sessions.js`：セッション（Claude Code を起こし、続きを頼む）
 - `src/images.js`：貼った画像を置く・読む
+- `src/outputs.js`：道具の中身（差分・結果）・考え・サブエージェントの文を置く・読む（記録には入れない）
 - `src/user.js`：利用者の書き足し（用語.md と、係・セッションごとの指示）
 - `src/server.js`・`src/ui.html`：サーバーと画面
 - `prompts/`：係とセッションへの指示
