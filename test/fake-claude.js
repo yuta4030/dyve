@@ -5,6 +5,8 @@
 //     「／」を含めば、区切りごとに new で分ける
 //     「新規…それ」は new で、直前の発言を ref に（「A の答え」を含めば A を from に）
 //     「それぞれ」を含めば、dyve の ask で分けるかを人に聞いて ask を返す。人の答えが付いていれば、それが「一つで」なら new 一つ、ほかは「／」で分ける
+//     「係」で始まるか「どうなってる」を含めば self（係が答える）
+//   --json-schema が answer の形：係の答え。渡されたセッションの記号ごとに「- A：<状態>」を並べ、最後に問いを添える
 //   それ以外：セッション。発言は標準入力に stream-json で届く（下の session を見る）。答えには uuid を付ける。
 //     --resume-session-at で起きたら、最初の答えに「（<ID> から）」と付ける。--replay-user-messages なら、渡された発言を ID 付きで返す
 //   「書いて」を含むと、道具は Read ではなく Write にする（ファイルを書いたことにする）
@@ -43,6 +45,7 @@ async function kakari() {
     }
     else if (/それぞれ/.test(text) && answered === "一つで") says.push({ id, to: "new", name: "まとめて" });
     else if (/^(うーん|独り言)/.test(text)) says.push({ id, to: "none" });
+    else if (/^係|どうなってる/.test(text)) says.push({ id, to: "self" });
     else if (peek && /それ|あと/.test(text)) says.push({ id, to: peek });
     else if (/続き/.test(text) && syms.length) says.push({ id, to: syms.at(-1) });
     else if (/新規.*それ/.test(text)) {
@@ -152,5 +155,16 @@ if (args.includes("--rewind-files")) {
   (await import("node:fs")).writeFileSync("rewound.txt", `${after("--resume")} ${after("--rewind-files")}`);
   process.exit(0);
 }
-if (args.includes("--json-schema")) kakari();
+// 係の答え：ボードの一覧から記号と状態を拾って並べる
+async function answer() {
+  const prompt = await readAll();
+  const lines = [...prompt.matchAll(/^- ([A-Z]+)「[^」]*」([^・\n（]+)/gm)].map((m) => `- ${m[1]}：${m[2]}`);
+  const asked = prompt.split(/人の問い[^\n]*：\n/)[1]?.trim() ?? "";
+  await sleep(Number(process.env.FAKE_KAKARI_MS ?? 10));
+  const json = { answer: [...lines, `（問い：${asked}）`].join("\n") };
+  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(json), structured_output: json }));
+}
+
+if (args.includes("--json-schema") && JSON.parse(after("--json-schema")).properties?.answer) answer();
+else if (args.includes("--json-schema")) kakari();
 else session();

@@ -1,7 +1,7 @@
 // 状態：記録を頭から一件ずつ当てて作る。データに持つのは記録だけで、状態はいつも作り直せる
 //   say   { id, text, peek, to, images, of } 人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
 //                                          of は、係が分けて届けた発言の写し（元の発言の id）。チャットには元の発言の下に並ぶ
-//   route { say, session | null, error, fair, ref, from, quote, part, by } 届け先（null はどこにも届けない）。もう届け先がある発言なら、人が付け替えた
+//   route { say, session | null, error, fair, ref, from, quote, part, self, by } 届け先（null はどこにも届けない。self は係が答える問い）。もう届け先がある発言なら、人が付け替えた
 //     by：係が決めたときの、係が返したまま（says）・上のモデルに聞き直したか（hard）・ターン数（turns）・時間（ms）。状態には使わず、記録に残すだけ
 //                                          part は、分けて届けたとき、その先が受け持つところ（係が付けた短い名前）
 //                                          ref・from・quote は発言の「それ」が指すもの（前の発言の id、セッションとそのときの最後の答え）
@@ -17,6 +17,7 @@
 //                                          by は、だれが置き換えたか（session・human・dyve。dyve は付け替えたときに元へ戻したもの）
 //   kask  { say, title, why, options }     係が、その発言の届け先を人に聞いた（発言の下に選択肢が出る）。人が答えるまで届けない
 //   kanswer { say, answer }                人が係の問いに答えた（空ならおまかせ）。係がその答えを添えて読み直す
+//   kreply { say, text | error }          係が dyve の様子についての問いに答えた。チャットに出す
 //   agents { session, live, keys }         セッションの中で裏で動いているもの（サブエージェントなど）の名前。変わったときだけ
 //                                          keys は、一つずつ止められるものの鍵（止められないものは null）
 //   halt  { session, names }               人が、裏で動いているものを止めた（その名前）
@@ -29,6 +30,7 @@
 //   plan  { session, items }               セッションが dyve の道具（plan）で書いた、計画・やっている・済んだの並び（{ text, status, note, ask }。status は plan・doing・done）
 //   tree  { session, groups }              前の版の、決まったこと・まだのことの木。読むときに plan に直す（決まったもの→済んだ、まだのもの→計画）
 //   done  { session }                      セッションが dyve の道具（done）で、頼まれたことを終えたと言った。そのターンが終わると「終了」
+//   check { session, index, text, done }  人が、計画の「人がやる」項目を押して済みにした（done が false なら戻した）。セッションには次に伝える
 //   open  { session, name, room, temp }    新しいセッション（room はそのセッションが起きる場所。temp は名前が仮：発言の頭から付けた）
 //   room  { path }                         人が、既定の場所を変えた（扱う場所にも足す）
 //   turn  { session, says }                セッションに発言を渡した（答えている途中なら差し込み）。says が空なら、差し込まれた発言でまた動きだした
@@ -129,7 +131,7 @@ export const KINDS = {
   route: (b) => ({ say: need(b.say, "発言"), session: b.session ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.fair ? { fair: String(b.fair).trim() } : {}),
     ...(Array.isArray(b.ref) && b.ref.length ? { ref: b.ref.filter(Number.isInteger) } : {}),
     ...(Number.isInteger(b.from) && b.quote ? { from: b.from, quote: String(b.quote) } : {}),
-    ...(b.part ? { part: String(b.part).trim() } : {}),
+    ...(b.part ? { part: String(b.part).trim() } : {}), ...(b.self ? { self: true } : {}),
     ...(b.by && typeof b.by === "object" && Array.isArray(b.by.says) ? { by: b.by } : {}) }),
   quota: (b) => {
     const n = (v) => (Number.isFinite(v) ? v : null);
@@ -152,6 +154,8 @@ export const KINDS = {
   kask: (b) => ({ say: need(b.say, "発言"), title: need(String(b.title ?? "").trim(), "問い"), why: String(b.why ?? ""),
     options: need(Array.isArray(b.options) && b.options.length ? b.options : null, "選択肢") }),
   kanswer: (b) => ({ say: need(b.say, "発言"), answer: String(b.answer ?? "").trim() }),
+  // 係が dyve の様子についての問いに答えた（答えられなければ error）
+  kreply: (b) => (b.error ? { say: need(b.say, "発言"), error: String(b.error) } : { say: need(b.say, "発言"), text: need(String(b.text ?? "").trim(), "答え") }),
   room: (b) => ({ path: need(String(b.path ?? "").trim(), "場所") }),
   turn: (b) => ({ session: need(b.session, "セッション"), says: b.says ?? [] }),
   bind: (b) => ({ session: need(b.session, "セッション"), claude: need(b.claude, "会話") }),
@@ -170,6 +174,8 @@ export const KINDS = {
   plan: (b) => ({ session: need(b.session, "セッション"), items: Array.isArray(b.items) ? b.items : [] }),
   tree: (b) => ({ session: need(b.session, "セッション"), groups: Array.isArray(b.groups) ? b.groups : [] }),
   done: (b) => ({ session: need(b.session, "セッション") }),
+  // 人が、計画の「人がやる」項目を済みにした（done が false なら戻した）
+  check: (b) => ({ session: need(b.session, "セッション"), index: need(Number.isInteger(b.index) && b.index >= 0 ? b.index : null, "項目"), text: String(b.text ?? ""), done: !!b.done }),
   reset: () => ({}),
   restore: (b) => ({ era: need(b.era, "区切り") }),
   undo: () => ({}),
@@ -238,6 +244,9 @@ export function step(state, r) {
       if (r.ref) s.ref = r.ref;
       if (r.from != null) Object.assign(s, { from: r.from, quote: r.quote });
       if (r.part) s.part = r.part;
+      // 係が答える問い（人が付け替えたら外す）
+      if (r.self) s.self = true;
+      else delete s.self;
       delete s.kask;
       // 話しかけた先の場所を既定にする（続けて同じ場所で頼むことが多いため）
       const at = s.session != null ? ses(s.session)?.room : null;
@@ -255,6 +264,14 @@ export function step(state, r) {
       if (!s || s.session !== undefined) break;
       s.kask = { title: r.title, why: r.why, options: r.options };
       s.error = null;
+      break;
+    }
+    case "kreply": {
+      const s = state.said.find((p) => p.id === r.say);
+      if (!s) break;
+      if (r.error) s.replyError = r.error;
+      else { s.reply = r.text; delete s.replyError; }
+      state.chat.push({ kakari: s.id, text: r.text ?? r.error, ...(r.error ? { error: true } : {}) });
       break;
     }
     case "kanswer": {
@@ -318,6 +335,16 @@ export function step(state, r) {
     case "done": {
       const x = ses(r.session);
       if (x) x.finished = true;
+      break;
+    }
+    case "check": {
+      // 人が押したときの計画の項目と同じものだけ（セッションが書き直していたら触らない）
+      const x = ses(r.session), it = x?.plan?.[r.index];
+      if (!it || it.who !== "human" || it.text !== r.text) break;
+      x.plan = x.plan.map((y, i) => (i === r.index ? { ...y, status: r.done ? "done" : "plan" } : y));
+      if (x.plans?.length) x.plans.at(-1).items = x.plan;
+      // セッションに伝えるまで残す（次の発言の頭か、動いていればすぐに）
+      (x.checks ??= []).push({ seq: r.seq, at: r.at, text: r.text, done: r.done });
       break;
     }
     case "plan":

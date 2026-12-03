@@ -113,6 +113,27 @@ test("「新規でそれやって」は、指している前の発言を添え�
   await stop();
 });
 
+test("覗いたまま「係、」と聞くと、どこにも届けず係がボードの様子をチャットに答える。覗いて直に届けた発言は影でも読む", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-e2e-"));
+  const { base, stop } = await serve(dir);
+  const post = (b) => fetch(`${base}/api/say`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
+  await say(base, "料金を調べて");
+  await until(base, (s) => s.sessions[0]?.status === "wait");
+  const direct = (await post({ text: "それで続けて", peek: 1 })).record.seq;
+  await until(base, (s) => s.sessions[0]?.status === "wait" && s.said.length === 2);
+  const q = (await post({ text: "係、いまどうなってる？", peek: 1 })).record.seq;
+  const s = await until(base, (s) => s.chat.some((c) => c.kakari === q));
+  const p = s.said.find((x) => x.id === q);
+  assert.equal(p.session, null);
+  assert.equal(p.self, true);
+  assert.match(s.chat.find((c) => c.kakari === q).text, /^- A：人の番/m);
+  assert.equal(s.sessions[0].flow.filter((f) => f.who === "human").length, 2);
+  await stop();
+  // 影の記録（二つめの発言は、先に別の発言があっても読まれる）
+  const kinds = fs.readFileSync(path.join(dir, "record.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+  assert.deepEqual(kinds.filter((r) => r.kind === "shadow").map((r) => r.say), [direct]);
+});
+
 test("巻き戻すと、その発言から後が外れ、次の発言は手前の答えから枝分かれして続く", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-e2e-"));
   const { base, stop } = await serve(dir);

@@ -6,7 +6,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import { shown } from "./state.js";
-import { quick } from "./kakari.js";
+import { quick, toKakari } from "./kakari.js";
 import { answer as mcpAnswer, answerKakari } from "./mcp.js";
 import { saveImage, readImage } from "./images.js";
 
@@ -111,9 +111,10 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         // to：選択肢を押したときの届け先。係を通さず、そのセッションへ直に渡す
         let to = Number.isInteger(body.to) && sessions && log.state.sessions.some((x) => x.id === body.to && !x.hidden) ? body.to : null;
         // 覗いているあいだの発言は、係を通さず覗いている先へ直に渡す（ほとんどがそこ宛てで、係を待つぶん遅いため）。
-        // 記号で別のセッションを呼んでいるときだけは係に任せる。違っていたら人が付け替える
+        // 記号で別のセッションを呼んでいるときと、新しく起こす頼み・係への呼びかけ（「新規で」「係、」）は係に任せる。違っていたら人が付け替える
         const live = shown(log.state);
-        if (to == null && peek != null && sessions && live.some((x) => x.id === peek) && !quick(String(body.text ?? ""), live)) to = peek;
+        const text = String(body.text ?? "");
+        if (to == null && peek != null && sessions && live.some((x) => x.id === peek) && !quick(text, live) && !toKakari(text)) to = peek;
         const record = log.add("say", { text: body.text, images: body.images, peek, ...(to ? { to } : {}) });
         if (to) sessions.send(to, record.seq);
         return json(200, { ok: true, record });
@@ -178,6 +179,15 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const b = await readJson(req);
         if (!log.state.sessions.some((x) => x.id === b.session)) return json(404, { ok: false, message: "そのセッションはない" });
         return json(200, { ok: true, record: log.add(route === "POST /api/fold" ? "fold" : "low", { session: b.session, on: b.on }) });
+      }
+      // 計画の「人がやる」項目を、人が押して済みにする・戻す。動いているセッションにはすぐ伝える
+      if (route === "POST /api/check") {
+        const b = await readJson(req);
+        const it = log.state.sessions.find((x) => x.id === b.session)?.plan?.[b.index];
+        if (!it || it.who !== "human" || it.text !== b.text) return json(409, { ok: false, message: "その項目はもうない（セッションが計画を書き直した）" });
+        const record = log.add("check", { session: b.session, index: b.index, text: b.text, done: b.done });
+        sessions?.checked?.(b.session);
+        return json(200, { ok: true, record });
       }
       // 設定を変える（決まった名前と値だけ）
       if (route === "POST /api/set") {

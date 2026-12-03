@@ -4,7 +4,7 @@ import { Log } from "../src/log.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Sessions, claudeArgs, toolLine, tempName } from "../src/sessions.js";
+import { Sessions, claudeArgs, toolLine, tempName, rosterOf } from "../src/sessions.js";
 
 // 偽の起こし方：起こしたプロセスを覚える。writes は流し込んだ発言。answer(i) で i 番目のプロセスが一ターン答え、exit(i) で落ちる
 function fakeSpawn() {
@@ -514,6 +514,15 @@ test("流し込むたびに、自分の記号と名前、ほかのセッショ�
   assert.match(head, /ほかのセッション：A「料金」（最後：月 20 ドル 詳しくは…）/);
 });
 
+test("ほかのセッションの一覧に、計画でやっている項目も添える（人がやる項目は除く）", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "リリース" });
+  log.add("say", { text: "出して", to: 1 });
+  log.add("plan", { session: 1, items: [{ text: "出す", status: "done" }, { text: "feature-x の不具合を直す", status: "doing" }, { text: "画面を見る", status: "doing", who: "human" }] });
+  log.add("open", { session: 2, name: "PR" });
+  assert.equal(rosterOf(log.state, 2), "ほかのセッション：A「リリース」（やっている：feature-x の不具合を直す）");
+});
+
 test("画面に出ている自分の質問を、ターンの頭に添える", async () => {
   const { log, sessions, say, procs, answer } = setup();
   const a = sessions.open("料金");
@@ -692,4 +701,30 @@ test("出力：書き換えの差分と道具の結果は outputs に置き、�
   assert.equal(sessions.outputs.get(id, talk.key).text, "中を見た");
   // 記録には中身を書かない
   assert.ok(!JSON.stringify(log.state).includes("1 failed"));
+});
+
+test("人が計画の「人がやる」項目を押したら、答えている途中ならすぐ、止まっていれば次の発言の頭で伝える（一度だけ）", async () => {
+  const { log, sessions, say, procs, answer } = setup();
+  const a = sessions.open("権限");
+  say("権限の手順を", a);
+  log.add("plan", { session: a, items: [{ text: "ロールを作る", status: "plan", who: "human" }, { text: "ポリシーを付ける", status: "plan", who: "human" }] });
+  // 答えている途中：すぐ差し込む
+  log.add("check", { session: a, index: 0, text: "ロールを作る", done: true });
+  sessions.checked(a);
+  assert.equal(procs[0].writes.at(-1), "［dyve：人が画面で、計画の「人がやる」項目を押した：「ロールを作る」を済みにした。plan を書き直すときは、これに合わせる］");
+  await answer(0);
+  // 止まっているあいだ：次の発言の頭に添える。押し直したものは最後のものだけ
+  log.add("check", { session: a, index: 1, text: "ポリシーを付ける", done: true });
+  log.add("check", { session: a, index: 1, text: "ポリシーを付ける", done: false });
+  log.add("check", { session: a, index: 1, text: "ポリシーを付ける", done: true });
+  sessions.checked(a);
+  const n = procs[0].writes.length;
+  say("できた", a);
+  assert.equal(procs[0].writes.length, n + 1);
+  const head = procs[0].writes.at(-1);
+  assert.match(head, /\n［dyve：人が画面で、計画の「人がやる」項目を押した：「ポリシーを付ける」を済みにした。/);
+  assert.doesNotMatch(head, /ロールを作る/);
+  await answer(0);
+  say("ほかには", a);
+  assert.doesNotMatch(procs[0].writes.at(-1), /項目を押した/);
 });

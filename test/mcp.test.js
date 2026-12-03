@@ -154,6 +154,23 @@ test("done：終えたと言ったターンは「終了」。また話しかけ�
   assert.equal(log.state.sessions[0].status, "wait");
 });
 
+test("plan：外のものを待つ項目（wait）と、人がやる項目（who: human）を持てる", () => {
+  const log = setup();
+  const r = call(log, "plan", { items: [{ text: "CI を待つ", status: "wait", note: "#12" }, { text: "権限を付ける", status: "plan", who: "human" }, { text: "見る", status: "plan", who: "robot" }] });
+  assert.equal(r.result.isError, undefined);
+  assert.deepEqual(log.state.sessions[0].plan, [{ text: "CI を待つ", status: "wait", note: "#12" }, { text: "権限を付ける", status: "plan", who: "human" }, { text: "見る", status: "plan" }]);
+  const plan = TOOLS.find((t) => t.name === "plan");
+  assert.deepEqual(plan.inputSchema.properties.items.items.properties.status.enum, ["plan", "doing", "wait", "done"]);
+});
+
+test("done：計画にあなたの済んでいない項目が残っていれば、書き直すよう返す。待つ項目・人がやる項目だけなら言わない", () => {
+  const log = setup();
+  call(log, "plan", { items: [{ text: "直す", status: "doing" }, { text: "CI", status: "wait" }, { text: "確かめる", status: "plan", who: "human" }] });
+  assert.match(call(log, "done", {}).result.content[0].text, /済んでいないあなたの項目がある（「直す」）。済んだなら done に/);
+  call(log, "plan", { items: [{ text: "直す", status: "done" }, { text: "CI", status: "wait" }, { text: "確かめる", status: "plan", who: "human" }] });
+  assert.doesNotMatch(call(log, "done", {}).result.content[0].text, /済んでいない/);
+});
+
 test("done：答えを書く前に呼ぶよう伝える。終えたあとに同じ答えを書き直しても、重ねて出さない", () => {
   const done = TOOLS.find((t) => t.name === "done");
   assert.match(done.description, /答えを書く前に呼ぶ/);
