@@ -809,3 +809,27 @@ test("セッションを一つ起動し直す：プロセスを閉じ、次に�
   // 眠っているセッションも起動し直せる（次に起きたときに読み直すだけ）
   assert.deepEqual(sessions.restart(id), { ok: true });
 });
+
+test("dyve を立て直して止まったセッション（cut）は、発言なしで起こし、頭で止まったものを伝える。空きがなければ待たせる", async () => {
+  const { log, sessions, procs } = setup({ slots: 1 });
+  const a = sessions.open("見張り"), b = sessions.open("調べ"), c = sessions.open("済み");
+  log.add("cut", { session: a, turn: false, lost: ["CI を待つ"] });
+  log.add("cut", { session: b, turn: true, lost: [] });
+  assert.match(log.state.sessions[0].flow.at(-1).text, /裏の CI を待つ は止まった/);
+  assert.equal(sessions.wakeCut(), 2);
+  assert.equal(procs.length, 1);
+  assert.match(procs[0].writes[0], /［dyve：dyve（この道具）を起動し直した。裏で動いていた CI を待つは止まった。/);
+  const x = log.state.sessions[0];
+  assert.equal(x.status, "run");
+  assert.equal(x.cut, undefined);
+  assert.equal(x.flow.at(-1).text, "dyve を立て直したことを伝えた");
+  assert.deepEqual(x.turn, []);
+  // 空きを待っている b は、a が終われば起きる
+  procs[0].emit({ type: "result", is_error: false, result: "見張りをやり直した", session_id: "c0" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(procs.length, 2);
+  assert.match(procs[1].writes[0], /答えている途中だったターンは止まった/);
+  // 止まっていないセッションは起こさない
+  assert.equal(log.state.sessions.find((y) => y.id === c).status, "idle");
+  assert.equal(sessions.wakeCut(), 0);
+});

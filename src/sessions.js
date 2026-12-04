@@ -244,6 +244,8 @@ export class Sessions {
     const x = this.log.state.sessions.find((y) => y.id === session);
     const p = this.procs.get(session) ?? this.wake(session);
     clearTimeout(p.timer);
+    // dyve を起動し直して止まったもの（turn の記録で消えるので先に取る。このターンを起こした理由のこともある）
+    const wasCut = x.cut;
     // 清書したものがあればそれを渡す
     const text = says.map((id) => withPointed(this.log.state, this.log.state.said.find((r) => r.id === id))).filter(Boolean).join("\n\n");
     // 人が計画の「人がやる」項目を押したことを、まだ伝えていなければ添える（伝えたかは、このプロセスで覚えたものか、前のターンの始まり）
@@ -271,7 +273,9 @@ export class Sessions {
       : `\n［dyve：k2down のルールが変わった。ここからは、起きたときに読んだものに代えて、次のルールを使う］\n\n${rulesPart(rules)}\n`;
     p.rules = rules;
     const temp = x.temp ? "\n［dyve：このセッションの名前は仮（発言の頭を切ったもの）。何の仕事かわかったら、dyve の name で短い名前を付ける］" : "";
-    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${asked}${checked ? `\n${checked}` : ""}${temp}${renewed}${ruled}`;
+    const cutWhat = wasCut ? [wasCut.turn ? "答えている途中だったターン" : "", wasCut.lost.length ? `裏で動いていた ${wasCut.lost.join("・")}` : ""].filter(Boolean).join("と") : "";
+    const cut = wasCut ? `\n［dyve：dyve（この道具）を起動し直した。${cutWhat || "このセッションのプロセス"}は止まった。会話はそのまま。止まったところの続きが要るなら進め、裏で待っていたもの（CI の待ち・見張りなど）はやり直す。要らなければ何もせず、短く答えて終える］` : "";
+    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${cut}${asked}${checked ? `\n${checked}` : ""}${temp}${renewed}${ruled}`;
     // 貼った画像は、文のあとに画像として添える
     const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
     p.h.write(images.length
@@ -582,6 +586,18 @@ export class Sessions {
     const x = this.log.state.sessions.find((y) => y.id === session);
     if (x?.status === "idle") this.log.add("end", { session, stopped: true });
     return { ok: !!x };
+  }
+
+  // dyve を起動し直して止まったセッション（cut）を起こして、そうと伝える。空きがなければ待たせる。返すもの：起こした・待たせた数
+  wakeCut() {
+    let n = 0;
+    for (const x of shown(this.log.state)) {
+      if (!x.cut || this.procs.get(x.id)?.busy || this.pending.has(x.id)) continue;
+      if (this.busy() < this.slots) this.deliver(x.id, []);
+      else this.pending.set(x.id, []);
+      n++;
+    }
+    return n;
   }
 
   // 人がセッションを一つ起動し直す（MCP や Claude Code の設定を変えたあと、読み直させるため）。

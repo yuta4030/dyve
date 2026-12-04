@@ -21,6 +21,8 @@
 //   agents { session, live, keys }         セッションの中で裏で動いているもの（サブエージェントなど）の名前。変わったときだけ
 //                                          keys は、一つずつ止められるものの鍵（止められないものは null）
 //   halt  { session, names }               人が、裏で動いているものを止めた（その名前）
+//   cut   { session, turn, lost }          dyve を起動し直したとき、そのセッションで止まったもの（turn：答えている途中だった。lost：裏で動いていたものの名前）。
+//                                          次のターンの頭で伝える（dyve は起きてすぐ、このセッションを起こして伝える）
 //   restart { session, lost }              人が、セッションを起動し直した（プロセスを閉じた。次に話しかけたら同じ会話で起き、MCP と設定を読み直す）。lost は、いっしょに止まった裏のもの
 //   ctx   { session, used, window }        いまのコンテキストの大きさと窓（トークン）。窓の 2% より動いたときと、ターンの終わり
 //   compact { session, phase, trigger, pre } 要約（compact）の始まり（start）と終わり（done。trigger は auto か manual、pre は要約する前の大きさ）
@@ -174,6 +176,7 @@ export const KINDS = {
   agents: (b) => ({ session: need(b.session, "セッション"), live: (Array.isArray(b.live) ? b.live : []).map(String),
     ...(Array.isArray(b.keys) && b.keys.some((k) => k != null) ? { keys: b.keys.map((k) => (k == null ? null : String(k))) } : {}) }),
   halt: (b) => ({ session: need(b.session, "セッション"), names: (Array.isArray(b.names) ? b.names : []).map(String) }),
+  cut: (b) => ({ session: need(b.session, "セッション"), turn: !!b.turn, lost: (Array.isArray(b.lost) ? b.lost : []).map(String) }),
   restart: (b) => ({ session: need(b.session, "セッション"), lost: (Array.isArray(b.lost) ? b.lost : []).map(String) }),
   ctx: (b) => ({ session: need(b.session, "セッション"), used: Number.isFinite(b.used) ? b.used : null, window: Number.isFinite(b.window) ? b.window : null }),
   compact: (b) => ({ session: need(b.session, "セッション"), phase: b.phase === "done" ? "done" : "start", ...(b.trigger ? { trigger: String(b.trigger) } : {}), ...(Number.isFinite(b.pre) ? { pre: b.pre } : {}) }),
@@ -324,6 +327,13 @@ export function step(state, r) {
       if (x) { x.agents = r.live; x.agentKeys = r.keys ?? []; }
       break;
     }
+    case "cut": {
+      const x = ses(r.session);
+      if (!x) break;
+      x.cut = { turn: r.turn, lost: r.lost };
+      if (r.lost.length) x.flow.push({ who: "note", text: `dyve を立て直したので、裏の ${r.lost.join("・")} は止まった` });
+      break;
+    }
     case "restart": {
       const x = ses(r.session);
       if (!x) break;
@@ -423,6 +433,11 @@ export function step(state, r) {
       // ターンが始まったときの質問（届け間違いの発言を付け替えたとき、元に戻すため）
       if (x.status !== "run") x.turnAsks = x.asks ?? null;
       x.turn = x.status === "run" ? [...(x.turn ?? []), ...r.says] : r.says;
+      // 起動し直して止まったものは、このターンの頭で伝えた。発言なしで起こしたときは、そうと流れに書く
+      if (x.cut) {
+        if (!r.says.length) x.flow.push({ who: "note", text: "dyve を立て直したことを伝えた" });
+        delete x.cut;
+      }
       // 畳んでいたものも、また動きだしたら広げる（もう終わっていないので）
       x.folded = false;
       x.status = "run";
