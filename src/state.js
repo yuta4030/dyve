@@ -21,6 +21,7 @@
 //   agents { session, live, keys }         セッションの中で裏で動いているもの（サブエージェントなど）の名前。変わったときだけ
 //                                          keys は、一つずつ止められるものの鍵（止められないものは null）
 //   halt  { session, names }               人が、裏で動いているものを止めた（その名前）
+//   restart { session, lost }              人が、セッションを起動し直した（プロセスを閉じた。次に話しかけたら同じ会話で起き、MCP と設定を読み直す）。lost は、いっしょに止まった裏のもの
 //   ctx   { session, used, window }        いまのコンテキストの大きさと窓（トークン）。窓の 2% より動いたときと、ターンの終わり
 //   compact { session, phase, trigger, pre } 要約（compact）の始まり（start）と終わり（done。trigger は auto か manual、pre は要約する前の大きさ）
 //   name  { session, name }                セッションが dyve の道具（name）で自分の名前を付けた
@@ -173,6 +174,7 @@ export const KINDS = {
   agents: (b) => ({ session: need(b.session, "セッション"), live: (Array.isArray(b.live) ? b.live : []).map(String),
     ...(Array.isArray(b.keys) && b.keys.some((k) => k != null) ? { keys: b.keys.map((k) => (k == null ? null : String(k))) } : {}) }),
   halt: (b) => ({ session: need(b.session, "セッション"), names: (Array.isArray(b.names) ? b.names : []).map(String) }),
+  restart: (b) => ({ session: need(b.session, "セッション"), lost: (Array.isArray(b.lost) ? b.lost : []).map(String) }),
   ctx: (b) => ({ session: need(b.session, "セッション"), used: Number.isFinite(b.used) ? b.used : null, window: Number.isFinite(b.window) ? b.window : null }),
   compact: (b) => ({ session: need(b.session, "セッション"), phase: b.phase === "done" ? "done" : "start", ...(b.trigger ? { trigger: String(b.trigger) } : {}), ...(Number.isFinite(b.pre) ? { pre: b.pre } : {}) }),
   kask: (b) => ({ say: need(b.say, "発言"), title: need(String(b.title ?? "").trim(), "問い"), why: String(b.why ?? ""),
@@ -320,6 +322,16 @@ export function step(state, r) {
     case "agents": {
       const x = ses(r.session);
       if (x) { x.agents = r.live; x.agentKeys = r.keys ?? []; }
+      break;
+    }
+    case "restart": {
+      const x = ses(r.session);
+      if (!x) break;
+      x.flow.push({ who: "note", text: `起動し直した${r.lost.length ? `。裏で動いていた ${r.lost.join("・")} も止まった` : ""}。次に話しかけたとき、MCP と設定を読み直して起きる` });
+      x.agents = [];
+      x.agentKeys = [];
+      // MCP は次に起きたときにつなぐ
+      if (x.mcp) x.mcp = x.mcp.map((m) => (m.status === "disabled" ? m : { name: m.name, status: "later" }));
       break;
     }
     case "halt": {

@@ -519,6 +519,10 @@ const L = {
   stopAlsoTitle: (names) => `裏で動いているものもいっしょに止まる：${names.join("・")}`,
   stopQuit: "止めるのをやめる",
   stopOne: (name) => `${name} だけを止める`,
+  restart: "起動し直す（MCP と設定を読み直す。会話はそのまま、次に話しかけたときに起きる）",
+  restartAlso: (n) => `裏の ${n} 件も止めて`,
+  restartAlsoTitle: (names) => `裏で動いているものも止まる：${names.join("・")}`,
+  restartQuit: "起動し直すのをやめる",
   stopTurn: "止める（いまの答えだけ。裏で動いているものは残す。もう一度押すとまとめて止める）",
   ctx: (p, used, win) => `コンテキスト ${p}%（${used} / ${win} 万トークン）`,
   compacting: "会話を要約している",
@@ -995,6 +999,8 @@ const ICON = {
   reconnect: svg('<path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/>'),
   // 係の問い：吹き出しに？
   kask: svg('<path d="M4 5h16v11H9l-5 4z"/><path d="M10 9a2 2 0 1 1 2 2v1M12 14.5v.01"/>'),
+  // 起動し直す：一回りの矢印
+  restart: svg('<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/>'),
   // 止める：四角
   stop: svg('<rect x="6" y="6" width="12" height="12" rx="2"/>'),
   // 並べ替える：上向き・下向きの山
@@ -1147,6 +1153,12 @@ const stopBtn = (x) => (stopping?.session === x.id
   ? stopping.agents.map((n, i) => (stopping.keys?.[i] ? chipBtn(`data-stop-task="${x.id}" data-key="${esc(stopping.keys[i])}"`, ICON.stop, n, L.stopOne(n), "small") : "")).join("") +
     chipBtn(`data-stop="${x.id}" data-force="1"`, ICON.stop, L.stopAlso(stopping.agents.length), L.stopAlsoTitle(stopping.agents), "small warn") + iconBtn("data-stop-quit", ICON.close, L.stopQuit, "act")
   : iconBtn(`data-stop="${x.id}"`, ICON.stop, busy(x) && x.agents?.length ? L.stopTurn : L.stop, "act"));
+// 起動し直す：答えていないときだけ。裏で何かが動いていれば、その場で名前を見せて、もう一度押したら閉じる（ダイアログは出さない）
+let restarting = null; // { session, agents }（画面の中だけ）
+const restartBtn = (x) => (busy(x) ? ""
+  : restarting?.session === x.id
+    ? chipBtn(`data-restart="${x.id}" data-force="1"`, ICON.restart, L.restartAlso(restarting.agents.length), L.restartAlsoTitle(restarting.agents), "small warn") + iconBtn("data-restart-quit", ICON.close, L.restartQuit, "act")
+    : iconBtn(`data-restart="${x.id}"`, ICON.restart, L.restart, "act"));
 // コンテキストの埋まり具合（窓がわかってから）。輪の埋まった分が使った割合。要約しているあいだは回る
 const ctxOf = (x) => {
   if (x.compacting) return `<span class="cx busy" role="img" title="${esc(L.compacting)}" aria-label="${esc(L.compacting)}">${svg('<path d="M21 12a9 9 0 1 1-9-9"/>')}</span>`;
@@ -1477,7 +1489,7 @@ function renderPeek() {
   seen.set(x.id, x.endedAt);
   const main = $("main"), keep = atBottom(main), side = x.plan?.length && !layout.sideOff;
   el.innerHTML = `
-    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${infoOf(x)}${x.plan?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
+    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${infoOf(x)}${x.plan?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
     <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${planOf(x)}</aside>` : ""}</div>`;
   if (keep) main.scrollTop = main.scrollHeight;
 }
@@ -2085,6 +2097,14 @@ document.addEventListener("click", (e) => {
   // 設定の外（重ねた一枚の後ろの一覧）を押したら閉じる
   if (gear && e.target.closest("main")) return closePrefs();
   if (t("[data-stop-quit]")) { stopping = null; return render(); }
+  if (t("[data-restart-quit]")) { restarting = null; return render(); }
+  if (t("[data-restart]")) {
+    const b = t("[data-restart]"), session = Number(b.dataset.restart);
+    restarting = null;
+    return void fetch("/api/restart", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session, force: !!b.dataset.force }) })
+      .then((r) => r.json()).then((r) => { if (!r.ok && r.agents?.length) restarting = { session, agents: r.agents }; render(); })
+      .catch(() => render());
+  }
   // 止める：裏でサブエージェントなどが動いていれば、止めずに名前が返る。その場で見せて、もう一度押したら止める（ダイアログは出さない）
   if (t("[data-stop]")) {
     const b = t("[data-stop]"), session = Number(b.dataset.stop);

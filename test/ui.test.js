@@ -268,6 +268,9 @@ test("設定は一覧の上に重ねる一枚：フォーカスは動かさず�
   // つなぎ直すボタンは、止めているもののほかはいつでも出す。全部つなぎ直すボタンも
   assert.match(script, /const canRe = \[m, \.\.\.m\.other\]\.some\(\(o\) => o\.status !== "disabled"\);/);
   assert.match(script, /iconBtn\("data-mcp-re-all", ICON\.reconnect, L\.mcpReAll\)/);
+  // セッションを一つ起動し直すボタン：覗いた画面の帯に、答えていないときだけ
+  assert.match(script, /iconBtn\(`data-restart="\$\{x\.id\}"`, ICON\.restart, L\.restart, "act"\)/);
+  assert.match(script, /\$\{stoppable\(x\) \? stopBtn\(x\) : ""\}\$\{restartBtn\(x\)\}/);
   assert.match(script, /if \(t\("\[data-mcp-re-all\]"\)\) return void post\("\/api\/mcp\/reconnect", \{\}\);/);
 });
 

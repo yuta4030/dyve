@@ -774,3 +774,38 @@ test("トークン：ターンの終わりに、プロセスの累計（modelUsa
   await tick();
   assert.equal(last().tok, undefined);
 });
+
+test("セッションを一つ起動し直す：プロセスを閉じ、次に話しかけたら同じ会話で起きる。答えている途中は断り、裏で動いていれば確かめる", async () => {
+  const { log, sessions, say, procs, answer, tick } = setup();
+  const id = sessions.open("調べ");
+  say("調べて", id);
+  // 答えている途中は断る（先に止める）
+  assert.deepEqual(sessions.restart(id), { ok: false, message: "busy" });
+  procs[0].emit({ type: "system", subtype: "init", session_id: "c0", mcp_servers: [{ name: "aws", status: "connected" }, { name: "x", status: "disabled" }] });
+  await answer(0);
+  assert.deepEqual(sessions.restart(id), { ok: true });
+  assert.ok(procs[0].ended && !procs[0].killed);
+  await tick();
+  const x = log.state.sessions[0];
+  assert.equal(x.status, "wait");
+  assert.match(x.flow.at(-1).text, /^起動し直した。次に話しかけたとき、MCP と設定を読み直して起きる$/);
+  assert.deepEqual(x.mcp.map((m) => m.status), ["later", "disabled"]);
+  // 次に話しかけたら、同じ会話で起き直す
+  say("続けて", id);
+  assert.equal(procs.length, 2);
+  assert.equal(procs[1].job.args[procs[1].job.args.indexOf("--resume") + 1], "c0");
+  // 裏で動いているものがあれば、名前を返して確かめる。force なら止めて閉じる
+  procs[1].emit({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "a1", name: "Agent", input: { description: "見張り", run_in_background: true } }] } });
+  procs[1].emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "a1" }] } });
+  procs[1].emit({ type: "result", is_error: false, result: "待っている" });
+  await tick();
+  assert.deepEqual(sessions.restart(id), { ok: false, agents: ["見張り"] });
+  assert.ok(!procs[1].killed);
+  assert.deepEqual(sessions.restart(id, true), { ok: true });
+  assert.ok(procs[1].killed);
+  await tick();
+  assert.match(log.state.sessions[0].flow.at(-1).text, /裏で動いていた 見張り も止まった/);
+  assert.deepEqual(log.state.sessions[0].agents, []);
+  // 眠っているセッションも起動し直せる（次に起きたときに読み直すだけ）
+  assert.deepEqual(sessions.restart(id), { ok: true });
+});

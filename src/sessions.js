@@ -584,6 +584,29 @@ export class Sessions {
     return { ok: !!x };
   }
 
+  // 人がセッションを一つ起動し直す（MCP や Claude Code の設定を変えたあと、読み直させるため）。
+  // プロセスを閉じるだけ。次に話しかけたら --resume で同じ会話のまま起き、そのとき MCP と設定を読み直す。
+  // 答えている途中は断る（先に止める）。裏で何かが動いていれば、force でなければ閉じずにその名前を返す（人に見せて確かめる）
+  // 返すもの：{ ok, message?, agents? }
+  restart(session, force = false) {
+    const x = this.log.state.sessions.find((y) => y.id === session);
+    if (!x) return { ok: false, message: "ない" };
+    const p = this.procs.get(session);
+    if (p?.busy || this.pending.has(session)) return { ok: false, message: "busy" };
+    const lost = p ? [...p.live.values()] : [];
+    if (lost.length && !force) return { ok: false, agents: lost };
+    if (p) {
+      clearTimeout(p.timer);
+      p.quiet = true;
+      this.procs.delete(session);
+      p.live.clear();
+      if (lost.length) p.h.kill();
+      else p.h.end();
+    }
+    this.log.add("restart", { session, lost });
+    return { ok: true };
+  }
+
   // 裏で動いているもの（鍵は live の鍵）の、Claude Code のタスクの ID（一つずつ止められるもの。なければ null）
   taskOf(p, key) {
     for (const [task, k] of p.tasks) if (k === key) return task;
