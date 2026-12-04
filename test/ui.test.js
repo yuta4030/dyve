@@ -100,11 +100,14 @@ const grab = (name) => html.match(new RegExp(`^function ${name}\\([\\s\\S]*?^}$`
 const mdOf = (rules = []) => new Function(`const esc = ${html.match(/^const esc = (.*);$/m)[1]};
 const L = { copyCode: "c", run: "r", running: "…", exit: (c) => "exit " + c };
 const runs = new Map();
+const runKey = ${html.match(/^const runKey = (.*);$/m)[1]};
+let runSid = null;
+const withSid = ${html.match(/^const withSid = (.*);$/m)[1]};
 const SHELL = ${html.match(/^const SHELL = (.*);$/m)[1]};
 const FILE = ${html.match(/^const FILE = (.*);$/m)[1]};
 let LINK_RULES = [];
 ${["linkify", "fileLink", "inline", "codeBlock", "md", "excerptOf"].map(grab).join("\n")};
-return (rules) => { LINK_RULES = rules; return { inline, md, linkify, runs, excerptOf }; };`)()(rules);
+return (rules) => { LINK_RULES = rules; return { inline, md, linkify, runs, runKey, withSid, excerptOf }; };`)()(rules);
 
 test("マークダウン：一行の中", () => {
   const { inline } = mdOf();
@@ -145,14 +148,17 @@ test("マークダウン：入れ子の箇条書き", () => {
 });
 
 test("シェルのコードの塊には実行のボタンを付け、押した結果をその下に出す", () => {
-  const { md, runs } = mdOf();
+  const { md, runs, runKey, withSid } = mdOf();
   assert.match(md("```sh\nls -la\n```"), /data-run/);
   assert.match(md("```bash\nls\n```"), /data-run/);
-  runs.set("ls", { code: 2, out: "<なし>" });
-  const h = md("```sh\nls\n```");
+  runs.set(runKey(1, "ls"), { code: 2, out: "<なし>" });
+  const h = withSid(1, () => md("```sh\nls\n```"));
   assert.match(h, /run-out bad/);
   assert.match(h, /exit 2/);
   assert.match(h, /&lt;なし&gt;/);
+  // ほかのセッションの同じコマンドには出さない
+  assert.doesNotMatch(withSid(2, () => md("```sh\nls\n```")), /run-out/);
+  assert.doesNotMatch(md("```sh\nls\n```"), /run-out/);
 });
 
 test("リンク：URL と利用者の決まりに当てはまる言葉を押せるようにする。コードやリンクの中には当てない", () => {

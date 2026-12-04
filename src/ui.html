@@ -241,6 +241,11 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .livelist .t { color: var(--sub); font-size: 11px; flex: none; margin-left: auto; }
 .livelist .now { color: var(--sub); font-size: 11.5px; font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .livelist .act { flex: none; }
+/* やりとりのいちばん下で回る */
+.turns .spin { display: flex; align-items: center; gap: 6px; color: var(--run); padding: 4px 2px; }
+.turns .spin > svg { animation: spin 1s linear infinite; }
+.turns .spin .k { display: inline-flex; }
+.turns .spin .k svg { width: 10px; height: 10px; }
 .pill.warn { color: var(--fail); border-color: var(--fail); }
 .name.temp { color: var(--sub); font-style: italic; }
 .plan { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
@@ -549,6 +554,7 @@ const L = {
   kind: { agent: "サブエージェント", bgagent: "裏のサブエージェント", shell: "裏のコマンド" },
   kindTip: (kind, names) => `${kind}：${names.join("・")}`,
   liveHead: "動いているもの",
+  spinTip: (names) => `動いている：${names.join("・")}`,
   subStep: (name) => `サブエージェント「${name}」の道具`,
   ago: (m) => (m < 1 ? "いま" : m < 60 ? `${m} 分` : `${Math.floor(m / 60)} 時間 ${m % 60} 分`),
   agoTip: (t) => `${t} から`,
@@ -822,13 +828,18 @@ function inline(t) {
   ).join(""), LINK_RULES);
 }
 
-// 押したシェルの結果（コードの文 -> { busy } か { code, out }）。画面の中だけで持つ
+// 押したシェルの結果（セッションとコードの文 -> { busy } か { code, out }）。画面の中だけで持つ
+// セッションごとに分ける（ほかのセッションの同じコマンドに、実行中や出力を出さないように）
 const runs = new Map();
+const runKey = (session, cmd) => `${session ?? ""}\n${cmd}`;
+// いま描いているコードの塊がどのセッションのものか（md の中から codeBlock に渡す）
+let runSid = null;
+const withSid = (sid, f) => { const was = runSid; runSid = sid; try { return f(); } finally { runSid = was; } };
 const SHELL = /^(sh|bash|zsh|shell|console|terminal)$/i;
 
 // コードの塊：コピーのボタン。シェルなら実行のボタンと、押したあとの結果
-function codeBlock(lang, text) {
-  const r = runs.get(text);
+function codeBlock(lang, text, sid = runSid) {
+  const r = runs.get(runKey(sid, text));
   const icon = (d) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const copy = `<button class="icon" data-copy-code title="${esc(L.copyCode)}" aria-label="${esc(L.copyCode)}">${icon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>')}</button>`;
   const runBtn = SHELL.test(lang) ? `<button class="icon" data-run title="${esc(L.run)}" aria-label="${esc(L.run)}">${icon('<path d="M7 4l12 8-12 8z"/>')}</button>` : "";
@@ -938,7 +949,7 @@ function turnsOf(x, opened, label) {
     const f = x.flow[i];
     if (f.who !== "tool") {
       out.push(f.who === "ai"
-        ? `<div class="ai md"><button class="copy icon" data-copy-flow="${x.id}:${i}" title="${esc(L.copy)}" aria-label="${esc(L.copy)}">${ICON.copy}</button>${md(f.text)}</div>`
+        ? `<div class="ai md"><button class="copy icon" data-copy-flow="${x.id}:${i}" title="${esc(L.copy)}" aria-label="${esc(L.copy)}">${ICON.copy}</button>${withSid(x.id, () => md(f.text))}</div>`
         : f.who === "human"
           ? `<div class="human${f.by != null ? " relay" : ""}">${f.by != null ? `<span class="rs" title="${esc(L.relayFrom(ses(f.by)?.sym ?? "?", ses(f.by)?.name ?? ""))}">${esc(ses(f.by)?.sym ?? "?")}</span>` : ""}${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}${imgsOf(state.said.find((s) => s.id === f.say))}</div>` +
             (rewinding === `${x.id}:${f.say}` ? rewindAsk(x, f.say) : "")
@@ -1136,6 +1147,14 @@ const agoText = (t) => L.ago(Math.max(0, Math.floor((Date.now() - Date.parse(t))
 const runFor = (t) => (t ? `<span class="t" data-at="${esc(t)}" title="${esc(L.agoTip(hm(Date.parse(t))))}">${esc(agoText(t))}</span>` : "");
 // 動いてからの時間は、描き直さずに字だけ進める（開いているものや選んでいるところを崩さないように）
 setInterval(() => { for (const e of document.querySelectorAll(".livelist .t[data-at]")) e.textContent = agoText(e.dataset.at); }, 30000);
+// やりとりのいちばん下：本体・サブエージェント・裏のものが動いているあいだ回る。何が動いているかを種類のアイコンで添える
+function spinOf(x) {
+  const live = liveOf(x), main = x.status === "run";
+  if (!main && !live.length) return "";
+  const names = [...(main ? [L.mainAgent] : []), ...live.map((a) => `${L.kind[a.kind]}：${a.name}`)];
+  const tip = L.spinTip(names);
+  return `<div class="spin" role="img" title="${esc(tip)}" aria-label="${esc(tip)}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg>${main ? `<span class="k">${ICON.st.run}</span>` : ""}${kindsOf(x)}</div>`;
+}
 // 右のパネルの上：動いているもの。本体と、裏のものを一つずつ（種類のアイコン・名前・動いてからの時間・サブエージェントのいまの道具・止める）
 function liveList(x) {
   const live = liveOf(x), main = x.status === "run";
@@ -1536,7 +1555,7 @@ function cmdsOf(x) {
     if (!/^```/.test(lines[i])) continue;
     const lang = lines[i].slice(3).trim().split(/\s/)[0], buf = [];
     for (i++; i < lines.length && !/^```/.test(lines[i]); i++) buf.push(lines[i]);
-    if (SHELL.test(lang) && buf.join("").trim()) out.push(codeBlock(lang, buf.join("\n")));
+    if (SHELL.test(lang) && buf.join("").trim()) out.push(codeBlock(lang, buf.join("\n"), x.id));
   }
   return out.length ? `<div class="cmds">${out.slice(0, 3).join("")}</div>` : "";
 }
@@ -1576,7 +1595,7 @@ function renderPeek() {
   const main = $("main"), keep = atBottom(main), side = aside && !layout.sideOff;
   el.innerHTML = `
     <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
-    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${lv}${planOf(x)}</aside>` : ""}</div>`;
+    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${lv}${planOf(x)}</aside>` : ""}</div>`;
   if (keep) main.scrollTop = main.scrollHeight;
 }
 
@@ -2229,13 +2248,14 @@ document.addEventListener("click", (e) => {
   // シェルを押したら、ターミナルの新しい窓で動かす。出力は流れてきたらその下に出す（run の知らせ）
   if (t("[data-run]")) {
     const cmd = t(".code").querySelector("code").textContent;
-    if (runs.get(cmd)?.busy) return;
-    runs.set(cmd, { busy: true });
+    // 係の答えの中の塊はどのセッションのものでもない
+    const session = t(".code").closest(".kret") ? null : Number(t(".code").closest("[data-go]")?.dataset.go ?? peek) || null, key = runKey(session, cmd);
+    if (runs.get(key)?.busy) return;
+    runs.set(key, { busy: true });
     render();
-    const session = Number(t(".code").closest("[data-go]")?.dataset.go ?? peek) || null;
     fetch("/api/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cmd, session }) })
       .then((r) => r.json()).catch((e) => ({ ok: false, message: String(e) }))
-      .then((r) => { if (!r.ok) { runs.set(cmd, { code: -1, out: r.message ?? "" }); render(); } });
+      .then((r) => { if (!r.ok) { runs.set(key, { code: -1, out: r.message ?? "" }); render(); } });
     return;
   }
   // 質問：番号を押したら切り替え、選択肢を押したら選んでまだの次へ、送るでまとめて送る、× で下げる
@@ -2401,7 +2421,7 @@ function connect() {
   // ターミナルで動いているシェルの出力と、終わったときの結果
   es.addEventListener("run", (e) => {
     const r = JSON.parse(e.data);
-    runs.set(r.cmd, r);
+    runs.set(runKey(r.session, r.cmd), r);
     render();
   });
   es.addEventListener("state", (e) => {

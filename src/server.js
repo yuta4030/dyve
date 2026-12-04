@@ -147,12 +147,14 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const x = log.state.sessions.find((y) => y.id === b.session);
         const dir = path.join(runDir, crypto.randomBytes(6).toString("hex"));
         const file = writeRun({ dir, cmd, cwd: x?.room ?? room, shell });
+        // 画面は、どのセッションの塊かで見分ける（ほかのセッションの同じコマンドに出さないように）
+        const at = x?.id ?? null;
         const stop = watchRun(dir, {
-          out: (out) => emit("run", { cmd, busy: true, out }),
+          out: (out) => emit("run", { cmd, session: at, busy: true, out }),
           end: (code, out) => {
             watching.delete(stop);
             const sent = !!(x && sessions && log.state.sessions.some((y) => y.id === x.id && !y.hidden));
-            emit("run", { cmd, code, out, sent });
+            emit("run", { cmd, session: at, code, out, sent });
             if (sent) {
               const record = log.add("say", { text: runReport(cmd, code, out), to: x.id });
               sessions.send(x.id, record.seq);
@@ -160,7 +162,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
           },
         });
         watching.add(stop);
-        terminal(file, (message) => { stop(); watching.delete(stop); emit("run", { cmd, code: -1, out: `ターミナルを開けなかった：${message}` }); });
+        terminal(file, (message) => { stop(); watching.delete(stop); emit("run", { cmd, session: at, code: -1, out: `ターミナルを開けなかった：${message}` }); });
         return json(200, { ok: true });
       }
       // これから起こすセッションの場所を変える。画面から押したときだけ。ある場所（フォルダ）だけ
