@@ -592,7 +592,17 @@ test("MCP をつなぎ直す：起きているプロセスには mcp_reconnect �
   procs[0].emit({ type: "control_response", response: { subtype: "success", request_id: status.id, response: { mcpServers: [{ name: "dyve", status: "connected" }, { name: "slack", status: "failed", error: "401" }] } } });
   assert.equal(st(a), "failed");
   assert.equal(log.state.sessions.find((x) => x.id === a).mcp[1].error, "401");
-  // つながっていないものがなければ、何もしない
+  // つながっていると出ていても、起きているプロセスにはつなぎ直しを流す（応えないことがあるため）。眠っているものは次に起きたときにつながるので触らない
+  assert.deepEqual(sessions.mcpReconnect("dyve"), { ok: true, live: 1, later: 0 });
+  assert.deepEqual(procs[0].controls.at(-1).request, { subtype: "mcp_reconnect", serverName: "dyve" });
+  assert.equal(log.state.sessions.find((x) => x.id === b).mcp.find((m) => m.name === "dyve").status, "connected");
+  // 全部：名前ごとに頼む（a は dyve と slack、b は眠っていてつながっていない slack だけ）
+  const n = procs[0].controls.length;
+  assert.deepEqual(sessions.mcpReconnectAll(), { ok: true, live: 2, later: 1 });
+  assert.deepEqual(procs[0].controls.slice(n).map((c) => c.request.serverName).sort(), ["dyve", "slack"]);
+  // 止めているもの（disabled）はつなぎ直さない
+  log.add("mcp", { session: a, servers: [{ name: "dyve", status: "disabled" }] });
+  log.add("mcp", { session: b, servers: [{ name: "dyve", status: "disabled" }] });
   assert.equal(sessions.mcpReconnect("dyve").ok, false);
 });
 
@@ -763,4 +773,66 @@ test("トークン：ターンの終わりに、プロセスの累計（modelUsa
   procs[2].emit({ type: "result", is_error: false, result: "答え", session_id: "c1" });
   await tick();
   assert.equal(last().tok, undefined);
+});
+
+test("セッションを一つ起動し直す：プロセスを閉じ、次に話しかけたら同じ会話で起きる。答えている途中は断り、裏で動いていれば確かめる", async () => {
+  const { log, sessions, say, procs, answer, tick } = setup();
+  const id = sessions.open("調べ");
+  say("調べて", id);
+  // 答えている途中は断る（先に止める）
+  assert.deepEqual(sessions.restart(id), { ok: false, message: "busy" });
+  procs[0].emit({ type: "system", subtype: "init", session_id: "c0", mcp_servers: [{ name: "aws", status: "connected" }, { name: "x", status: "disabled" }] });
+  await answer(0);
+  assert.deepEqual(sessions.restart(id), { ok: true });
+  assert.ok(procs[0].ended && !procs[0].killed);
+  const x = log.state.sessions[0];
+  assert.equal(x.flow.at(-1).text, "起動し直した");
+  assert.deepEqual(x.mcp.map((m) => m.status), ["later", "disabled"]);
+  // 閉じ終えたら、同じ会話で起こし直して、起動し直したと伝える（人の発言はない）
+  await tick();
+  assert.equal(procs.length, 2);
+  assert.equal(procs[1].job.args[procs[1].job.args.indexOf("--resume") + 1], "c0");
+  assert.match(procs[1].writes[0], /［dyve：人がこのセッションを起動し直した（MCP と Claude Code の設定を読み直した）。会話はそのまま。/);
+  assert.equal(x.flow.at(-1).text, "起動し直したことを伝えた");
+  assert.equal(x.flow.filter((f) => f.who === "human").length, 1);
+  await answer(1, "つながっています", "c0");
+  say("続けて", id);
+  assert.equal(procs.length, 2);
+  // 裏で動いているものがあれば、名前を返して確かめる。force なら止めて閉じる
+  procs[1].emit({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "a1", name: "Agent", input: { description: "見張り", run_in_background: true } }] } });
+  procs[1].emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "a1" }] } });
+  procs[1].emit({ type: "result", is_error: false, result: "待っている" });
+  await tick();
+  assert.deepEqual(sessions.restart(id), { ok: false, agents: ["見張り"] });
+  assert.ok(!procs[1].killed);
+  assert.deepEqual(sessions.restart(id, true), { ok: true });
+  assert.ok(procs[1].killed);
+  assert.match(log.state.sessions[0].flow.at(-1).text, /裏で動いていた 見張り も止まった/);
+  assert.deepEqual(log.state.sessions[0].agents, []);
+  await tick();
+  assert.match(procs[2].writes[0], /裏で動いていた 見張りは止まった。/);
+});
+
+test("dyve を立て直して止まったセッション（cut）は、発言なしで起こし、頭で止まったものを伝える。空きがなければ待たせる", async () => {
+  const { log, sessions, procs } = setup({ slots: 1 });
+  const a = sessions.open("見張り"), b = sessions.open("調べ"), c = sessions.open("済み");
+  log.add("cut", { session: a, turn: false, lost: ["CI を待つ"] });
+  log.add("cut", { session: b, turn: true, lost: [] });
+  assert.match(log.state.sessions[0].flow.at(-1).text, /裏の CI を待つ は止まった/);
+  assert.equal(sessions.wakeCut(), 2);
+  assert.equal(procs.length, 1);
+  assert.match(procs[0].writes[0], /［dyve：dyve（この道具）を起動し直した。裏で動いていた CI を待つは止まった。/);
+  const x = log.state.sessions[0];
+  assert.equal(x.status, "run");
+  assert.equal(x.cut, undefined);
+  assert.equal(x.flow.at(-1).text, "dyve を立て直したことを伝えた");
+  assert.deepEqual(x.turn, []);
+  // 空きを待っている b は、a が終われば起きる
+  procs[0].emit({ type: "result", is_error: false, result: "見張りをやり直した", session_id: "c0" });
+  await new Promise((r) => setImmediate(r));
+  assert.equal(procs.length, 2);
+  assert.match(procs[1].writes[0], /答えている途中だったターンは止まった/);
+  // 止まっていないセッションは起こさない
+  assert.equal(log.state.sessions.find((y) => y.id === c).status, "idle");
+  assert.equal(sessions.wakeCut(), 0);
 });

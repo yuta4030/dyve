@@ -55,17 +55,23 @@ test("喋ると二つのセッションが並んで動き、記号で続きを�
   await stop();
 });
 
-test("走っているあいだに止めたセッションは、立て直すと止まったとわかる", async () => {
+test("走っているあいだに止めたセッションは、立て直すと止まったとわかり、dyve が起こして立て直したと伝える", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-e2e-"));
   let { base, stop } = await serve(dir);
   await say(base, "ゆっくり調べて");
   await until(base, (s) => s.sessions[0]?.status === "run");
   await stop();
   ({ base, stop } = await serve(dir));
-  const s = await state(base);
-  assert.equal(s.sessions[0].status, "fail");
-  assert.match(s.sessions[0].last, /立て直した/);
-  await stop();
+  try {
+    const s = await until(base, (s) => s.sessions[0].status === "wait");
+    const notes = s.sessions[0].flow.filter((f) => f.who === "note").map((f) => f.text);
+    assert.ok(notes.includes("dyve を立て直したことを伝えた"));
+    assert.equal(s.sessions[0].cut, undefined);
+    // 人の発言は増えない（dyve が伝えただけ）
+    assert.equal(s.sessions[0].flow.filter((f) => f.who === "human").length, 1);
+  } finally {
+    await stop();
+  }
 });
 
 test("セッションが dyve の道具で質問と木を出し、答えると同じセッションに届く", async () => {

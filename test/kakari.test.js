@@ -472,3 +472,49 @@ test("係が答えるときは、dyve の道具は読むものだけ", () => {
   assert.ok(allow.includes("mcp__dyve__session"));
   assert.ok(!allow.includes("mcp__dyve__ask"));
 });
+
+test("係の材料：分けて届けた先を全部並べ、その発言で起きたセッションは「新しい」と書く。係の問いと人の答えも下に出す", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "提案" });
+  log.add("say", { text: "案を出して", to: 1 });
+  const p = log.add("say", { text: "B の提案を全部起こして" }).seq;
+  log.add("kask", { say: p, title: "いくつに分ける？", options: [{ label: "二つ" }] });
+  log.add("kanswer", { say: p, answer: "提案どおり全部" });
+  log.add("open", { session: 2, name: "検証" });
+  log.add("open", { session: 3, name: "権限" });
+  log.add("route", { say: p, session: 2, part: "検証" });
+  const c = log.add("say", { text: "B の提案を全部起こして", of: p }).seq;
+  log.add("route", { say: c, session: 3, part: "権限" });
+  // 既にあるセッションにも同じ文を届けた（一斉の伝言）
+  const q = log.add("say", { text: "区切りで止めて" }).seq;
+  log.add("route", { say: q, session: 1 });
+  const c2 = log.add("say", { text: "区切りで止めて", of: q }).seq;
+  log.add("route", { say: c2, session: 2 });
+  const ask = log.add("say", { text: "一つ落としてない？" }).seq;
+  const b = boardPrompt(log.state, log.state.said.find((s) => s.id === ask));
+  assert.match(b, /（→ 新しい B「検証」・新しい C「権限」）：B の提案を全部起こして/);
+  assert.match(b, /係の問い「いくつに分ける？」への人の答え：提案どおり全部/);
+  assert.match(b, /（→ A・B）：区切りで止めて/);
+  const r = routePrompt(log.state, [log.state.said.find((s) => s.id === ask)]);
+  assert.match(r, new RegExp(`- ${p}（→ 新しい B「検証」・新しい C「権限」）`));
+  assert.doesNotMatch(r, new RegExp(`- ${c}（`));
+});
+
+test("振り分けの材料：人がやる項目はどのセッションにも、名指ししたセッションには計画の全部と最後の答えの全文を付ける", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "提案" });
+  log.add("open", { session: 2, name: "料金" });
+  for (const s of [1, 2]) {
+    log.add("say", { text: "始めて", to: s });
+    log.add("plan", { session: s, items: [{ text: `仕事${s}-1`, status: "done" }, { text: `人の仕事${s}`, status: "plan", who: "human" }] });
+    log.add("end", { session: s, result: `${"長い".repeat(60)}\n二行目${s}\n三行目${s}\n四行目${s}\n五行目${s}` });
+  }
+  const p = log.add("say", { text: "A の提案を全部進めて" }).seq;
+  const t = routePrompt(log.state, [log.state.said.find((s) => s.id === p)]);
+  assert.match(t, /計画［人がやる・これから］人の仕事1/);
+  assert.match(t, /計画［人がやる・これから］人の仕事2/);
+  assert.match(t, /計画［済み］仕事1-1/);
+  assert.doesNotMatch(t, /仕事2-1/);
+  assert.match(t, /最後の答え（全文）：[\s\S]*五行目1/);
+  assert.doesNotMatch(t, /五行目2/);
+});

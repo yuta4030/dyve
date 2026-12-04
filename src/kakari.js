@@ -95,13 +95,49 @@ export function roomOf(state, room) {
   return named.length === 1 ? named[0] : null;
 }
 
+// 発言の届け先を全部（分けて届けた写しも）。その発言のあとに起きたセッションには「新しい」と付ける（その発言で起こしたもの）
+function destOf(state, q) {
+  const all = [q, ...state.said.filter((c) => c.of === q.id && !c.canceled)].filter((c) => c.session != null);
+  return all.map((c) => {
+    const x = state.sessions.find((y) => y.id === c.session);
+    if (!x) return "?";
+    const born = x.opened > q.id && state.said.find((p) => p.session === x.id)?.id === c.id;
+    return born ? `新しい ${x.sym}「${x.name}」` : x.sym;
+  }).join("・");
+}
+// 発言の届け先の札：係が答えた・届けていない・係が聞いている・→ 届け先
+function whereOf(state, q, me) {
+  if (q.self) return `${me}が答えた`;
+  if (q.kask) return `${me}が人に聞いている`;
+  const d = destOf(state, q);
+  return d ? `→ ${d}` : "届けていない";
+}
+// 係の問いと人の答え（その発言の下に出す）
+const answerLine = (q, me) => (q.answer ? `  （${me}の問い「${q.answer.title}」への人の答え：${q.answer.answer || "おまかせ"}）` : q.kask ? `  （${me}の問い「${q.kask.title}」に人の答えを待っている）` : null);
+
+const MARK = { plan: "これから", doing: "やっている", wait: "待っている", done: "済み" };
+const planLine = (it) => `計画［${it.who === "human" ? "人がやる・" : ""}${MARK[it.status] ?? it.status}］${clip(oneLine(it.text), 80)}${it.note ? `（${clip(oneLine(it.note), 100)}）` : ""}`;
+// 発言が名指ししているセッション（記号か名前）。覗いていたものも
+const LAST_MAX = 3000;
+export function namedIn(state, batch) {
+  const ids = new Set();
+  for (const p of batch) {
+    if (p.peek != null) ids.add(p.peek);
+    const t = `${p.text ?? ""} ${p.answer?.answer ?? ""}`.normalize("NFKC");
+    for (const x of shown(state)) {
+      if (new RegExp(`(?<![A-Za-z])${x.sym}(?![A-Za-z])`).test(t) || (x.name?.length >= 2 && t.includes(x.name))) ids.add(x.id);
+    }
+  }
+  return ids;
+}
+
 // 係に渡す一通
 export function routePrompt(state, batch) {
   const me = state.call ?? CALL;
   const symOf = (id) => state.sessions.find((x) => x.id === id)?.sym ?? "?";
   const first = (x) => state.said.find((p) => p.session === x.id)?.text ?? "";
-  // 取り消した発言は見せない（取り消す前の届け先を後押ししてしまうため）
-  const before = state.said.filter((p) => p.id > state.since && p.id < batch[0].id && p.session !== undefined && !p.canceled).slice(-CONTEXT);
+  // 取り消した発言は見せない（取り消す前の届け先を後押ししてしまうため）。分けて届けた写しは元の発言の届け先に並べる
+  const before = state.said.filter((p) => p.id > state.since && p.id < batch[0].id && p.of == null && (p.session !== undefined || p.kask) && !p.canceled).slice(-CONTEXT);
   const live = shown(state);
   // 直近のやり取り（人の発言を 2 つまで）と、扱っているもの（書いたファイル・見たページ）。似た話題のセッションを見分けるため
   const recent = (x) => x.flow.filter((f) => f.who === "human").slice(-2).map((f) => `「${clip(oneLine(f.text), 60)}」`).join("");
@@ -111,24 +147,35 @@ export function routePrompt(state, batch) {
   const all = places(state);
   const many = all.length > 1;
   const at = (x) => (many && x.room ? `場所：${baseOf(x.room)}。` : "");
+  // 人がやる項目（済んでいないもの）はどのセッションにも付ける。「その提案を進めて」が指すのはたいていここ
+  // 名指し・覗いているセッションには、計画の全部と最後の答えの全文を付ける
+  const focus = namedIn(state, batch);
+  const extra = (x) => {
+    if (focus.has(x.id)) {
+      const last = x.last?.trim() ? clip(x.last.trim(), LAST_MAX) : "";
+      return [
+        ...(x.plan ?? []).map((it) => `  - ${planLine(it)}`),
+        ...(last ? ["  - 最後の答え（全文）：", ...last.split("\n").filter((l) => l.trim()).map((l) => `    ${l.trim()}`)] : []),
+      ];
+    }
+    return (x.plan ?? []).filter((it) => it.who === "human" && it.status !== "done").map((it) => `  - ${planLine(it)}`);
+  };
+  const line = (x) => `- ${x.sym}「${x.name}」${status(x)}。${at(x)}最初の頼み：${clip(oneLine(first(x)), 80)}。${recent(x) ? `近ごろの頼み：${recent(x)}。` : ""}${touched(x) ? `扱っているもの：${touched(x)}。` : ""}${focus.has(x.id) ? "" : `最後：${clip(oneLine(x.last), 80)}`}`;
   return [
     ...(many ? ["場所（一つめが既定）：", ...all.map((p) => `- ${baseOf(p)}：${p}`), ""] : []),
     "いまのセッション：",
-    ...(live.length
-      ? live.map((x) => `- ${x.sym}「${x.name}」${status(x)}。${at(x)}最初の頼み：${clip(oneLine(first(x)), 80)}。${recent(x) ? `近ごろの頼み：${recent(x)}。` : ""}${touched(x) ? `扱っているもの：${touched(x)}。` : ""}最後：${clip(oneLine(x.last), 80)}`)
-      : ["（なし）"]),
-    ...(before.length ? ["", "直前の発言：", ...before.map((p) => `- ${p.id}（${p.self ? `${me}が答えた` : p.session == null ? "届けていない" : `→ ${symOf(p.session)}`}）：${clip(oneLine(p.text), 120)}`)] : []),
+    ...(live.length ? live.flatMap((x) => [line(x), ...extra(x)]) : ["（なし）"]),
+    ...(before.length ? ["", "直前の発言：", ...before.flatMap((p) => [`- ${p.id}（${whereOf(state, p, me)}）：${clip(oneLine(p.text), 120)}`, ...[answerLine(p, me)].filter(Boolean)])] : []),
     "",
     `清書：${state.settings?.fair ? "する" : "しない"}`,
     "",
     "新しい発言：",
-    ...batch.map((p) => `- ${p.id}${p.peek != null ? `（${symOf(p.peek)} を覗いていた）` : ""}：${p.text}${p.answer ? `\n  （${me}の問い「${p.answer.title}」への人の答え：${p.answer.answer || "おまかせ"}）` : ""}`),
+    ...batch.map((p) => `- ${p.id}${p.peek != null ? `（${symOf(p.peek)} を覗いていた）` : ""}：${p.text}${p.answer ? `\n${answerLine(p, me)}` : ""}`),
   ].join("\n");
 }
 
 // 係が答えるときに渡す一通：ボードの様子（セッションごとの状態・計画・聞いていること・最後の答え）と、近ごろの発言と、問い
 const TURN = { idle: "まだ動いていない", run: "実行中", wait: "人の番（答え終えて人を待っている）", done: "終了", fail: "失敗", stop: "人が止めた" };
-const MARK = { plan: "これから", doing: "やっている", wait: "待っている", done: "済み" };
 const RECENT = 10;
 export function boardPrompt(state, p, now = Date.now()) {
   const me = state.call ?? CALL;
@@ -141,16 +188,18 @@ export function boardPrompt(state, p, now = Date.now()) {
   };
   const card = (x) => [
     `- ${x.sym}「${x.name}」${TURN[x.status] ?? x.status}${x.agents?.length ? `（裏で ${x.agents.length} 件動いている）` : ""}${x.status !== "run" && x.endedAt ? `・${ago(x.endedAt)}から` : ""}${many && x.room ? `・場所：${baseOf(x.room)}` : ""}`,
-    ...(x.plan ?? []).map((it) => `  - 計画［${it.who === "human" ? "人がやる・" : ""}${MARK[it.status] ?? it.status}］${clip(oneLine(it.text), 80)}${it.note ? `（${clip(oneLine(it.note), 100)}）` : ""}`),
+    ...(x.plan ?? []).map((it) => `  - ${planLine(it)}`),
     ...(x.asks?.questions?.length ? [`  - 人に聞いている：${x.asks.questions.map((q) => clip(oneLine(q.title), 30)).join("・")}`] : []),
     ...(x.last?.trim() ? ["  - 最後の答え：", ...x.last.trim().split("\n").filter((l) => l.trim()).slice(0, 4).map((l) => `    ${clip(l.trim(), 120)}`)] : []),
   ];
-  const recent = state.said.filter((q) => q.id > state.since && q.id < p.id && q.of == null && !q.canceled && q.session !== undefined).slice(-RECENT);
+  // 分けて届けた写しは、元の発言の届け先に並べる
+  const recent = state.said.filter((q) => q.id > state.since && q.id < p.id && q.of == null && !q.canceled && (q.session !== undefined || q.kask)).slice(-RECENT);
   return [
     "いまのセッション：",
     ...(live.length ? live.flatMap(card) : ["（なし）"]),
     ...(recent.length ? ["", "近ごろの人の発言：", ...recent.flatMap((q) => [
-      `- ${ago(q.at)}（${q.self ? `${me}が答えた` : q.session == null ? "届けていない" : `→ ${symOf(q.session)}`}）：${clip(oneLine(q.text), 120)}`,
+      `- ${ago(q.at)}（${whereOf(state, q, me)}）：${clip(oneLine(q.text), 120)}`,
+      ...[answerLine(q, me)].filter(Boolean),
       ...(q.reply ? [`  ${me}の答え：${clip(oneLine(q.reply), 200)}`] : []),
     ])] : []),
     "",

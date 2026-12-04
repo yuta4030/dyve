@@ -265,6 +265,17 @@ test("設定は一覧の上に重ねる一枚：フォーカスは動かさず�
   assert.match(script, /if \(gear && e\.target\.closest\("main"\)\) return closePrefs\(\);/);
   assert.match(script, /if \(t\("#mcp"\)\) return gear && prefTab === "mcp" \? closePrefs\(\) : openPrefs\("mcp"\);/);
   assert.match(script, /data-mcp-login=/);
+  // つなぎ直すボタンは、止めているもののほかはいつでも出す。全部つなぎ直すボタンも
+  assert.match(script, /const canRe = \[m, \.\.\.m\.other\]\.some\(\(o\) => o\.status !== "disabled"\);/);
+  assert.match(script, /iconBtn\("data-mcp-re-all", ICON\.reconnect, L\.mcpReAll\)/);
+  // 振り返り（履歴）は Esc で閉じる
+  assert.match(script, /if \(e\.key === "Escape" && hist && peek == null && !e\.isComposing\) \{ e\.preventDefault\(\); hist = false; return render\(\); \}/);
+  // 振り返りの段は、セッションごとに最初から最後までを枠で囲む
+  assert.match(script, /<span class="sess" data-rx="\$\{x\.id\}"/);
+  // セッションを一つ起動し直すボタン：覗いた画面の帯に、答えていないときだけ
+  assert.match(script, /iconBtn\(`data-restart="\$\{x\.id\}"`, ICON\.restart, L\.restart, "act"\)/);
+  assert.match(script, /\$\{stoppable\(x\) \? stopBtn\(x\) : ""\}\$\{restartBtn\(x\)\}/);
+  assert.match(script, /if \(t\("\[data-mcp-re-all\]"\)\) return void post\("\/api\/mcp\/reconnect", \{\}\);/);
 });
 
 test("設定は、中身が同じなら描き直さず、描き直しても同じ面なら読んでいた位置を保つ", () => {

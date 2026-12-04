@@ -235,6 +235,13 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const out = sessions?.outputs.get(Number(q.get("session")), String(q.get("key") ?? ""));
         return out ? json(200, { ok: true, ...out }) : json(404, { ok: false, message: "ない" });
       }
+      // セッションを一つ起動し直す：裏で何かが動いていれば、force でなければ閉じずにその名前を返す
+      if (route === "POST /api/restart") {
+        if (!sessions) return json(409, { ok: false, message: "セッションがない" });
+        const b = await readJson(req);
+        const r = sessions.restart(Number(b.session), !!b.force);
+        return json(r.ok ? 200 : 409, r);
+      }
       if (route === "POST /api/cancel" || route === "POST /api/stop" || route === "POST /api/move") {
         if (!sessions) return json(409, { ok: false, message: "セッションがない" });
         const b = await readJson(req);
@@ -246,11 +253,11 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const ok = route === "POST /api/cancel" ? sessions.cancel(Number(b.say)) : sessions.move(Number(b.say), b.to === "new" ? "new" : Number(b.to));
         return json(ok ? 200 : 409, { ok });
       }
-      // MCP をつなぎ直す（つながっていないセッションに頼む）
+      // MCP をつなぎ直す（名前がなければ全部）
       if (route === "POST /api/mcp/reconnect") {
         if (!sessions) return json(409, { ok: false, message: "セッションがない" });
         const b = await readJson(req);
-        const r = sessions.mcpReconnect(String(b.name ?? ""));
+        const r = b.name ? sessions.mcpReconnect(String(b.name)) : sessions.mcpReconnectAll();
         return json(r.ok ? 200 : 409, r);
       }
       // MCP にログインする（ログインのページの URL を返す。画面が開く）

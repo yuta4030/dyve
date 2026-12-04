@@ -88,6 +88,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .rv-tl .life { position: absolute; top: 2px; bottom: 2px; border-radius: 4px; background: color-mix(in srgb, var(--g1) 45%, var(--soft)); box-shadow: 0 0 0 1.5px var(--panel); }
 .rv-tl .life.roomed { border-left: 3px solid hsl(var(--rh) 60% 50%); }
 .rv-tl .life i { position: absolute; top: -2px; bottom: -2px; }
+/* セッションごとの枠：最初に動いてから最後に畳むまでを一つで囲む（同じ段に並ぶセッションの境目がわかるように） */
+.rv-tl .sess { position: absolute; top: -1px; bottom: -1px; border: 1.5px solid var(--sub); border-radius: 5px; pointer-events: none; z-index: 1; }
 .rv-tl .gap { position: absolute; top: 50%; height: 0; margin-top: -1px; border-top: 2px dotted var(--g3); }
 .rv-tl.hl [data-rx] { opacity: .2; }
 .rv-tl.hl [data-rx].on { opacity: 1; }
@@ -519,6 +521,10 @@ const L = {
   stopAlsoTitle: (names) => `裏で動いているものもいっしょに止まる：${names.join("・")}`,
   stopQuit: "止めるのをやめる",
   stopOne: (name) => `${name} だけを止める`,
+  restart: "起動し直す（MCP と設定を読み直す。会話はそのまま。起き直したら、起動し直したと伝える）",
+  restartAlso: (n) => `裏の ${n} 件も止めて`,
+  restartAlsoTitle: (names) => `裏で動いているものも止まる：${names.join("・")}`,
+  restartQuit: "起動し直すのをやめる",
   stopTurn: "止める（いまの答えだけ。裏で動いているものは残す。もう一度押すとまとめて止める）",
   ctx: (p, used, win) => `コンテキスト ${p}%（${used} / ${win} 万トークン）`,
   compacting: "会話を要約している",
@@ -530,6 +536,7 @@ const L = {
   tempName: "名前は仮（セッションが中身から付け直す）",
   mcpState: { connected: "つながっている", failed: "つながらなかった", "needs-auth": "ログインが要る", pending: "つないでいるところ", disabled: "切ってある", later: "次に起きたときにつなぐ" },
   mcpRe: (name) => `${name} をつなぎ直す`,
+  mcpReAll: "MCP を全部つなぎ直す",
   mcpHead: "MCP",
   agoNow: "いま読んだ",
   agoMin: (n) => `${n} 分前に読んだ`,
@@ -994,6 +1001,8 @@ const ICON = {
   reconnect: svg('<path d="M20 12a8 8 0 0 1-14 5.3M4 12a8 8 0 0 1 14-5.3"/><path d="M18 3v4h-4M6 21v-4h4"/>'),
   // 係の問い：吹き出しに？
   kask: svg('<path d="M4 5h16v11H9l-5 4z"/><path d="M10 9a2 2 0 1 1 2 2v1M12 14.5v.01"/>'),
+  // 起動し直す：一回りの矢印
+  restart: svg('<path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/>'),
   // 止める：四角
   stop: svg('<rect x="6" y="6" width="12" height="12" rx="2"/>'),
   // 並べ替える：上向き・下向きの山
@@ -1146,6 +1155,12 @@ const stopBtn = (x) => (stopping?.session === x.id
   ? stopping.agents.map((n, i) => (stopping.keys?.[i] ? chipBtn(`data-stop-task="${x.id}" data-key="${esc(stopping.keys[i])}"`, ICON.stop, n, L.stopOne(n), "small") : "")).join("") +
     chipBtn(`data-stop="${x.id}" data-force="1"`, ICON.stop, L.stopAlso(stopping.agents.length), L.stopAlsoTitle(stopping.agents), "small warn") + iconBtn("data-stop-quit", ICON.close, L.stopQuit, "act")
   : iconBtn(`data-stop="${x.id}"`, ICON.stop, busy(x) && x.agents?.length ? L.stopTurn : L.stop, "act"));
+// 起動し直す：答えていないときだけ。裏で何かが動いていれば、その場で名前を見せて、もう一度押したら閉じる（ダイアログは出さない）
+let restarting = null; // { session, agents }（画面の中だけ）
+const restartBtn = (x) => (busy(x) ? ""
+  : restarting?.session === x.id
+    ? chipBtn(`data-restart="${x.id}" data-force="1"`, ICON.restart, L.restartAlso(restarting.agents.length), L.restartAlsoTitle(restarting.agents), "small warn") + iconBtn("data-restart-quit", ICON.close, L.restartQuit, "act")
+    : iconBtn(`data-restart="${x.id}"`, ICON.restart, L.restart, "act"));
 // コンテキストの埋まり具合（窓がわかってから）。輪の埋まった分が使った割合。要約しているあいだは回る
 const ctxOf = (x) => {
   if (x.compacting) return `<span class="cx busy" role="img" title="${esc(L.compacting)}" aria-label="${esc(L.compacting)}">${svg('<path d="M21 12a9 9 0 1 1-9-9"/>')}</span>`;
@@ -1476,7 +1491,7 @@ function renderPeek() {
   seen.set(x.id, x.endedAt);
   const main = $("main"), keep = atBottom(main), side = x.plan?.length && !layout.sideOff;
   el.innerHTML = `
-    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${infoOf(x)}${x.plan?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
+    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${infoOf(x)}${x.plan?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
     <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${planOf(x)}</aside>` : ""}</div>`;
   if (keep) main.scrollTop = main.scrollHeight;
 }
@@ -1510,7 +1525,7 @@ function renderSettings() {
   const icon = { talk: ICON.gear, roles: ICON.roles, links: ICON.link, mcp: ICON.plug };
   const rail = `<nav class="rail"><div class="h">${ICON.gear}${esc(L.gear)}</div>${Object.entries(L.prefTabs).map(([k, n]) =>
     `<button data-pref-tab="${k}" aria-pressed="${prefTab === k}" title="${esc(n)}">${icon[k]}<span>${esc(n)}</span>${k === "mcp" && bad ? `<b>${bad}</b>` : ""}</button>`).join("")}</nav>`;
-  const top = `<div class="ptop"><kbd>Esc</kbd>${iconBtn("data-prefs-close", ICON.close, L.prefClose)}</div>`;
+  const top = `<div class="ptop">${prefTab === "mcp" && mcpServers().length ? iconBtn("data-mcp-re-all", ICON.reconnect, L.mcpReAll) : ""}<kbd>Esc</kbd>${iconBtn("data-prefs-close", ICON.close, L.prefClose)}</div>`;
   const html = `${rail}<div class="pbody">${top}${prefTab === "links" ? linksPane() : prefTab === "mcp" ? mcpPane() : prefTab === "roles" ? rolesPane() : talkPane()}</div>`;
   // 中身が同じなら描き直さない。描き直すときも、同じ面なら読んでいた位置を保つ（更新のたびに上へ戻らないように）
   if (html === shownPrefs) return;
@@ -1609,7 +1624,8 @@ function mcpPane() {
   return all.map((m) => {
     const url = mcpLoginUrl.get(m.name);
     const auth = [m, ...m.other].some((o) => o.status === "needs-auth");
-    const canRe = [m, ...m.other].some((o) => !["connected", "pending", "disabled"].includes(o.status));
+    // つながっていると出ていても応えないことがあるので、止めているもの（disabled）のほかはいつでもつなぎ直せる
+    const canRe = [m, ...m.other].some((o) => o.status !== "disabled");
     return `<div class="srv"><div class="r"><span class="dot ${esc(m.status)}"></span><b>${esc(m.name)}</b><span class="sub">${esc(L.mcpState[m.status] ?? m.status)}</span>` +
       `<span class="ago">${ICON.clock}${m.at ? esc(agoOf(m.at)) : ""}${m.uses ? ` · ${esc(L.mcpUsed(m.uses))}` : ""}</span>` +
       (auth ? chipBtn(`data-mcp-login="${esc(m.name)}"`, ICON.login, L.mcpLoginChip, L.mcpLogin(m.name)) : "") +
@@ -1971,7 +1987,9 @@ function reviewOf(era) {
   const par = b.conc.map(([t, n], i) => (n && b.conc[i + 1] ? `<i style="left:${at(t)}%;width:${w(t, b.conc[i + 1][0])}%;opacity:${n / s.max}" title="${esc(L.rvConc(hm(t), n))}"></i>` : "")).join("");
   const lane = (xs) => xs.map((x) => {
     const who = `${x.sym} ${x.name}`.trim(), room = x.room && manyRooms() ? ` roomed" style="--rh:${roomHue(x.room)};` : `" style="`;
-    return x.lives.map(([a, z], j) => {
+    const a0 = x.lives[0]?.[0], z0 = x.lives.at(-1)?.[1];
+    const frame = a0 == null ? "" : `<span class="sess" data-rx="${x.id}" style="left:${at(a0)}%;width:${w(a0, z0)}%"></span>`;
+    return frame + x.lives.map(([a, z], j) => {
       const gap = j ? `<span class="gap" data-rx="${x.id}" style="left:${at(x.lives[j - 1][1])}%;width:${w(x.lives[j - 1][1], a)}%" title="${esc(L.rvGap(who, hm(x.lives[j - 1][1]), hm(a)))}"></span>` : "";
       // 答えていたあいだを、10 分の区切りごとに、そのセッションの出来事の数で塗る
       const segs = x.runs.filter(([p, q]) => q > a && p < z).flatMap(([p, q]) => {
@@ -2070,6 +2088,7 @@ document.addEventListener("click", (e) => {
   if (dragged) return; // カードの境目を引いたあとの押下は、カードを開かない
   // カードの中のボタンは、カードを開くより先に見る
   if (t("[data-mcp-re]")) return void post("/api/mcp/reconnect", { name: t("[data-mcp-re]").dataset.mcpRe });
+  if (t("[data-mcp-re-all]")) return void post("/api/mcp/reconnect", {});
   // プラグを押すと、吹き出しを開いたままにする（もう一度押すか、ほかを押すと閉じる）
   if (t("[data-mcp-login]")) return mcpLogin(t("[data-mcp-login]").dataset.mcpLogin);
   // 見出しのプラグを押すと、設定の MCP の面が開く（開いていれば閉じる）
@@ -2082,6 +2101,14 @@ document.addEventListener("click", (e) => {
   // 設定の外（重ねた一枚の後ろの一覧）を押したら閉じる
   if (gear && e.target.closest("main")) return closePrefs();
   if (t("[data-stop-quit]")) { stopping = null; return render(); }
+  if (t("[data-restart-quit]")) { restarting = null; return render(); }
+  if (t("[data-restart]")) {
+    const b = t("[data-restart]"), session = Number(b.dataset.restart);
+    restarting = null;
+    return void fetch("/api/restart", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session, force: !!b.dataset.force }) })
+      .then((r) => r.json()).then((r) => { if (!r.ok && r.agents?.length) restarting = { session, agents: r.agents }; render(); })
+      .catch(() => render());
+  }
   // 止める：裏でサブエージェントなどが動いていれば、止めずに名前が返る。その場で見せて、もう一度押したら止める（ダイアログは出さない）
   if (t("[data-stop]")) {
     const b = t("[data-stop]"), session = Number(b.dataset.stop);
@@ -2220,6 +2247,8 @@ document.addEventListener("toggle", (e) => {
 document.addEventListener("keydown", (e) => {
   // 設定は Esc で閉じる（ほかの Esc より先に）
   if (e.key === "Escape" && gear && !e.isComposing) { e.preventDefault(); return closePrefs(); }
+  // 振り返り（履歴）も Esc で元の画面に戻る（覗いているときは覗くほうを先に閉じる）
+  if (e.key === "Escape" && hist && peek == null && !e.isComposing) { e.preventDefault(); hist = false; return render(); }
   if (screenKey(e)) { e.preventDefault(); return; }
   if (e.key === "Escape" && roomOpen) { roomOpen = false; return renderRoomPick(); }
   if (e.key === "Escape" && infoOpen != null && peek != null) { infoOpen = null; return renderPeek(); }

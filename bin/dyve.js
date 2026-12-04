@@ -104,6 +104,8 @@ for (const p of rooms.slice(1).reverse()) if (!log.state.rooms.includes(p)) log.
 if (rooms.length ? log.state.room !== room : log.state.room == null) log.add("room", { path: room });
 const here = log.state.room;
 
+// 止まる前に走っていたターンと裏で動いていたものを、セッションに伝えるために残す（待ちはじめてから、そのセッションを起こして伝える）
+for (const x of log.state.sessions) if (x.status === "run" || x.agents?.length) log.add("cut", { session: x.id, turn: x.status === "run", lost: x.agents ?? [] });
 // 止まる前に走っていたターンは、もう帰ってこない。そうとわかるように終わらせる（続きを頼めば同じ会話で動く）
 for (const x of log.state.sessions) if (x.status === "run") log.add("end", { session: x.id, error: "dyve を立て直したので止まった。続きを頼めば再開する" });
 // 裏で動いていたもの（サブエージェントなど）も、もう動いていない
@@ -155,6 +157,8 @@ server.listen(port, "127.0.0.1", () => {
     const x = s.session != null && log.state.sessions.find((y) => y.id === s.session);
     if (x && !s.canceled && !x.flow.some((f) => f.say === s.id)) sessions.send(x.id, s.id);
   }
+  // 止まる前に動いていたセッションを起こして、dyve を立て直したと伝える（裏で待っていたものをやり直せるように）
+  sessions.wakeCut();
   process.stdout.write(`チャット：http://127.0.0.1:${server.address().port}/\n記録：${file}（${log.state.seq} 件）\n${k2down?.dir ? `決断ルール：${k2down.dir}（root に rules.json がある場所はそれ）\n` : k2down ? "決断ルール：root に rules.json がある場所だけ\n" : ""}既定の場所：${here}${log.state.rooms.length > 1 ? `（ほかに ${log.state.rooms.length - 1} か所）` : ""}\n`);
 });
 const quit = () => {
