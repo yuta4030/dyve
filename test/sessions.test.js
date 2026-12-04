@@ -592,7 +592,17 @@ test("MCP をつなぎ直す：起きているプロセスには mcp_reconnect �
   procs[0].emit({ type: "control_response", response: { subtype: "success", request_id: status.id, response: { mcpServers: [{ name: "dyve", status: "connected" }, { name: "slack", status: "failed", error: "401" }] } } });
   assert.equal(st(a), "failed");
   assert.equal(log.state.sessions.find((x) => x.id === a).mcp[1].error, "401");
-  // つながっていないものがなければ、何もしない
+  // つながっていると出ていても、起きているプロセスにはつなぎ直しを流す（応えないことがあるため）。眠っているものは次に起きたときにつながるので触らない
+  assert.deepEqual(sessions.mcpReconnect("dyve"), { ok: true, live: 1, later: 0 });
+  assert.deepEqual(procs[0].controls.at(-1).request, { subtype: "mcp_reconnect", serverName: "dyve" });
+  assert.equal(log.state.sessions.find((x) => x.id === b).mcp.find((m) => m.name === "dyve").status, "connected");
+  // 全部：名前ごとに頼む（a は dyve と slack、b は眠っていてつながっていない slack だけ）
+  const n = procs[0].controls.length;
+  assert.deepEqual(sessions.mcpReconnectAll(), { ok: true, live: 2, later: 1 });
+  assert.deepEqual(procs[0].controls.slice(n).map((c) => c.request.serverName).sort(), ["dyve", "slack"]);
+  // 止めているもの（disabled）はつなぎ直さない
+  log.add("mcp", { session: a, servers: [{ name: "dyve", status: "disabled" }] });
+  log.add("mcp", { session: b, servers: [{ name: "dyve", status: "disabled" }] });
   assert.equal(sessions.mcpReconnect("dyve").ok, false);
 });
 

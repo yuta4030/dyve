@@ -530,6 +530,7 @@ const L = {
   tempName: "名前は仮（セッションが中身から付け直す）",
   mcpState: { connected: "つながっている", failed: "つながらなかった", "needs-auth": "ログインが要る", pending: "つないでいるところ", disabled: "切ってある", later: "次に起きたときにつなぐ" },
   mcpRe: (name) => `${name} をつなぎ直す`,
+  mcpReAll: "MCP を全部つなぎ直す",
   mcpHead: "MCP",
   agoNow: "いま読んだ",
   agoMin: (n) => `${n} 分前に読んだ`,
@@ -1510,7 +1511,7 @@ function renderSettings() {
   const icon = { talk: ICON.gear, roles: ICON.roles, links: ICON.link, mcp: ICON.plug };
   const rail = `<nav class="rail"><div class="h">${ICON.gear}${esc(L.gear)}</div>${Object.entries(L.prefTabs).map(([k, n]) =>
     `<button data-pref-tab="${k}" aria-pressed="${prefTab === k}" title="${esc(n)}">${icon[k]}<span>${esc(n)}</span>${k === "mcp" && bad ? `<b>${bad}</b>` : ""}</button>`).join("")}</nav>`;
-  const top = `<div class="ptop"><kbd>Esc</kbd>${iconBtn("data-prefs-close", ICON.close, L.prefClose)}</div>`;
+  const top = `<div class="ptop">${prefTab === "mcp" && mcpServers().length ? iconBtn("data-mcp-re-all", ICON.reconnect, L.mcpReAll) : ""}<kbd>Esc</kbd>${iconBtn("data-prefs-close", ICON.close, L.prefClose)}</div>`;
   const html = `${rail}<div class="pbody">${top}${prefTab === "links" ? linksPane() : prefTab === "mcp" ? mcpPane() : prefTab === "roles" ? rolesPane() : talkPane()}</div>`;
   // 中身が同じなら描き直さない。描き直すときも、同じ面なら読んでいた位置を保つ（更新のたびに上へ戻らないように）
   if (html === shownPrefs) return;
@@ -1609,7 +1610,8 @@ function mcpPane() {
   return all.map((m) => {
     const url = mcpLoginUrl.get(m.name);
     const auth = [m, ...m.other].some((o) => o.status === "needs-auth");
-    const canRe = [m, ...m.other].some((o) => !["connected", "pending", "disabled"].includes(o.status));
+    // つながっていると出ていても応えないことがあるので、止めているもの（disabled）のほかはいつでもつなぎ直せる
+    const canRe = [m, ...m.other].some((o) => o.status !== "disabled");
     return `<div class="srv"><div class="r"><span class="dot ${esc(m.status)}"></span><b>${esc(m.name)}</b><span class="sub">${esc(L.mcpState[m.status] ?? m.status)}</span>` +
       `<span class="ago">${ICON.clock}${m.at ? esc(agoOf(m.at)) : ""}${m.uses ? ` · ${esc(L.mcpUsed(m.uses))}` : ""}</span>` +
       (auth ? chipBtn(`data-mcp-login="${esc(m.name)}"`, ICON.login, L.mcpLoginChip, L.mcpLogin(m.name)) : "") +
@@ -2070,6 +2072,7 @@ document.addEventListener("click", (e) => {
   if (dragged) return; // カードの境目を引いたあとの押下は、カードを開かない
   // カードの中のボタンは、カードを開くより先に見る
   if (t("[data-mcp-re]")) return void post("/api/mcp/reconnect", { name: t("[data-mcp-re]").dataset.mcpRe });
+  if (t("[data-mcp-re-all]")) return void post("/api/mcp/reconnect", {});
   // プラグを押すと、吹き出しを開いたままにする（もう一度押すか、ほかを押すと閉じる）
   if (t("[data-mcp-login]")) return mcpLogin(t("[data-mcp-login]").dataset.mcpLogin);
   // 見出しのプラグを押すと、設定の MCP の面が開く（開いていれば閉じる）

@@ -400,7 +400,7 @@ export function step(state, r) {
       break;
     }
     case "open":
-      state.sessions.push({ id: r.session, sym: freeSym(state), name: r.name, at: r.at, status: "idle", claude: null, flow: [], last: "", room: r.room ?? null, ...(r.temp ? { temp: true } : {}) });
+      state.sessions.push({ id: r.session, sym: freeSym(state), name: r.name, at: r.at, opened: r.seq, status: "idle", claude: null, flow: [], last: "", room: r.room ?? null, ...(r.temp ? { temp: true } : {}) });
       break;
     case "turn": {
       const x = ses(r.session);

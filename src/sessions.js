@@ -525,18 +525,27 @@ export class Sessions {
     return true;
   }
 
-  // MCP をつなぎ直す：一覧のセッションのうち、その MCP がつながっていないものに頼む
-  // 起きているプロセスには mcp_reconnect を流し、終わったら mcp_status で今のつながりを読み直す
-  // 眠っているセッションは、次に起きたときにつなぐ（later にしておく）。返すもの：{ ok, live（頼んだプロセスの数）, later }
+  // MCP をつなぎ直す：人が押したときだけ。一覧のセッションのうち、その MCP を持つものに頼む
+  // つながっていると出ていても応えないことがあるので、起きているプロセスには止めているもの（disabled）のほかはいつでも mcp_reconnect を流し、終わったら mcp_status で今のつながりを読み直す
+  // 眠っているセッションは次に起きたときに新しくつなぐので、つながっていないものだけ later にしておく。返すもの：{ ok, live（頼んだ数）, later }
   mcpReconnect(name) {
     let live = 0, later = 0;
     const mark = (x, status) => this.log.add("mcp", { session: x.id, servers: x.mcp.map((m) => (m.name === name ? { name, status } : m)) });
     for (const x of shown(this.log.state)) {
-      if (!x.mcp?.some((m) => m.name === name && m.status !== "connected")) continue;
+      const m = x.mcp?.find((o) => o.name === name);
+      if (!m || m.status === "disabled") continue;
       const reread = () => this.mcpStatus(x.id);
       if (this.control(x.id, { subtype: "mcp_reconnect", serverName: name }, reread)) { live++; mark(x, "pending"); }
-      else { later++; mark(x, "later"); }
+      else if (m.status !== "connected") { later++; mark(x, "later"); }
     }
+    return { ok: live + later > 0, live, later };
+  }
+
+  // MCP を全部つなぎ直す：一覧のセッションが持つ MCP の名前ごとに mcpReconnect
+  mcpReconnectAll() {
+    const names = [...new Set(shown(this.log.state).flatMap((x) => (x.mcp ?? []).map((m) => m.name)))];
+    let live = 0, later = 0;
+    for (const n of names) { const r = this.mcpReconnect(n); live += r.live; later += r.later; }
     return { ok: live + later > 0, live, later };
   }
 

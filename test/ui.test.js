@@ -265,6 +265,10 @@ test("設定は一覧の上に重ねる一枚：フォーカスは動かさず�
   assert.match(script, /if \(gear && e\.target\.closest\("main"\)\) return closePrefs\(\);/);
   assert.match(script, /if \(t\("#mcp"\)\) return gear && prefTab === "mcp" \? closePrefs\(\) : openPrefs\("mcp"\);/);
   assert.match(script, /data-mcp-login=/);
+  // つなぎ直すボタンは、止めているもののほかはいつでも出す。全部つなぎ直すボタンも
+  assert.match(script, /const canRe = \[m, \.\.\.m\.other\]\.some\(\(o\) => o\.status !== "disabled"\);/);
+  assert.match(script, /iconBtn\("data-mcp-re-all", ICON\.reconnect, L\.mcpReAll\)/);
+  assert.match(script, /if \(t\("\[data-mcp-re-all\]"\)\) return void post\("\/api\/mcp\/reconnect", \{\}\);/);
 });
 
 test("設定は、中身が同じなら描き直さず、描き直しても同じ面なら読んでいた位置を保つ", () => {
