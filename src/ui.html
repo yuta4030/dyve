@@ -88,6 +88,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .rv-tl .life { position: absolute; top: 2px; bottom: 2px; border-radius: 4px; background: color-mix(in srgb, var(--g1) 45%, var(--soft)); box-shadow: 0 0 0 1.5px var(--panel); }
 .rv-tl .life.roomed { border-left: 3px solid hsl(var(--rh) 60% 50%); }
 .rv-tl .life i { position: absolute; top: -2px; bottom: -2px; }
+/* セッションごとの枠：最初に動いてから最後に畳むまでを一つで囲む（同じ段に並ぶセッションの境目がわかるように） */
+.rv-tl .sess { position: absolute; top: -1px; bottom: -1px; border: 1.5px solid var(--sub); border-radius: 5px; pointer-events: none; z-index: 1; }
 .rv-tl .gap { position: absolute; top: 50%; height: 0; margin-top: -1px; border-top: 2px dotted var(--g3); }
 .rv-tl.hl [data-rx] { opacity: .2; }
 .rv-tl.hl [data-rx].on { opacity: 1; }
@@ -1985,7 +1987,9 @@ function reviewOf(era) {
   const par = b.conc.map(([t, n], i) => (n && b.conc[i + 1] ? `<i style="left:${at(t)}%;width:${w(t, b.conc[i + 1][0])}%;opacity:${n / s.max}" title="${esc(L.rvConc(hm(t), n))}"></i>` : "")).join("");
   const lane = (xs) => xs.map((x) => {
     const who = `${x.sym} ${x.name}`.trim(), room = x.room && manyRooms() ? ` roomed" style="--rh:${roomHue(x.room)};` : `" style="`;
-    return x.lives.map(([a, z], j) => {
+    const a0 = x.lives[0]?.[0], z0 = x.lives.at(-1)?.[1];
+    const frame = a0 == null ? "" : `<span class="sess" data-rx="${x.id}" style="left:${at(a0)}%;width:${w(a0, z0)}%"></span>`;
+    return frame + x.lives.map(([a, z], j) => {
       const gap = j ? `<span class="gap" data-rx="${x.id}" style="left:${at(x.lives[j - 1][1])}%;width:${w(x.lives[j - 1][1], a)}%" title="${esc(L.rvGap(who, hm(x.lives[j - 1][1]), hm(a)))}"></span>` : "";
       // 答えていたあいだを、10 分の区切りごとに、そのセッションの出来事の数で塗る
       const segs = x.runs.filter(([p, q]) => q > a && p < z).flatMap(([p, q]) => {
