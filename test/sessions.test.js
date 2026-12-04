@@ -785,15 +785,19 @@ test("セッションを一つ起動し直す：プロセスを閉じ、次に�
   await answer(0);
   assert.deepEqual(sessions.restart(id), { ok: true });
   assert.ok(procs[0].ended && !procs[0].killed);
-  await tick();
   const x = log.state.sessions[0];
-  assert.equal(x.status, "wait");
-  assert.match(x.flow.at(-1).text, /^起動し直した。次に話しかけたとき、MCP と設定を読み直して起きる$/);
+  assert.equal(x.flow.at(-1).text, "起動し直した");
   assert.deepEqual(x.mcp.map((m) => m.status), ["later", "disabled"]);
-  // 次に話しかけたら、同じ会話で起き直す
-  say("続けて", id);
+  // 閉じ終えたら、同じ会話で起こし直して、起動し直したと伝える（人の発言はない）
+  await tick();
   assert.equal(procs.length, 2);
   assert.equal(procs[1].job.args[procs[1].job.args.indexOf("--resume") + 1], "c0");
+  assert.match(procs[1].writes[0], /［dyve：人がこのセッションを起動し直した（MCP と Claude Code の設定を読み直した）。会話はそのまま。/);
+  assert.equal(x.flow.at(-1).text, "起動し直したことを伝えた");
+  assert.equal(x.flow.filter((f) => f.who === "human").length, 1);
+  await answer(1, "つながっています", "c0");
+  say("続けて", id);
+  assert.equal(procs.length, 2);
   // 裏で動いているものがあれば、名前を返して確かめる。force なら止めて閉じる
   procs[1].emit({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "a1", name: "Agent", input: { description: "見張り", run_in_background: true } }] } });
   procs[1].emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "a1" }] } });
@@ -803,11 +807,10 @@ test("セッションを一つ起動し直す：プロセスを閉じ、次に�
   assert.ok(!procs[1].killed);
   assert.deepEqual(sessions.restart(id, true), { ok: true });
   assert.ok(procs[1].killed);
-  await tick();
   assert.match(log.state.sessions[0].flow.at(-1).text, /裏で動いていた 見張り も止まった/);
   assert.deepEqual(log.state.sessions[0].agents, []);
-  // 眠っているセッションも起動し直せる（次に起きたときに読み直すだけ）
-  assert.deepEqual(sessions.restart(id), { ok: true });
+  await tick();
+  assert.match(procs[2].writes[0], /裏で動いていた 見張りは止まった。/);
 });
 
 test("dyve を立て直して止まったセッション（cut）は、発言なしで起こし、頭で止まったものを伝える。空きがなければ待たせる", async () => {

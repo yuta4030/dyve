@@ -274,7 +274,9 @@ export class Sessions {
     p.rules = rules;
     const temp = x.temp ? "\n［dyve：このセッションの名前は仮（発言の頭を切ったもの）。何の仕事かわかったら、dyve の name で短い名前を付ける］" : "";
     const cutWhat = wasCut ? [wasCut.turn ? "答えている途中だったターン" : "", wasCut.lost.length ? `裏で動いていた ${wasCut.lost.join("・")}` : ""].filter(Boolean).join("と") : "";
-    const cut = wasCut ? `\n［dyve：dyve（この道具）を起動し直した。${cutWhat || "このセッションのプロセス"}は止まった。会話はそのまま。止まったところの続きが要るなら進め、裏で待っていたもの（CI の待ち・見張りなど）はやり直す。要らなければ何もせず、短く答えて終える］` : "";
+    const cut = !wasCut ? ""
+      : wasCut.by === "human" ? `\n［dyve：人がこのセッションを起動し直した（MCP と Claude Code の設定を読み直した）。${cutWhat ? `${cutWhat}は止まった。` : ""}会話はそのまま。裏で待っていたもの（CI の待ち・見張りなど）があればやり直す。ほかに要ることがなければ、何もせず短く答えて終える］`
+      : `\n［dyve：dyve（この道具）を起動し直した。${cutWhat || "このセッションのプロセス"}は止まった。会話はそのまま。止まったところの続きが要るなら進め、裏で待っていたもの（CI の待ち・見張りなど）はやり直す。要らなければ何もせず、短く答えて終える］`;
     const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${cut}${asked}${checked ? `\n${checked}` : ""}${temp}${renewed}${ruled}`;
     // 貼った画像は、文のあとに画像として添える
     const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
@@ -591,17 +593,21 @@ export class Sessions {
   // dyve を起動し直して止まったセッション（cut）を起こして、そうと伝える。空きがなければ待たせる。返すもの：起こした・待たせた数
   wakeCut() {
     let n = 0;
-    for (const x of shown(this.log.state)) {
-      if (!x.cut || this.procs.get(x.id)?.busy || this.pending.has(x.id)) continue;
-      if (this.busy() < this.slots) this.deliver(x.id, []);
-      else this.pending.set(x.id, []);
-      n++;
-    }
+    for (const x of shown(this.log.state)) if (this.wakeOne(x.id)) n++;
     return n;
   }
 
+  // 止まったと伝えることがある（cut）セッションを、発言なしで起こす。空きがなければ待たせる
+  wakeOne(session) {
+    const x = this.log.state.sessions.find((y) => y.id === session);
+    if (!x?.cut || this.procs.get(session)?.busy || this.pending.has(session)) return false;
+    if (this.busy() < this.slots) this.deliver(session, []);
+    else this.pending.set(session, []);
+    return true;
+  }
+
   // 人がセッションを一つ起動し直す（MCP や Claude Code の設定を変えたあと、読み直させるため）。
-  // プロセスを閉じるだけ。次に話しかけたら --resume で同じ会話のまま起き、そのとき MCP と設定を読み直す。
+  // プロセスを閉じ、閉じ終えたら --resume で同じ会話のまま起こして（MCP と設定を読み直す）、起動し直したと伝える。
   // 答えている途中は断る（先に止める）。裏で何かが動いていれば、force でなければ閉じずにその名前を返す（人に見せて確かめる）
   // 返すもの：{ ok, message?, agents? }
   restart(session, force = false) {
@@ -620,6 +626,8 @@ export class Sessions {
       else p.h.end();
     }
     this.log.add("restart", { session, lost });
+    if (p) p.h.done.then(() => this.wakeOne(session));
+    else this.wakeOne(session);
     return { ok: true };
   }
 

@@ -23,7 +23,7 @@
 //   halt  { session, names }               人が、裏で動いているものを止めた（その名前）
 //   cut   { session, turn, lost }          dyve を起動し直したとき、そのセッションで止まったもの（turn：答えている途中だった。lost：裏で動いていたものの名前）。
 //                                          次のターンの頭で伝える（dyve は起きてすぐ、このセッションを起こして伝える）
-//   restart { session, lost }              人が、セッションを起動し直した（プロセスを閉じた。次に話しかけたら同じ会話で起き、MCP と設定を読み直す）。lost は、いっしょに止まった裏のもの
+//   restart { session, lost }              人が、セッションを起動し直した（プロセスを閉じ、同じ会話で起こし直して MCP と設定を読み直させ、起動し直したと伝える）。lost は、いっしょに止まった裏のもの
 //   ctx   { session, used, window }        いまのコンテキストの大きさと窓（トークン）。窓の 2% より動いたときと、ターンの終わり
 //   compact { session, phase, trigger, pre } 要約（compact）の始まり（start）と終わり（done。trigger は auto か manual、pre は要約する前の大きさ）
 //   name  { session, name }                セッションが dyve の道具（name）で自分の名前を付けた
@@ -337,7 +337,9 @@ export function step(state, r) {
     case "restart": {
       const x = ses(r.session);
       if (!x) break;
-      x.flow.push({ who: "note", text: `起動し直した${r.lost.length ? `。裏で動いていた ${r.lost.join("・")} も止まった` : ""}。次に話しかけたとき、MCP と設定を読み直して起きる` });
+      x.flow.push({ who: "note", text: `起動し直した${r.lost.length ? `。裏で動いていた ${r.lost.join("・")} も止まった` : ""}` });
+      // 起こし直して、起動し直したと伝える（次のターンの頭で）
+      x.cut = { turn: false, lost: r.lost, by: "human" };
       x.agents = [];
       x.agentKeys = [];
       // MCP は次に起きたときにつなぐ
@@ -435,7 +437,7 @@ export function step(state, r) {
       x.turn = x.status === "run" ? [...(x.turn ?? []), ...r.says] : r.says;
       // 起動し直して止まったものは、このターンの頭で伝えた。発言なしで起こしたときは、そうと流れに書く
       if (x.cut) {
-        if (!r.says.length) x.flow.push({ who: "note", text: "dyve を立て直したことを伝えた" });
+        if (!r.says.length) x.flow.push({ who: "note", text: x.cut.by === "human" ? "起動し直したことを伝えた" : "dyve を立て直したことを伝えた" });
         delete x.cut;
       }
       // 畳んでいたものも、また動きだしたら広げる（もう終わっていないので）
