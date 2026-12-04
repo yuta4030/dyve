@@ -117,6 +117,13 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #flow .empty { color: var(--sub); }
 .say p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .say.canceled p { text-decoration: line-through; color: var(--sub); }
+/* セッションからの伝言：人の発言と見分けるため、細い線と控えめな字 */
+.say.relay { border-left: 2px solid var(--line); padding-left: 8px; }
+.say.relay p { color: var(--sub); }
+.say.relay .to { display: inline-flex; color: var(--sub); }
+.say.relay .to svg { width: 14px; height: 14px; }
+.turns .human.relay { background: transparent; border: 1px dashed var(--line); }
+.turns .human.relay .rs { font-weight: 600; margin-right: 6px; }
 .acts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .act { flex: none; white-space: nowrap; font-size: 12px; color: var(--sub); opacity: .55; }
 .say:hover .act, .card:hover .act, .bar .act { opacity: 1; }
@@ -546,6 +553,8 @@ const L = {
   mcpBad: (n) => `つながっていない MCP が ${n} つ`,
   cancel: "取り消す",
   canceled: "取り消した",
+  relay: "セッションからの伝言",
+  relayFrom: (sym, name) => `${sym} ${name} からの伝言`,
   move: "送り先を変える",
   rewind: "ここから戻す",
   rewindSure: "この発言から後を外して、手前から続ける",
@@ -682,6 +691,7 @@ const L = {
   historyTitle: "リセットで外した会話（押すと戻れる）",
   historyHead: "リセットで外した会話。戻ると、今の画面は履歴に入る",
   eraBack: "戻る",
+  eraOne: (last) => `この一枚だけをいまのボードに戻す${last ? `\n${last}` : ""}`,
   eraBackTitle: "この会話に戻る（続きを話せば、同じセッションで再開する）",
   historyClose: "履歴を閉じる",
   historyEmpty: "まだリセットしていない",
@@ -902,7 +912,7 @@ function turnsOf(x, opened, label) {
       out.push(f.who === "ai"
         ? `<div class="ai md"><button class="copy icon" data-copy-flow="${x.id}:${i}" title="${esc(L.copy)}" aria-label="${esc(L.copy)}">${ICON.copy}</button>${md(f.text)}</div>`
         : f.who === "human"
-          ? `<div class="human">${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}${imgsOf(state.said.find((s) => s.id === f.say))}</div>` +
+          ? `<div class="human${f.by != null ? " relay" : ""}">${f.by != null ? `<span class="rs" title="${esc(L.relayFrom(ses(f.by)?.sym ?? "?", ses(f.by)?.name ?? ""))}">${esc(ses(f.by)?.sym ?? "?")}</span>` : ""}${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}${imgsOf(state.said.find((s) => s.id === f.say))}</div>` +
             (rewinding === `${x.id}:${f.say}` ? rewindAsk(x, f.say) : "")
           : f.who === "think"
             // 考え：頭の一行だけ。開くと中身を読む（設定で出さないこともできる）
@@ -1067,6 +1077,7 @@ const ICON = {
 // 状態の印：アイコンだけ。名前はマウスを載せると出る
 // 本体は人を待っていても、裏でサブエージェントなどが動いていれば「実行中」の点に数を添える（人の番の「待ち」と分ける）
 // 保留：止まっていて、計画が外のものを待っている（待つ項目があり、やっている項目・人がやる項目・人に聞いていることがない。待ったあとの「これから」は残っていてよい）
+// サーバーの held と同じ決まり（リセットで外さないもの）
 const held = (x) => (x.status === "wait" || x.status === "done") && !x.asks && (x.plan ?? []).some((it) => it.status === "wait")
   && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done"));
 const statusOf = (x) => {
@@ -1172,11 +1183,12 @@ const ctxOf = (x) => {
 };
 let moving = null; // 送り先を選び直している発言（画面の中だけ）
 
-function actsOf(s) {
-  if (s.canceled) return `<span class="chip">${esc(L.canceled)}</span>`;
+// head：届け先の前に置くもの（伝言の送り手）
+function actsOf(s, head = "") {
+  if (s.canceled) return `<div class="acts">${head}<span class="chip">${esc(L.canceled)}</span></div>`;
   // 係が読んでいるあいだは付け替えさせない（係の答えとぶつかるため）
   const movable = s.session !== undefined || s.error || s.kask;
-  return `<div class="acts">${chipOf(s)}` +
+  return `<div class="acts">${head}${chipOf(s)}` +
     (movable ? `<button class="act icon" data-move="${s.id}" title="${esc(L.move)}" aria-label="${esc(L.move)}">${ICON.move}</button>` : "") +
     (cancelable(s) ? `<button class="act icon" data-cancel="${s.id}" title="${esc(L.cancel)}" aria-label="${esc(L.cancel)}">${ICON.cancel}</button>` : "") +
     `</div>` + (moving === s.id ? moveTo(s) : "");
@@ -1212,7 +1224,13 @@ function renderChat() {
       // 清書した文を出し、元の文は title に残す
       // 係が分けて届けた写しは、届け先ごとに元の発言の下に並べる（それぞれ付け替え・取り消しができる）
       const copies = state.said.filter((r) => r.of === s.id);
-      return `<div class="say${s.canceled && copies.every((r) => r.canceled) ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${[s, ...copies].map(actsOf).join("")}</div>`;
+      // セッションからの伝言：送り手 → 宛先のチップと本文
+      if (s.by != null) {
+        const by = ses(s.by);
+        const head = by ? chipBtn(`data-go="${by.id}"`, `<b>${esc(by.sym)}</b>`, by.name, L.relayFrom(by.sym, by.name), "small") + `<span class="to">${ICON.arrow}</span>` : "";
+        return `<div class="say relay${s.canceled ? " canceled" : ""}" title="${esc(L.relay)}"><p>${linkify(esc(s.text), LINK_RULES)}</p>${actsOf(s, head)}</div>`;
+      }
+      return `<div class="say${s.canceled && copies.every((r) => r.canceled) ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${[s, ...copies].map((r) => actsOf(r)).join("")}</div>`;
     }
     if (c.kakari != null) return kretOf(c);
     const x = ses(c.reply);
@@ -1947,7 +1965,7 @@ function renderHistory() {
     return `<div class="era"><div class="when">${esc(L.historyWhen(whenOf(h.at), xs.length))}${chipBtn(`data-era="${h.seq}"`, ICON.undo, L.eraBack, L.eraBackTitle)}</div>` +
       reviewOf(h.seq) +
       (first ? `<div class="first">${esc(first.fair ?? first.text)}</div>` : "") +
-      (xs.length ? `<div class="tags">${xs.map((x) => `<span class="tag" data-era-go="${h.seq}:${x.id}" title="${esc(headOf(x.last))}"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${statusOf(x)}</span>`).join("")}</div>` : "") +
+      (xs.length ? `<div class="tags">${xs.map((x) => `<span class="tag" data-era-go="${h.seq}:${x.id}" title="${esc(L.eraOne(headOf(x.last)))}"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${statusOf(x)}</span>`).join("")}</div>` : "") +
       (h.chat.length ? `<details><summary>${esc(L.historyChat(h.chat.length))}</summary><div class="lines">${lines}</div></details>` : "") + `</div>`;
   };
   loadReview();
@@ -2212,13 +2230,13 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("[data-close]")) open(null);
   if (t("[data-roomchip]")) { roomOpen = !roomOpen; return renderRoomPick(); }
   if (t("[data-room-pick]")) return void setRoom(t("[data-room-pick]").dataset.roomPick);
-  // 履歴の会話に戻る（セッションを押したら、戻ってそのセッションを開く）
+  // 履歴の会話に戻る（区切りの「戻る」はまるごと。セッションを押したら、その一枚だけをいまのボードに戻して開く）
   if (t("[data-era]")) { hist = false; return void post("/api/restore", { era: Number(t("[data-era]").dataset.era) }).then(() => open(null)); }
   if (t("[data-era-go]")) {
     const [era, id] = t("[data-era-go]").dataset.eraGo.split(":").map(Number);
     hist = false;
     opening = id;
-    return void post("/api/restore", { era }).then(openBack);
+    return void post("/api/restore", { era, session: id }).then(openBack);
   }
   if (t("[data-history]") || t("[data-history-close]")) { hist = !hist && !t("[data-history-close]"); peek = null; if (hist) reviewAt = 0; return render(); }
   if (e.target.closest("[data-side]")) { layout.sideOff = !layout.sideOff; saveLayout(); return renderPeek(); }

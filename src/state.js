@@ -1,5 +1,6 @@
 // 状態：記録を頭から一件ずつ当てて作る。データに持つのは記録だけで、状態はいつも作り直せる
-//   say   { id, text, peek, to, images, of } 人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
+//   say   { id, text, peek, to, images, of, by } 人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
+//                                          by は、セッションからの伝言（relay）のとき、送ったセッション。人の発言ではない
 //                                          of は、係が分けて届けた発言の写し（元の発言の id）。チャットには元の発言の下に並ぶ
 //   route { say, session | null, error, fair, ref, from, quote, part, self, by } 届け先（null はどこにも届けない。self は係が答える問い）。もう届け先がある発言なら、人が付け替えた
 //     by：係が決めたときの、係が返したまま（says）・上のモデルに聞き直したか（hard）・ターン数（turns）・時間（ms）。状態には使わず、記録に残すだけ
@@ -52,8 +53,9 @@
 //   call  { name }                         人が、係の呼び名を変えた（画面の言葉・係への指示・声の呼びかけに使う。前の名前「係」でも呼べる）
 //   k2    { session, act, rules, decision, proposal } セッションが k2down に記録した（act は apply・reject・propose。セッションが打ったコマンドから dyve が拾う）
 //                                          rules はルールの ID、proposal は出した提案の ID（propose のとき）。振り返りで、どのルールがどれだけ使われたかを見るため
-//   reset {}                               画面をまっさらにする（チャットを空にし、動いていないセッションを一覧から外す）。外したものは履歴に残る
-//   restore { era }                        履歴の区切り（era はそのリセットの seq）に戻る。いまの画面は履歴へ入る
+//   reset {}                               画面をまっさらにする（チャットを空にし、動いていないセッションを一覧から外す。保留・裏で動いているものは残す）。外したものは履歴に残る
+//   restore { era, session }               履歴の区切り（era はそのリセットの seq）に戻る。いまの画面は履歴へ入る。
+//                                          session があれば、そのセッション一枚だけをいまのボードに戻す（いまの画面とチャットはそのまま）
 //   undo  {}                               直前のリセットを戻す（リセットのあと、まだ何も話していないときだけ）
 import { IMAGE_NAME } from "./images.js";
 
@@ -113,6 +115,9 @@ export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: []
 
 // 一覧に出ているセッション
 export const shown = (state) => state.sessions.filter((x) => !x.hidden);
+// 保留：止まっていて、計画が外のものを待っている（待つ項目があり、やっている項目・人がやる項目・人に聞いていることがない。画面の held と同じ決まり）
+export const held = (x) => (x.status === "wait" || x.status === "done") && !x.asks && (x.plan ?? []).some((it) => it.status === "wait")
+  && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done"));
 // 一覧に出ているセッションが使っていない、いちばん若い記号
 const freeSym = (state) => {
   const used = new Set(shown(state).map((x) => x.sym));
@@ -149,7 +154,7 @@ export const KINDS = {
   say: (b) => {
     const images = (Array.isArray(b.images) ? b.images : []).filter((n) => IMAGE_NAME.test(n)).slice(0, 10);
     const text = String(b.text ?? "").trim() || (images.length ? "（画像）" : "");
-    return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}), ...(Number.isInteger(b.of) ? { of: b.of } : {}) };
+    return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}), ...(Number.isInteger(b.of) ? { of: b.of } : {}), ...(Number.isInteger(b.by) ? { by: b.by } : {}) };
   },
   route: (b) => ({ say: need(b.say, "発言"), session: b.session ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.fair ? { fair: String(b.fair).trim() } : {}),
     ...(Array.isArray(b.ref) && b.ref.length ? { ref: b.ref.filter(Number.isInteger) } : {}),
@@ -207,7 +212,7 @@ export const KINDS = {
   // 人が、計画の「人がやる」項目を済みにした（done が false なら戻した）
   check: (b) => ({ session: need(b.session, "セッション"), index: need(Number.isInteger(b.index) && b.index >= 0 ? b.index : null, "項目"), text: String(b.text ?? ""), done: !!b.done }),
   reset: () => ({}),
-  restore: (b) => ({ era: need(b.era, "区切り") }),
+  restore: (b) => ({ era: need(b.era, "区切り"), ...(Number.isInteger(b.session) ? { session: b.session } : {}) }),
   undo: () => ({}),
   // 直送した発言を、裏で係にも読ませた答え。状態には使わず、記録に残すだけ（直送と係の判断を比べるため）
   shadow: (b) => ({ say: need(b.say, "発言"), ...(b.by && typeof b.by === "object" && Array.isArray(b.by.says) ? { by: b.by } : {}), ...(b.error ? { error: String(b.error) } : {}) }),
@@ -233,10 +238,11 @@ export const rewindable = (x, say) => {
   return i === 0 || (i > 0 && !!x.turns[i - 1].mark);
 };
 
-// いまの画面を履歴へ入れる：チャットを空にし、止まっているセッションを一覧から外す（動いているもの・まだ始まっていないものは残す）
+// いまの画面を履歴へ入れる：チャットを空にし、止まっているセッションを一覧から外す
+// （動いているもの・まだ始まっていないもの・保留のもの・裏で何かが動いているものは、続いている仕事なので残す）
 // 返すもの：外したセッションの番号
 function shelve(state, r) {
-  const hide = shown(state).filter((x) => x.status !== "run" && x.status !== "idle");
+  const hide = shown(state).filter((x) => x.status !== "run" && x.status !== "idle" && !held(x) && !x.agents?.length);
   if (state.chat.length || hide.length) state.history.push({ at: r.at, seq: r.seq, since: state.since, chat: state.chat, sessions: hide.map((x) => x.id) });
   for (const x of hide) x.hidden = true;
   state.chat = [];
@@ -254,7 +260,7 @@ export function step(state, r) {
   };
   switch (r.kind) {
     case "say": {
-      const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}), ...(r.of != null ? { of: r.of } : {}) };
+      const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}), ...(r.of != null ? { of: r.of } : {}), ...(r.by != null ? { by: r.by } : {}) };
       state.said.push(s);
       // 分けて届けた写しは、チャットでは元の発言の下に並べる
       if (r.of == null) state.chat.push({ say: s.id });
@@ -447,7 +453,7 @@ export function step(state, r) {
       if (r.says.length) x.finished = false;
       for (const id of r.says) {
         const s = state.said.find((p) => p.id === id);
-        if (s) x.flow.push({ who: "human", text: s.fair ?? s.text, say: id });
+        if (s) x.flow.push({ who: "human", text: s.fair ?? s.text, say: id, ...(s.by != null ? { by: s.by } : {}) });
       }
       break;
     }
@@ -550,6 +556,15 @@ export function step(state, r) {
       // 履歴の区切りに戻る：いまの画面はリセットと同じく履歴へ入れ、その区切りのチャットとセッションを戻す
       const h = state.history.find((e) => e.seq === r.era);
       if (!h) break;
+      // 一枚だけ戻す：その区切りからそのセッションを外して、いまのボードに足す（記号がぶつかれば付け直す）
+      if (r.session != null) {
+        const x = h.sessions.includes(r.session) ? ses(r.session) : null;
+        if (!x) break;
+        h.sessions = h.sessions.filter((id) => id !== r.session);
+        if (shown(state).some((y) => y.sym === x.sym)) x.sym = freeSym(state);
+        x.hidden = false;
+        break;
+      }
       shelve(state, r);
       state.history = state.history.filter((e) => e !== h);
       for (const id of h.sessions) {

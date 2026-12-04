@@ -518,3 +518,13 @@ test("振り分けの材料：人がやる項目はどのセッションにも�
   assert.match(t, /最後の答え（全文）：[\s\S]*五行目1/);
   assert.doesNotMatch(t, /五行目2/);
 });
+
+test("セッションからの伝言は、係の材料で人の発言と見分けられる", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "調べもの" });
+  log.add("open", { session: 2, name: "直し" });
+  log.add("say", { text: "前日に起きた", to: 2, by: 1 });
+  const p = log.add("say", { text: "いまどうなってる？" });
+  const t = boardPrompt(log.state, log.state.said.find((s) => s.id === p.seq));
+  assert.match(t, /（A からの伝言）前日に起きた/);
+});

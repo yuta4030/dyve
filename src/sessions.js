@@ -172,6 +172,11 @@ export function toolLine(name, input = {}) {
 // 発言の文（清書したものがあれば）。「それ」が指すものがあれば元の文のまま添え、分けて届けたなら受け持つところを添える
 export function withPointed(state, q) {
   if (!q) return "";
+  // ほかのセッションからの伝言（relay）。人の発言ではないと添える
+  if (q.by != null) {
+    const by = state.sessions.find((x) => x.id === q.by);
+    return `［dyve：次は人ではなく、${by ? `${by.sym}「${by.name}」` : "ほかのセッション"}からの伝言（dyve の relay）。あなたの仕事に効くところを取り込む。${by?.sym ?? "送り手"}には relay で返さない（答えは人が見る）］\n${q.text}`;
+  }
   // 清書したものは頼みとして渡し、元の文も削らずに添える（貼り付けた材料が清書で落ちても、届くように）
   const text = q.fair && q.fair !== q.text ? `${q.fair}\n\n［dyve：上は${state.call ?? "係"}が清書した文。人が言った・貼った元の文はそのまま次に写す］\n${q.text}` : q.text;
   const refs = (q.ref ?? []).map((id) => state.said.find((r) => r.id === id)).filter((r) => r && !r.canceled);

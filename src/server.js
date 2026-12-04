@@ -84,7 +84,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         if (!mcpKey || mcp[1] !== mcpKey) return json(404, { ok: false, message: "ない" });
         if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }); return res.end(); }
         const m = await readJson(req);
-        const out = mcp[2] === "kakari" ? answerKakari(log, m) : mcpAnswer(log, Number(mcp[2]), m);
+        const out = mcp[2] === "kakari" ? answerKakari(log, m) : mcpAnswer(log, Number(mcp[2]), m, sessions ? (to, say) => sessions.send(to, say) : null);
         if (!out) { res.writeHead(202); return res.end(); }
         return json(200, out);
       }
@@ -209,8 +209,11 @@ export function createServer({ log, sessions = null, room = null, shell = proces
       if (route === "POST /api/reset") return json(200, { ok: true, record: log.add("reset") });
       if (route === "POST /api/restore") {
         const b = await readJson(req);
-        if (!log.state.history.some((e) => e.seq === b.era)) return json(404, { ok: false, message: "その履歴はない" });
-        return json(200, { ok: true, record: log.add("restore", { era: b.era }) });
+        const h = log.state.history.find((e) => e.seq === b.era);
+        if (!h) return json(404, { ok: false, message: "その履歴はない" });
+        // session があれば、その一枚だけを戻す
+        if (b.session != null && !h.sessions.includes(b.session)) return json(404, { ok: false, message: "その履歴にそのセッションはない" });
+        return json(200, { ok: true, record: log.add("restore", { era: b.era, ...(b.session != null ? { session: b.session } : {}) }) });
       }
       if (route === "POST /api/undo") {
         if (!log.state.undo) return json(409, { ok: false, message: "戻せるリセットがない" });
