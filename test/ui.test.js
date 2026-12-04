@@ -268,6 +268,8 @@ test("設定は一覧の上に重ねる一枚：フォーカスは動かさず�
   // つなぎ直すボタンは、止めているもののほかはいつでも出す。全部つなぎ直すボタンも
   assert.match(script, /const canRe = \[m, \.\.\.m\.other\]\.some\(\(o\) => o\.status !== "disabled"\);/);
   assert.match(script, /iconBtn\("data-mcp-re-all", ICON\.reconnect, L\.mcpReAll\)/);
+  // 振り返り（履歴）は Esc で閉じる
+  assert.match(script, /if \(e\.key === "Escape" && hist && peek == null && !e\.isComposing\) \{ e\.preventDefault\(\); hist = false; return render\(\); \}/);
   // 振り返りの段は、セッションごとに最初から最後までを枠で囲む
   assert.match(script, /<span class="sess" data-rx="\$\{x\.id\}"/);
   // セッションを一つ起動し直すボタン：覗いた画面の帯に、答えていないときだけ

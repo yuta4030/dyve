@@ -2247,6 +2247,8 @@ document.addEventListener("toggle", (e) => {
 document.addEventListener("keydown", (e) => {
   // 設定は Esc で閉じる（ほかの Esc より先に）
   if (e.key === "Escape" && gear && !e.isComposing) { e.preventDefault(); return closePrefs(); }
+  // 振り返り（履歴）も Esc で元の画面に戻る（覗いているときは覗くほうを先に閉じる）
+  if (e.key === "Escape" && hist && peek == null && !e.isComposing) { e.preventDefault(); hist = false; return render(); }
   if (screenKey(e)) { e.preventDefault(); return; }
   if (e.key === "Escape" && roomOpen) { roomOpen = false; return renderRoomPick(); }
   if (e.key === "Escape" && infoOpen != null && peek != null) { infoOpen = null; return renderPeek(); }
