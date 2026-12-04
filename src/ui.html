@@ -220,6 +220,27 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .last { color: var(--sub); display: -webkit-box; -webkit-line-clamp: var(--lines, 4); -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .status.run svg { animation: blink 1.2s infinite; }
 .status .n { font-size: 10px; font-weight: 600; margin-left: 1px; align-self: flex-end; }
+/* 裏で動いているもの：種類のアイコンと数 */
+.kinds { display: inline-flex; gap: 3px; align-self: center; flex: none; color: var(--run); }
+.kc { display: inline-flex; align-items: center; }
+.kc svg { width: 14px; height: 14px; }
+.kc .n { font-size: 10px; font-weight: 600; margin-left: 1px; align-self: flex-end; }
+.last .subk { display: inline-flex; vertical-align: -2px; margin-right: 4px; color: var(--run); }
+.last .subk svg { width: 13px; height: 13px; }
+/* 右のパネルの上：動いているもの */
+.livelist { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; margin-bottom: 10px; }
+.livelist ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.livelist li { display: flex; gap: 6px; align-items: flex-start; }
+.livelist li > div { flex: 1; min-width: 0; }
+.livelist .ki { display: inline-flex; color: var(--run); padding-top: 1px; }
+.livelist .ki svg { width: 14px; height: 14px; }
+.livelist li.main .ki svg { animation: blink 1.2s infinite; }
+.livelist .nm { display: flex; gap: 6px; }
+.livelist .nm > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.livelist li.main .nm > span:first-child { font-weight: 600; }
+.livelist .t { color: var(--sub); font-size: 11px; flex: none; margin-left: auto; }
+.livelist .now { color: var(--sub); font-size: 11.5px; font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.livelist .act { flex: none; }
 .pill.warn { color: var(--fail); border-color: var(--fail); }
 .name.temp { color: var(--sub); font-style: italic; }
 .plan { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
@@ -523,7 +544,14 @@ const L = {
   sideShow: "右のパネルを出す",
   sideHide: "右のパネルを隠す",
   status: { idle: "まだ", run: "実行中", wait: "待ち", done: "終了", fail: "失敗", stop: "止めた", hold: "保留（外のものを待っている）" },
-  back: (n, names) => `実行中（裏で ${n} 件：${names.join("・")}）`,
+  back: (n, names) => `本体は止まっていて、裏だけが動いている（${n} 件：${names.join("・")}）`,
+  mainAgent: "本体",
+  kind: { agent: "サブエージェント", bgagent: "裏のサブエージェント", shell: "裏のコマンド" },
+  kindTip: (kind, names) => `${kind}：${names.join("・")}`,
+  liveHead: "動いているもの",
+  subStep: (name) => `サブエージェント「${name}」の道具`,
+  ago: (m) => (m < 1 ? "いま" : m < 60 ? `${m} 分` : `${Math.floor(m / 60)} 時間 ${m % 60} 分`),
+  agoTip: (t) => `${t} から`,
   stopAlso: (n) => `裏の ${n} 件も`,
   stopAlsoTitle: (names) => `裏で動いているものもいっしょに止まる：${names.join("・")}`,
   stopQuit: "止めるのをやめる",
@@ -1039,6 +1067,9 @@ const ICON = {
   rule: svg('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>'),
   fresh: svg('<path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/>'),
   agent: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
+  // サブエージェント：本体から枝分かれした先。裏のサブエージェントは、枝の先が点線（待たずに離れている）
+  sub: svg('<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v3a4 4 0 0 0 4 4h5.5"/>'),
+  subBg: svg('<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="3" stroke-dasharray="2 2"/><path d="M6 8.5v3a4 4 0 0 0 4 4h4.5" stroke-dasharray="2 2"/>'),
   gear: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>'),
   // 足す：十字
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
@@ -1058,6 +1089,8 @@ const ICON = {
   st: {
     idle: svg('<circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/>'),
     run: svg('<circle cx="12" cy="12" r="5" fill="currentColor"/>'),
+    // 本体は止まっていて、裏だけが動いている：輪
+    bg: svg('<circle cx="12" cy="12" r="5"/>'),
     wait: svg('<path d="M4 5h16v11H9l-5 4z"/>'),
     done: svg('<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>'),
     fail: svg('<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5v.01"/>'),
@@ -1080,11 +1113,41 @@ const ICON = {
 // サーバーの held と同じ決まり（リセットで外さないもの）
 const held = (x) => (x.status === "wait" || x.status === "done") && !x.asks && (x.plan ?? []).some((it) => it.status === "wait")
   && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done"));
+// 状態のアイコンは本体。本体が止まっていて裏だけが動いていれば輪（「待ち」にしない）。その横に、裏で動いているものを種類ごとに
 const statusOf = (x) => {
   const n = x.status !== "run" && x.status !== "stop" ? x.agents?.length ?? 0 : 0;
-  const st = n ? "run" : held(x) ? "hold" : x.status, label = n ? L.back(n, x.agents) : L.status[st];
-  return `<span class="status ${st}" role="img" title="${esc(label)}" aria-label="${esc(label)}">${ICON.st[st] ?? ""}${n ? `<span class="n">${n}</span>` : ""}</span>`;
+  const st = n ? "bg" : held(x) ? "hold" : x.status, label = n ? L.back(n, x.agents) : L.status[st];
+  return `<span class="status ${st === "bg" ? "run bg" : st}" role="img" title="${esc(label)}" aria-label="${esc(label)}">${ICON.st[st] ?? ""}</span>${kindsOf(x)}`;
 };
+// 裏で動いているもの：[{ name, key, kind, since }]（種類のない前の記録はサブエージェントとして読む）
+const KINDS = ["agent", "bgagent", "shell"];
+const kindIcon = (k) => (k === "shell" ? ICON.term : k === "bgagent" ? ICON.subBg : ICON.sub);
+const liveOf = (x) => (x.agents ?? []).map((name, i) => ({ name, key: x.agentKeys?.[i] ?? null, kind: x.agentKinds?.[i] ?? "agent", since: x.agentSince?.[i] ?? null }));
+const kindsOf = (x) => {
+  const live = liveOf(x);
+  if (!live.length) return "";
+  return `<span class="kinds">${KINDS.map((k) => {
+    const names = live.filter((a) => a.kind === k).map((a) => a.name);
+    const tip = L.kindTip(L.kind[k], names);
+    return names.length ? `<span class="kc ${k}" role="img" title="${esc(tip)}" aria-label="${esc(tip)}">${kindIcon(k)}${names.length > 1 ? `<span class="n">${names.length}</span>` : ""}</span>` : "";
+  }).join("")}</span>`;
+};
+const agoText = (t) => L.ago(Math.max(0, Math.floor((Date.now() - Date.parse(t)) / 60000)));
+const runFor = (t) => (t ? `<span class="t" data-at="${esc(t)}" title="${esc(L.agoTip(hm(Date.parse(t))))}">${esc(agoText(t))}</span>` : "");
+// 動いてからの時間は、描き直さずに字だけ進める（開いているものや選んでいるところを崩さないように）
+setInterval(() => { for (const e of document.querySelectorAll(".livelist .t[data-at]")) e.textContent = agoText(e.dataset.at); }, 30000);
+// 右のパネルの上：動いているもの。本体と、裏のものを一つずつ（種類のアイコン・名前・動いてからの時間・サブエージェントのいまの道具・止める）
+function liveList(x) {
+  const live = liveOf(x), main = x.status === "run";
+  if (!main && !live.length) return "";
+  const row = (cls, icon, kind, name, t, now, stop = "") => `<li class="${cls}"><span class="ki" role="img" title="${esc(kind)}" aria-label="${esc(kind)}">${icon}</span><div><div class="nm"><span>${esc(name)}</span>${runFor(t)}</div>${now ? `<div class="now">${esc(now)}</div>` : ""}</div>${stop}</li>`;
+  const mainNow = x.flow.findLast((f) => f.who === "tool" && !f.sub)?.text ?? "";
+  return `<section class="livelist" aria-label="${esc(L.liveHead)}"><ol>` +
+    (main ? row("main", ICON.st.run, L.mainAgent, L.mainAgent, x.runAt, mainNow) : "") +
+    live.map((a) => row(a.kind, kindIcon(a.kind), L.kind[a.kind], a.name, a.since, x.subLast?.[a.name] ?? "",
+      a.key ? iconBtn(`data-stop-task="${x.id}" data-key="${esc(a.key)}"`, ICON.stop, L.stopOne(a.name), "act") : "")).join("") +
+    `</ol></section>`;
+}
 const nameOf = (x) => `<span class="name${x.temp ? " temp" : ""}"${x.temp ? ` title="${esc(L.tempName)}"` : ""}>${esc(x.name)}</span>`;
 
 // ボタンは文字で作らない：アイコンだけ（説明はマウスを載せると出る）か、アイコンと短い名前のチップ
@@ -1440,7 +1503,9 @@ function planOf(x) {
 // カードの中身。動いているあいだは計画（やっているところ）を、止まっていれば答えを先に出す
 // 止まっているカードの計画は、人に関わるものだけを答えの下に：待っている項目と、人がやる次の一つ
 function bodyOf(x, all = false) {
-  const last = `<div class="last">${all ? excerptOf(x.last) : inline(headOf(x.last))}</div>`;
+  // 動いているあいだの一行がサブエージェントのものなら、印を付ける（本体の作業と見分ける）
+  const sub = x.status === "run" && x.lastSub ? `<span class="subk" role="img" title="${esc(L.subStep(x.lastSub))}" aria-label="${esc(L.subStep(x.lastSub))}">${ICON.sub}</span>` : "";
+  const last = `<div class="last">${sub}${all ? excerptOf(x.last) : inline(headOf(x.last))}</div>`;
   if (x.status === "run") return stepsOf(x, all) || last;
   const p = x.plan ?? [];
   // 押して済みにしたばかりの項目は、少しのあいだ線を引いて残す（済んだ感じと、次の一つが繰り上がるのが見えるように）
@@ -1507,10 +1572,11 @@ function renderPeek() {
   const el = $("#peek"), x = ses(peek);
   if (!x || x.hidden) { peek = null; return renderCards(); }
   seen.set(x.id, x.endedAt);
-  const main = $("main"), keep = atBottom(main), side = x.plan?.length && !layout.sideOff;
+  const lv = liveList(x), aside = !!(x.plan?.length || lv);
+  const main = $("main"), keep = atBottom(main), side = aside && !layout.sideOff;
   el.innerHTML = `
-    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${infoOf(x)}${x.plan?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
-    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${planOf(x)}</aside>` : ""}</div>`;
+    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
+    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${lv}${planOf(x)}</aside>` : ""}</div>`;
   if (keep) main.scrollTop = main.scrollHeight;
 }
 

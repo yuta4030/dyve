@@ -295,11 +295,14 @@ export class Sessions {
     const x = this.log.state.sessions.find((y) => y.id === session);
     // live：裏で動いているもの（サブエージェント・裏のシェルなど）。鍵は道具の呼び出しの ID か、タスクの ID
     // used・window：いまのコンテキストの大きさと窓（トークン）。stopping：interrupt を頼んで、ターンの終わりを待っている
-    const p = { busy: false, says: [], sent: [], stopped: false, stopping: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map(), ctrl: new Map(), used: null, window: x.ctx?.window ?? null, resumed: !!x.claude, cum: null };
+    const p = { busy: false, says: [], sent: [], stopped: false, stopping: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map(), kind: new Map(), since: new Map(), ctrl: new Map(), used: null, window: x.ctx?.window ?? null, resumed: !!x.claude, cum: null };
+    // 種類：agent（サブエージェント）・bgagent（裏のサブエージェント）・shell（裏のコマンドなど）
     const sync = () => {
-      const now = [...p.live.values()], keys = [...p.live.keys()].map((k) => (this.taskOf(p, k) ? k : null));
-      const y = this.log.state.sessions.find((z) => z.id === session), was = y?.agents ?? [], wasKeys = y?.agentKeys ?? [];
-      if (now.length !== was.length || now.some((n, i) => n !== was[i] || keys[i] !== (wasKeys[i] ?? null))) this.log.add("agents", { session, live: now, keys });
+      const all = [...p.live.keys()];
+      const now = [...p.live.values()], keys = all.map((k) => (this.taskOf(p, k) ? k : null));
+      const kinds = all.map((k) => p.kind.get(k) ?? "shell"), since = all.map((k) => p.since.get(k) ?? null);
+      const y = this.log.state.sessions.find((z) => z.id === session), was = y?.agents ?? [], wasKeys = y?.agentKeys ?? [], wasKinds = y?.agentKinds ?? [];
+      if (now.length !== was.length || now.some((n, i) => n !== was[i] || keys[i] !== (wasKeys[i] ?? null) || kinds[i] !== wasKinds[i])) this.log.add("agents", { session, live: now, keys, kinds, since });
       // 裏のものが終わって、答えてもいなければ、しばらく待って閉じる
       if (!now.length && !p.busy && !p.quiet && this.procs.get(session) === p) this.rest(session, p);
     };
@@ -341,6 +344,9 @@ export class Sessions {
         const key = ev.tool_use_id && p.live.has(ev.tool_use_id) ? ev.tool_use_id : ev.task_id;
         p.tasks.set(ev.task_id, key);
         if (ev.tool_use_id && key === ev.tool_use_id) p.bg.add(key);
+        // サブエージェントの呼び出しが裏に回ったものは裏のサブエージェント、ほかは裏のコマンドなど
+        p.kind.set(key, p.agents?.has(key) || ev.task_type === "local_agent" ? "bgagent" : "shell");
+        if (!p.since.has(key)) p.since.set(key, new Date().toISOString());
         if (!p.live.has(key)) p.live.set(key, clip(oneLine(ev.description || "裏の作業"), 30));
         sync();
       }
@@ -385,6 +391,8 @@ export class Sessions {
               const name = clip(oneLine(c.input?.description || c.input?.subagent_type || "サブエージェント"), 30);
               (p.agents ??= new Map()).set(c.id, name);
               p.live.set(c.id, name);
+              p.kind.set(c.id, c.input?.run_in_background ? "bgagent" : "agent");
+              p.since.set(c.id, new Date().toISOString());
               if (c.input?.run_in_background) p.bg.add(c.id);
               sync();
             }

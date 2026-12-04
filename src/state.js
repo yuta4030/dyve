@@ -19,8 +19,9 @@
 //   kask  { say, title, why, options }     係が、その発言の届け先を人に聞いた（発言の下に選択肢が出る）。人が答えるまで届けない
 //   kanswer { say, answer }                人が係の問いに答えた（空ならおまかせ）。係がその答えを添えて読み直す
 //   kreply { say, text | error }          係が dyve の様子についての問いに答えた。チャットに出す
-//   agents { session, live, keys }         セッションの中で裏で動いているもの（サブエージェントなど）の名前。変わったときだけ
+//   agents { session, live, keys, kinds, since } セッションの中で裏で動いているもの（サブエージェントなど）の名前。変わったときだけ
 //                                          keys は、一つずつ止められるものの鍵（止められないものは null）
+//                                          kinds は種類（agent：サブエージェント・bgagent：裏のサブエージェント・shell：裏のコマンドなど）、since は動きはじめた時刻
 //   halt  { session, names }               人が、裏で動いているものを止めた（その名前）
 //   cut   { session, turn, lost }          dyve を起動し直したとき、そのセッションで止まったもの（turn：答えている途中だった。lost：裏で動いていたものの名前）。
 //                                          次のターンの頭で伝える（dyve は起きてすぐ、このセッションを起こして伝える）
@@ -114,6 +115,7 @@ function useRoom(state, p) {
 export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], undo: null, settings: defaults(), call: CALL, k2: [], quota: null, links: [], room: null, rooms: [], history: [] });
 
 // 一覧に出ているセッション
+export const AGENT_KINDS = ["agent", "bgagent", "shell"];
 export const shown = (state) => state.sessions.filter((x) => !x.hidden);
 // 保留：止まっていて、計画が外のものを待っている（待つ項目があり、やっている項目・人がやる項目・人に聞いていることがない。画面の held と同じ決まり）
 export const held = (x) => (x.status === "wait" || x.status === "done") && !x.asks && (x.plan ?? []).some((it) => it.status === "wait")
@@ -179,7 +181,9 @@ export const KINDS = {
   mcp: (b) => ({ session: need(b.session, "セッション"), servers: (Array.isArray(b.servers) ? b.servers : []).slice(0, 40)
     .map((m) => ({ name: String(m?.name ?? "").slice(0, 60), status: String(m?.status ?? "").slice(0, 30), ...(m?.error ? { error: String(m.error).slice(0, 300) } : {}) })).filter((m) => m.name) }),
   agents: (b) => ({ session: need(b.session, "セッション"), live: (Array.isArray(b.live) ? b.live : []).map(String),
-    ...(Array.isArray(b.keys) && b.keys.some((k) => k != null) ? { keys: b.keys.map((k) => (k == null ? null : String(k))) } : {}) }),
+    ...(Array.isArray(b.keys) && b.keys.some((k) => k != null) ? { keys: b.keys.map((k) => (k == null ? null : String(k))) } : {}),
+    ...(Array.isArray(b.kinds) && b.kinds.length ? { kinds: b.kinds.map((k) => (AGENT_KINDS.includes(k) ? k : "shell")) } : {}),
+    ...(Array.isArray(b.since) && b.since.some((t) => t != null) ? { since: b.since.map((t) => (t == null ? null : String(t))) } : {}) }),
   halt: (b) => ({ session: need(b.session, "セッション"), names: (Array.isArray(b.names) ? b.names : []).map(String) }),
   cut: (b) => ({ session: need(b.session, "セッション"), turn: !!b.turn, lost: (Array.isArray(b.lost) ? b.lost : []).map(String) }),
   restart: (b) => ({ session: need(b.session, "セッション"), lost: (Array.isArray(b.lost) ? b.lost : []).map(String) }),
@@ -330,7 +334,11 @@ export function step(state, r) {
     }
     case "agents": {
       const x = ses(r.session);
-      if (x) { x.agents = r.live; x.agentKeys = r.keys ?? []; }
+      if (x) {
+        x.agents = r.live; x.agentKeys = r.keys ?? []; x.agentKinds = r.kinds ?? []; x.agentSince = r.since ?? [];
+        // サブエージェントのいまの道具は、動いているものの分だけ残す
+        if (x.subLast) x.subLast = Object.fromEntries(Object.entries(x.subLast).filter(([n]) => r.live.includes(n)));
+      }
       break;
     }
     case "cut": {
@@ -346,7 +354,7 @@ export function step(state, r) {
       x.flow.push({ who: "note", text: `起動し直した${r.lost.length ? `。裏で動いていた ${r.lost.join("・")} も止まった` : ""}` });
       // 起こし直して、起動し直したと伝える（次のターンの頭で）
       x.cut = { turn: false, lost: r.lost, by: "human" };
-      x.agents = [];
+      x.agents = []; x.agentKinds = []; x.agentSince = [];
       x.agentKeys = [];
       // MCP は次に起きたときにつなぐ
       if (x.mcp) x.mcp = x.mcp.map((m) => (m.status === "disabled" ? m : { name: m.name, status: "later" }));
@@ -448,6 +456,8 @@ export function step(state, r) {
       }
       // 畳んでいたものも、また動きだしたら広げる（もう終わっていないので）
       x.folded = false;
+      // 本体が動きはじめた時刻（右のパネルに、動いてからの時間を出す）
+      if (x.status !== "run") x.runAt = r.at;
       x.status = "run";
       // 新しく届いた発言があれば、前の「終えた」は取り消す（また言うまで「待ち」）
       if (r.says.length) x.finished = false;
@@ -471,6 +481,9 @@ export function step(state, r) {
       if (r.what === "think") { x.flow.push({ who: "think", text: r.text, key: r.key }); break; }
       x.flow.push({ who: r.what === "tool" ? "tool" : "ai", text: r.text, ...(r.sub ? { sub: r.sub } : {}), ...(r.id ? { id: r.id } : {}), ...(r.diff ? { diff: true } : {}), ...(r.key ? { key: r.key } : {}), ...(r.talk ? { talk: true } : {}) });
       x.last = r.sub ? `${r.sub}：${r.text}` : r.text;
+      // カードの一行がサブエージェントのものか（印を付ける）と、サブエージェントごとのいまの道具
+      x.lastSub = r.sub ?? null;
+      if (r.sub && r.what === "tool") x.subLast = { ...(x.subLast ?? {}), [r.sub]: r.text };
       if (r.what === "tool" && !r.talk) noteInfo(x, r.text);
       break;
     }
@@ -491,7 +504,7 @@ export function step(state, r) {
         // いっしょに止まったもの・動いたままのものと、画面に残した質問を書く
         x.flow.push({ who: "note", text: `止めた${r.lost?.length ? `。裏で動いていた ${r.lost.join("・")} も止まった` : ""}${r.kept?.length ? `。裏の ${r.kept.join("・")} は動いたまま` : ""}${x.asks ? "。質問は画面に残してある" : ""}` });
         // ターンだけを止めたときは、裏のものは動いたまま
-        if (!r.kept?.length) { x.agents = []; x.agentKeys = []; }
+        if (!r.kept?.length) { x.agents = []; x.agentKeys = []; x.agentKinds = []; x.agentSince = []; }
         break;
       }
       // 終えたと言ったターンは「終了」、ほかは人を「待ち」

@@ -314,3 +314,10 @@ test("見出しの帯の札は種類ごとにまとめ、まとめたものは�
   assert.match(script, /layout\.infoAll = !layout\.infoAll; saveLayout\(\)/);
   assert.match(script, /<div class="infopop"/);
 });
+
+test("画面のスクリプトは、読み込めば通る（名前のぶつかりなどで止まらない）", async () => {
+  const { Script } = await import("node:vm");
+  const scripts = [...html.matchAll(/<script(?: type="module")?>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  assert.ok(scripts.length);
+  for (const s of scripts) assert.doesNotThrow(() => new Script(s));
+});
