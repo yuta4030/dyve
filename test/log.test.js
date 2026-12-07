@@ -129,6 +129,43 @@ test("履歴の区切りに戻る：いまの画面は履歴へ入り、その�
   assert.equal(log.state.undo, null);
 });
 
+test("リセットは、保留のもの（外のものを待っている）と裏で何かが動いているものを外さない", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "済んだ" });
+  log.add("end", { session: 1, result: "答え" });
+  log.add("open", { session: 2, name: "CI 待ち" });
+  log.add("plan", { session: 2, items: [{ text: "直す", status: "done" }, { text: "CI を待つ", status: "wait", note: "パイプライン" }] });
+  log.add("end", { session: 2, result: "待っている" });
+  log.add("open", { session: 3, name: "裏で動く" });
+  log.add("agents", { session: 3, live: ["調べる"] });
+  log.add("end", { session: 3, result: "裏で調べている", kept: ["調べる"] });
+  log.add("open", { session: 4, name: "人の番" });
+  log.add("plan", { session: 4, items: [{ text: "権限を付ける", status: "plan", who: "human" }, { text: "待つ", status: "wait" }] });
+  log.add("end", { session: 4, result: "やってください" });
+  log.add("reset");
+  assert.deepEqual(log.state.sessions.map((x) => [x.id, !!x.hidden]), [[1, true], [2, false], [3, false], [4, true]]);
+  assert.deepEqual(log.state.history[0].sessions, [1, 4]);
+});
+
+test("履歴の一枚だけを、いまのボードに戻す。いまの画面とチャットはそのまま。記号がぶつかれば付け直す", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "料金" });
+  log.add("end", { session: 1, result: "答え" });
+  log.add("open", { session: 2, name: "見積もり" });
+  log.add("end", { session: 2, result: "答え" });
+  const era = log.add("reset").seq;
+  log.add("open", { session: 3, name: "新しい" });
+  const b = log.add("say", { text: "新しい話" }).seq;
+  log.add("restore", { era, session: 1 });
+  const s = log.state;
+  assert.deepEqual(s.sessions.map((x) => [x.id, x.sym, !!x.hidden]), [[1, "B", false], [2, "B", true], [3, "A", false]]);
+  assert.deepEqual(s.chat.map((c) => c.say), [b]);
+  assert.deepEqual(s.history.map((h) => h.sessions), [[2]]);
+  // 区切りにないセッションは戻さない
+  log.add("restore", { era, session: 1 });
+  assert.deepEqual(s.sessions.filter((x) => !x.hidden).map((x) => x.id), [1, 3]);
+});
+
 test("作業する場所：これから起こすセッションの場所を変える。使った場所は新しいほうから覚える", () => {
   const log = new Log();
   log.add("room", { path: "/a" });

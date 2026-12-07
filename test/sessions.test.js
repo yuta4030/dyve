@@ -836,3 +836,15 @@ test("dyve を立て直して止まったセッション（cut）は、発言な
   assert.equal(log.state.sessions.find((y) => y.id === c).status, "idle");
   assert.equal(sessions.wakeCut(), 0);
 });
+
+test("伝言（relay）は、人の発言ではないと添えて届ける", async () => {
+  const { withPointed } = await import("../src/sessions.js");
+  const { Log } = await import("../src/log.js");
+  const log = new Log();
+  log.add("open", { session: 1, name: "調べもの" });
+  log.add("open", { session: 2, name: "直し" });
+  const r = log.add("say", { text: "前日に起きた", to: 2, by: 1 });
+  const t = withPointed(log.state, log.state.said.find((s) => s.id === r.seq));
+  assert.match(t, /人ではなく、A「調べもの」からの伝言/);
+  assert.match(t, /前日に起きた$/);
+});

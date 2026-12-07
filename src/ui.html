@@ -117,6 +117,13 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #flow .empty { color: var(--sub); }
 .say p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .say.canceled p { text-decoration: line-through; color: var(--sub); }
+/* セッションからの伝言：人の発言と見分けるため、細い線と控えめな字 */
+.say.relay { border-left: 2px solid var(--line); padding-left: 8px; }
+.say.relay p { color: var(--sub); }
+.say.relay .to { display: inline-flex; color: var(--sub); }
+.say.relay .to svg { width: 14px; height: 14px; }
+.turns .human.relay { background: transparent; border: 1px dashed var(--line); }
+.turns .human.relay .rs { font-weight: 600; margin-right: 6px; }
 .acts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .act { flex: none; white-space: nowrap; font-size: 12px; color: var(--sub); opacity: .55; }
 .say:hover .act, .card:hover .act, .bar .act { opacity: 1; }
@@ -213,6 +220,32 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .last { color: var(--sub); display: -webkit-box; -webkit-line-clamp: var(--lines, 4); -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .status.run svg { animation: blink 1.2s infinite; }
 .status .n { font-size: 10px; font-weight: 600; margin-left: 1px; align-self: flex-end; }
+/* 裏で動いているもの：種類のアイコンと数 */
+.kinds { display: inline-flex; gap: 3px; align-self: center; flex: none; color: var(--run); }
+.kc { display: inline-flex; align-items: center; }
+.kc svg { width: 14px; height: 14px; }
+.kc .n { font-size: 10px; font-weight: 600; margin-left: 1px; align-self: flex-end; }
+.last .subk { display: inline-flex; vertical-align: -2px; margin-right: 4px; color: var(--run); }
+.last .subk svg { width: 13px; height: 13px; }
+/* 右のパネルの上：動いているもの */
+.livelist { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; margin-bottom: 10px; }
+.livelist ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.livelist li { display: flex; gap: 6px; align-items: flex-start; }
+.livelist li > div { flex: 1; min-width: 0; }
+.livelist .ki { display: inline-flex; color: var(--run); padding-top: 1px; }
+.livelist .ki svg { width: 14px; height: 14px; }
+.livelist li.main .ki svg { animation: blink 1.2s infinite; }
+.livelist .nm { display: flex; gap: 6px; }
+.livelist .nm > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.livelist li.main .nm > span:first-child { font-weight: 600; }
+.livelist .t { color: var(--sub); font-size: 11px; flex: none; margin-left: auto; }
+.livelist .now { color: var(--sub); font-size: 11.5px; font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.livelist .act { flex: none; }
+/* やりとりのいちばん下で回る */
+.turns .spin { display: flex; align-items: center; gap: 6px; color: var(--run); padding: 4px 2px; }
+.turns .spin > svg { animation: spin 1s linear infinite; }
+.turns .spin .k { display: inline-flex; }
+.turns .spin .k svg { width: 10px; height: 10px; }
 .pill.warn { color: var(--fail); border-color: var(--fail); }
 .name.temp { color: var(--sub); font-style: italic; }
 .plan { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; align-items: center; }
@@ -516,7 +549,15 @@ const L = {
   sideShow: "右のパネルを出す",
   sideHide: "右のパネルを隠す",
   status: { idle: "まだ", run: "実行中", wait: "待ち", done: "終了", fail: "失敗", stop: "止めた", hold: "保留（外のものを待っている）" },
-  back: (n, names) => `実行中（裏で ${n} 件：${names.join("・")}）`,
+  back: (n, names) => `本体は止まっていて、裏だけが動いている（${n} 件：${names.join("・")}）`,
+  mainAgent: "本体",
+  kind: { agent: "サブエージェント", bgagent: "裏のサブエージェント", shell: "裏のコマンド" },
+  kindTip: (kind, names) => `${kind}：${names.join("・")}`,
+  liveHead: "動いているもの",
+  spinTip: (names) => `動いている：${names.join("・")}`,
+  subStep: (name) => `サブエージェント「${name}」の道具`,
+  ago: (m) => (m < 1 ? "いま" : m < 60 ? `${m} 分` : `${Math.floor(m / 60)} 時間 ${m % 60} 分`),
+  agoTip: (t) => `${t} から`,
   stopAlso: (n) => `裏の ${n} 件も`,
   stopAlsoTitle: (names) => `裏で動いているものもいっしょに止まる：${names.join("・")}`,
   stopQuit: "止めるのをやめる",
@@ -546,6 +587,8 @@ const L = {
   mcpBad: (n) => `つながっていない MCP が ${n} つ`,
   cancel: "取り消す",
   canceled: "取り消した",
+  relay: "セッションからの伝言",
+  relayFrom: (sym, name) => `${sym} ${name} からの伝言`,
   move: "送り先を変える",
   rewind: "ここから戻す",
   rewindSure: "この発言から後を外して、手前から続ける",
@@ -682,6 +725,7 @@ const L = {
   historyTitle: "リセットで外した会話（押すと戻れる）",
   historyHead: "リセットで外した会話。戻ると、今の画面は履歴に入る",
   eraBack: "戻る",
+  eraOne: (last) => `この一枚だけをいまのボードに戻す${last ? `\n${last}` : ""}`,
   eraBackTitle: "この会話に戻る（続きを話せば、同じセッションで再開する）",
   historyClose: "履歴を閉じる",
   historyEmpty: "まだリセットしていない",
@@ -784,13 +828,18 @@ function inline(t) {
   ).join(""), LINK_RULES);
 }
 
-// 押したシェルの結果（コードの文 -> { busy } か { code, out }）。画面の中だけで持つ
+// 押したシェルの結果（セッションとコードの文 -> { busy } か { code, out }）。画面の中だけで持つ
+// セッションごとに分ける（ほかのセッションの同じコマンドに、実行中や出力を出さないように）
 const runs = new Map();
+const runKey = (session, cmd) => `${session ?? ""}\n${cmd}`;
+// いま描いているコードの塊がどのセッションのものか（md の中から codeBlock に渡す）
+let runSid = null;
+const withSid = (sid, f) => { const was = runSid; runSid = sid; try { return f(); } finally { runSid = was; } };
 const SHELL = /^(sh|bash|zsh|shell|console|terminal)$/i;
 
 // コードの塊：コピーのボタン。シェルなら実行のボタンと、押したあとの結果
-function codeBlock(lang, text) {
-  const r = runs.get(text);
+function codeBlock(lang, text, sid = runSid) {
+  const r = runs.get(runKey(sid, text));
   const icon = (d) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const copy = `<button class="icon" data-copy-code title="${esc(L.copyCode)}" aria-label="${esc(L.copyCode)}">${icon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h8"/>')}</button>`;
   const runBtn = SHELL.test(lang) ? `<button class="icon" data-run title="${esc(L.run)}" aria-label="${esc(L.run)}">${icon('<path d="M7 4l12 8-12 8z"/>')}</button>` : "";
@@ -900,9 +949,9 @@ function turnsOf(x, opened, label) {
     const f = x.flow[i];
     if (f.who !== "tool") {
       out.push(f.who === "ai"
-        ? `<div class="ai md"><button class="copy icon" data-copy-flow="${x.id}:${i}" title="${esc(L.copy)}" aria-label="${esc(L.copy)}">${ICON.copy}</button>${md(f.text)}</div>`
+        ? `<div class="ai md"><button class="copy icon" data-copy-flow="${x.id}:${i}" title="${esc(L.copy)}" aria-label="${esc(L.copy)}">${ICON.copy}</button>${withSid(x.id, () => md(f.text))}</div>`
         : f.who === "human"
-          ? `<div class="human">${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}${imgsOf(state.said.find((s) => s.id === f.say))}</div>` +
+          ? `<div class="human${f.by != null ? " relay" : ""}">${f.by != null ? `<span class="rs" title="${esc(L.relayFrom(ses(f.by)?.sym ?? "?", ses(f.by)?.name ?? ""))}">${esc(ses(f.by)?.sym ?? "?")}</span>` : ""}${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}${imgsOf(state.said.find((s) => s.id === f.say))}</div>` +
             (rewinding === `${x.id}:${f.say}` ? rewindAsk(x, f.say) : "")
           : f.who === "think"
             // 考え：頭の一行だけ。開くと中身を読む（設定で出さないこともできる）
@@ -1029,6 +1078,9 @@ const ICON = {
   rule: svg('<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>'),
   fresh: svg('<path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/>'),
   agent: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
+  // サブエージェント：本体から枝分かれした先。裏のサブエージェントは、枝の先が点線（待たずに離れている）
+  sub: svg('<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v3a4 4 0 0 0 4 4h5.5"/>'),
+  subBg: svg('<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="3" stroke-dasharray="2 2"/><path d="M6 8.5v3a4 4 0 0 0 4 4h4.5" stroke-dasharray="2 2"/>'),
   gear: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>'),
   // 足す：十字
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
@@ -1048,6 +1100,8 @@ const ICON = {
   st: {
     idle: svg('<circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/>'),
     run: svg('<circle cx="12" cy="12" r="5" fill="currentColor"/>'),
+    // 本体は止まっていて、裏だけが動いている：輪
+    bg: svg('<circle cx="12" cy="12" r="5"/>'),
     wait: svg('<path d="M4 5h16v11H9l-5 4z"/>'),
     done: svg('<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>'),
     fail: svg('<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5v.01"/>'),
@@ -1067,13 +1121,52 @@ const ICON = {
 // 状態の印：アイコンだけ。名前はマウスを載せると出る
 // 本体は人を待っていても、裏でサブエージェントなどが動いていれば「実行中」の点に数を添える（人の番の「待ち」と分ける）
 // 保留：止まっていて、計画が外のものを待っている（待つ項目があり、やっている項目・人がやる項目・人に聞いていることがない。待ったあとの「これから」は残っていてよい）
+// サーバーの held と同じ決まり（リセットで外さないもの）
 const held = (x) => (x.status === "wait" || x.status === "done") && !x.asks && (x.plan ?? []).some((it) => it.status === "wait")
   && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done"));
+// 状態のアイコンは本体。本体が止まっていて裏だけが動いていれば輪（「待ち」にしない）。その横に、裏で動いているものを種類ごとに
 const statusOf = (x) => {
   const n = x.status !== "run" && x.status !== "stop" ? x.agents?.length ?? 0 : 0;
-  const st = n ? "run" : held(x) ? "hold" : x.status, label = n ? L.back(n, x.agents) : L.status[st];
-  return `<span class="status ${st}" role="img" title="${esc(label)}" aria-label="${esc(label)}">${ICON.st[st] ?? ""}${n ? `<span class="n">${n}</span>` : ""}</span>`;
+  const st = n ? "bg" : held(x) ? "hold" : x.status, label = n ? L.back(n, x.agents) : L.status[st];
+  return `<span class="status ${st === "bg" ? "run bg" : st}" role="img" title="${esc(label)}" aria-label="${esc(label)}">${ICON.st[st] ?? ""}</span>${kindsOf(x)}`;
 };
+// 裏で動いているもの：[{ name, key, kind, since }]（種類のない前の記録はサブエージェントとして読む）
+const KINDS = ["agent", "bgagent", "shell"];
+const kindIcon = (k) => (k === "shell" ? ICON.term : k === "bgagent" ? ICON.subBg : ICON.sub);
+const liveOf = (x) => (x.agents ?? []).map((name, i) => ({ name, key: x.agentKeys?.[i] ?? null, kind: x.agentKinds?.[i] ?? "agent", since: x.agentSince?.[i] ?? null }));
+const kindsOf = (x) => {
+  const live = liveOf(x);
+  if (!live.length) return "";
+  return `<span class="kinds">${KINDS.map((k) => {
+    const names = live.filter((a) => a.kind === k).map((a) => a.name);
+    const tip = L.kindTip(L.kind[k], names);
+    return names.length ? `<span class="kc ${k}" role="img" title="${esc(tip)}" aria-label="${esc(tip)}">${kindIcon(k)}${names.length > 1 ? `<span class="n">${names.length}</span>` : ""}</span>` : "";
+  }).join("")}</span>`;
+};
+const agoText = (t) => L.ago(Math.max(0, Math.floor((Date.now() - Date.parse(t)) / 60000)));
+const runFor = (t) => (t ? `<span class="t" data-at="${esc(t)}" title="${esc(L.agoTip(hm(Date.parse(t))))}">${esc(agoText(t))}</span>` : "");
+// 動いてからの時間は、描き直さずに字だけ進める（開いているものや選んでいるところを崩さないように）
+setInterval(() => { for (const e of document.querySelectorAll(".livelist .t[data-at]")) e.textContent = agoText(e.dataset.at); }, 30000);
+// やりとりのいちばん下：本体・サブエージェント・裏のものが動いているあいだ回る。何が動いているかを種類のアイコンで添える
+function spinOf(x) {
+  const live = liveOf(x), main = x.status === "run";
+  if (!main && !live.length) return "";
+  const names = [...(main ? [L.mainAgent] : []), ...live.map((a) => `${L.kind[a.kind]}：${a.name}`)];
+  const tip = L.spinTip(names);
+  return `<div class="spin" role="img" title="${esc(tip)}" aria-label="${esc(tip)}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/></svg>${main ? `<span class="k">${ICON.st.run}</span>` : ""}${kindsOf(x)}</div>`;
+}
+// 右のパネルの上：動いているもの。本体と、裏のものを一つずつ（種類のアイコン・名前・動いてからの時間・サブエージェントのいまの道具・止める）
+function liveList(x) {
+  const live = liveOf(x), main = x.status === "run";
+  if (!main && !live.length) return "";
+  const row = (cls, icon, kind, name, t, now, stop = "") => `<li class="${cls}"><span class="ki" role="img" title="${esc(kind)}" aria-label="${esc(kind)}">${icon}</span><div><div class="nm"><span>${esc(name)}</span>${runFor(t)}</div>${now ? `<div class="now">${esc(now)}</div>` : ""}</div>${stop}</li>`;
+  const mainNow = x.flow.findLast((f) => f.who === "tool" && !f.sub)?.text ?? "";
+  return `<section class="livelist" aria-label="${esc(L.liveHead)}"><ol>` +
+    (main ? row("main", ICON.st.run, L.mainAgent, L.mainAgent, x.runAt, mainNow) : "") +
+    live.map((a) => row(a.kind, kindIcon(a.kind), L.kind[a.kind], a.name, a.since, x.subLast?.[a.name] ?? "",
+      a.key ? iconBtn(`data-stop-task="${x.id}" data-key="${esc(a.key)}"`, ICON.stop, L.stopOne(a.name), "act") : "")).join("") +
+    `</ol></section>`;
+}
 const nameOf = (x) => `<span class="name${x.temp ? " temp" : ""}"${x.temp ? ` title="${esc(L.tempName)}"` : ""}>${esc(x.name)}</span>`;
 
 // ボタンは文字で作らない：アイコンだけ（説明はマウスを載せると出る）か、アイコンと短い名前のチップ
@@ -1172,11 +1265,12 @@ const ctxOf = (x) => {
 };
 let moving = null; // 送り先を選び直している発言（画面の中だけ）
 
-function actsOf(s) {
-  if (s.canceled) return `<span class="chip">${esc(L.canceled)}</span>`;
+// head：届け先の前に置くもの（伝言の送り手）
+function actsOf(s, head = "") {
+  if (s.canceled) return `<div class="acts">${head}<span class="chip">${esc(L.canceled)}</span></div>`;
   // 係が読んでいるあいだは付け替えさせない（係の答えとぶつかるため）
   const movable = s.session !== undefined || s.error || s.kask;
-  return `<div class="acts">${chipOf(s)}` +
+  return `<div class="acts">${head}${chipOf(s)}` +
     (movable ? `<button class="act icon" data-move="${s.id}" title="${esc(L.move)}" aria-label="${esc(L.move)}">${ICON.move}</button>` : "") +
     (cancelable(s) ? `<button class="act icon" data-cancel="${s.id}" title="${esc(L.cancel)}" aria-label="${esc(L.cancel)}">${ICON.cancel}</button>` : "") +
     `</div>` + (moving === s.id ? moveTo(s) : "");
@@ -1212,7 +1306,13 @@ function renderChat() {
       // 清書した文を出し、元の文は title に残す
       // 係が分けて届けた写しは、届け先ごとに元の発言の下に並べる（それぞれ付け替え・取り消しができる）
       const copies = state.said.filter((r) => r.of === s.id);
-      return `<div class="say${s.canceled && copies.every((r) => r.canceled) ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${[s, ...copies].map(actsOf).join("")}</div>`;
+      // セッションからの伝言：送り手 → 宛先のチップと本文
+      if (s.by != null) {
+        const by = ses(s.by);
+        const head = by ? chipBtn(`data-go="${by.id}"`, `<b>${esc(by.sym)}</b>`, by.name, L.relayFrom(by.sym, by.name), "small") + `<span class="to">${ICON.arrow}</span>` : "";
+        return `<div class="say relay${s.canceled ? " canceled" : ""}" title="${esc(L.relay)}"><p>${linkify(esc(s.text), LINK_RULES)}</p>${actsOf(s, head)}</div>`;
+      }
+      return `<div class="say${s.canceled && copies.every((r) => r.canceled) ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${[s, ...copies].map((r) => actsOf(r)).join("")}</div>`;
     }
     if (c.kakari != null) return kretOf(c);
     const x = ses(c.reply);
@@ -1422,7 +1522,9 @@ function planOf(x) {
 // カードの中身。動いているあいだは計画（やっているところ）を、止まっていれば答えを先に出す
 // 止まっているカードの計画は、人に関わるものだけを答えの下に：待っている項目と、人がやる次の一つ
 function bodyOf(x, all = false) {
-  const last = `<div class="last">${all ? excerptOf(x.last) : inline(headOf(x.last))}</div>`;
+  // 動いているあいだの一行がサブエージェントのものなら、印を付ける（本体の作業と見分ける）
+  const sub = x.status === "run" && x.lastSub ? `<span class="subk" role="img" title="${esc(L.subStep(x.lastSub))}" aria-label="${esc(L.subStep(x.lastSub))}">${ICON.sub}</span>` : "";
+  const last = `<div class="last">${sub}${all ? excerptOf(x.last) : inline(headOf(x.last))}</div>`;
   if (x.status === "run") return stepsOf(x, all) || last;
   const p = x.plan ?? [];
   // 押して済みにしたばかりの項目は、少しのあいだ線を引いて残す（済んだ感じと、次の一つが繰り上がるのが見えるように）
@@ -1453,7 +1555,7 @@ function cmdsOf(x) {
     if (!/^```/.test(lines[i])) continue;
     const lang = lines[i].slice(3).trim().split(/\s/)[0], buf = [];
     for (i++; i < lines.length && !/^```/.test(lines[i]); i++) buf.push(lines[i]);
-    if (SHELL.test(lang) && buf.join("").trim()) out.push(codeBlock(lang, buf.join("\n")));
+    if (SHELL.test(lang) && buf.join("").trim()) out.push(codeBlock(lang, buf.join("\n"), x.id));
   }
   return out.length ? `<div class="cmds">${out.slice(0, 3).join("")}</div>` : "";
 }
@@ -1489,10 +1591,11 @@ function renderPeek() {
   const el = $("#peek"), x = ses(peek);
   if (!x || x.hidden) { peek = null; return renderCards(); }
   seen.set(x.id, x.endedAt);
-  const main = $("main"), keep = atBottom(main), side = x.plan?.length && !layout.sideOff;
+  const lv = liveList(x), aside = !!(x.plan?.length || lv);
+  const main = $("main"), keep = atBottom(main), side = aside && !layout.sideOff;
   el.innerHTML = `
-    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${infoOf(x)}${x.plan?.length ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
-    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${planOf(x)}</aside>` : ""}</div>`;
+    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
+    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${lv}${planOf(x)}</aside>` : ""}</div>`;
   if (keep) main.scrollTop = main.scrollHeight;
 }
 
@@ -1947,7 +2050,7 @@ function renderHistory() {
     return `<div class="era"><div class="when">${esc(L.historyWhen(whenOf(h.at), xs.length))}${chipBtn(`data-era="${h.seq}"`, ICON.undo, L.eraBack, L.eraBackTitle)}</div>` +
       reviewOf(h.seq) +
       (first ? `<div class="first">${esc(first.fair ?? first.text)}</div>` : "") +
-      (xs.length ? `<div class="tags">${xs.map((x) => `<span class="tag" data-era-go="${h.seq}:${x.id}" title="${esc(headOf(x.last))}"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${statusOf(x)}</span>`).join("")}</div>` : "") +
+      (xs.length ? `<div class="tags">${xs.map((x) => `<span class="tag" data-era-go="${h.seq}:${x.id}" title="${esc(L.eraOne(headOf(x.last)))}"><span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span>${roomTag(x)}${statusOf(x)}</span>`).join("")}</div>` : "") +
       (h.chat.length ? `<details><summary>${esc(L.historyChat(h.chat.length))}</summary><div class="lines">${lines}</div></details>` : "") + `</div>`;
   };
   loadReview();
@@ -2145,13 +2248,14 @@ document.addEventListener("click", (e) => {
   // シェルを押したら、ターミナルの新しい窓で動かす。出力は流れてきたらその下に出す（run の知らせ）
   if (t("[data-run]")) {
     const cmd = t(".code").querySelector("code").textContent;
-    if (runs.get(cmd)?.busy) return;
-    runs.set(cmd, { busy: true });
+    // 係の答えの中の塊はどのセッションのものでもない
+    const session = t(".code").closest(".kret") ? null : Number(t(".code").closest("[data-go]")?.dataset.go ?? peek) || null, key = runKey(session, cmd);
+    if (runs.get(key)?.busy) return;
+    runs.set(key, { busy: true });
     render();
-    const session = Number(t(".code").closest("[data-go]")?.dataset.go ?? peek) || null;
     fetch("/api/run", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ cmd, session }) })
       .then((r) => r.json()).catch((e) => ({ ok: false, message: String(e) }))
-      .then((r) => { if (!r.ok) { runs.set(cmd, { code: -1, out: r.message ?? "" }); render(); } });
+      .then((r) => { if (!r.ok) { runs.set(key, { code: -1, out: r.message ?? "" }); render(); } });
     return;
   }
   // 質問：番号を押したら切り替え、選択肢を押したら選んでまだの次へ、送るでまとめて送る、× で下げる
@@ -2212,13 +2316,13 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("[data-close]")) open(null);
   if (t("[data-roomchip]")) { roomOpen = !roomOpen; return renderRoomPick(); }
   if (t("[data-room-pick]")) return void setRoom(t("[data-room-pick]").dataset.roomPick);
-  // 履歴の会話に戻る（セッションを押したら、戻ってそのセッションを開く）
+  // 履歴の会話に戻る（区切りの「戻る」はまるごと。セッションを押したら、その一枚だけをいまのボードに戻して開く）
   if (t("[data-era]")) { hist = false; return void post("/api/restore", { era: Number(t("[data-era]").dataset.era) }).then(() => open(null)); }
   if (t("[data-era-go]")) {
     const [era, id] = t("[data-era-go]").dataset.eraGo.split(":").map(Number);
     hist = false;
     opening = id;
-    return void post("/api/restore", { era }).then(openBack);
+    return void post("/api/restore", { era, session: id }).then(openBack);
   }
   if (t("[data-history]") || t("[data-history-close]")) { hist = !hist && !t("[data-history-close]"); peek = null; if (hist) reviewAt = 0; return render(); }
   if (e.target.closest("[data-side]")) { layout.sideOff = !layout.sideOff; saveLayout(); return renderPeek(); }
@@ -2317,7 +2421,7 @@ function connect() {
   // ターミナルで動いているシェルの出力と、終わったときの結果
   es.addEventListener("run", (e) => {
     const r = JSON.parse(e.data);
-    runs.set(r.cmd, r);
+    runs.set(runKey(r.session, r.cmd), r);
     render();
   });
   es.addEventListener("state", (e) => {

@@ -28,7 +28,8 @@ function board(records, state, { era, sessions, says, to }) {
   for (const r of records) {
     const t = Date.parse(r.at);
     if (t > to) break;
-    if (r.kind === "say" && sayIds.has(r.seq)) { sayAt.push(t); stats.says++; continue; }
+    // セッションからの伝言（relay）は、人の発言に数えない
+    if (r.kind === "say" && sayIds.has(r.seq)) { if (r.by == null) { sayAt.push(t); stats.says++; } continue; }
     if (!ids.has(r.session)) continue;
     const x = per.get(r.session);
     switch (r.kind) {

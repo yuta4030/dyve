@@ -18,7 +18,7 @@ test("MCP：始まりのあいさつと道具の一覧に答え、通知には�
   assert.deepEqual(init.result.capabilities, { tools: {} });
   assert.equal(answer(log, 1, { jsonrpc: "2.0", method: "notifications/initialized" }), null);
   const list = answer(log, 1, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "plan", "done", "name"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "plan", "done", "name", "relay"]);
   assert.equal(answer(log, 1, { jsonrpc: "2.0", id: 3, method: "server/discover" }).error.code, -32601);
   assert.ok(TOOLS.every((t) => t.inputSchema.type === "object"));
 });
@@ -39,6 +39,35 @@ test("ask：質問を記録に置き、前の質問は置き換わる。読め�
   assert.equal(x.asks, null);
   assert.equal(x.plan[0].ask, undefined);
   assert.equal(call(log, "ask", { questions: [] }, 9).error.code, -32602);
+});
+
+test("ask：長すぎる題は黙って切らずに断り、短くして呼び直すよう返す", () => {
+  const log = setup();
+  const r = call(log, "ask", { questions: [{ title: "直した変更を検証の環境に流してよいかどうかを決めてほしい", options: [{ label: "流す" }, { label: "待つ" }] }] });
+  assert.equal(r.result.isError, true);
+  assert.match(r.result.content[0].text, /why/);
+  assert.equal(log.state.sessions[0].asks ?? null, null);
+});
+
+test("relay：ほかのセッションに伝言を届ける。宛先・自分・空・受け取ったターンでの返しは断る", () => {
+  const log = setup();
+  log.add("open", { session: 2, name: "調べもの" });
+  const sent = [];
+  const relay = (args, session = 1) => answer(log, session, { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "relay", arguments: args } }, (to, say) => sent.push([to, say]));
+  assert.equal(relay({ to: "Z", text: "x" }).result.isError, true);
+  assert.equal(relay({ to: "A", text: "x" }).result.isError, true);
+  assert.equal(relay({ to: "B", text: " " }).result.isError, true);
+  const r = relay({ to: "ｂ", text: "前日に起きたので、この件は要らない" });
+  assert.match(r.result.content[0].text, /B「調べもの」に伝えた/);
+  const s = log.state.said.at(-1);
+  assert.deepEqual([s.session, s.by, s.text], [2, 1, "前日に起きたので、この件は要らない"]);
+  assert.deepEqual(sent, [[2, s.id]]);
+  // B がその伝言を受け取ったターンでは、A に返せない
+  log.add("turn", { session: 2, says: [s.id] });
+  assert.equal(log.state.sessions[1].flow.at(-1).by, 1);
+  assert.equal(relay({ to: "A", text: "わかった" }, 2).result.isError, true);
+  // 送る口がないときは断る
+  assert.equal(answer(log, 1, { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "relay", arguments: { to: "B", text: "x" } } }).result.isError, true);
 });
 
 test("name：セッションの名前を付ける（仮の名前でなくなる）。空なら断る。質問はだれが下げたか残す", () => {
