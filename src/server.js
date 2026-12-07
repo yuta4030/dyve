@@ -208,7 +208,8 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         return json(200, { ok: true, record: log.add("set", { key: b.key, value: b.value }) });
       }
       // リセットと、それを戻す。どちらも記録に一件足すだけで、何も消さない
-      if (route === "POST /api/reset") return json(200, { ok: true, record: log.add("reset") });
+      // sessions があれば、外すのは人が選んだカードだけ
+      if (route === "POST /api/reset") return json(200, { ok: true, record: log.add("reset", await readJson(req)) });
       if (route === "POST /api/restore") {
         const b = await readJson(req);
         const h = log.state.history.find((e) => e.seq === b.era);

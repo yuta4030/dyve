@@ -57,7 +57,15 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #roompick input { font: 12px ui-monospace, Menlo, monospace; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
 #roompick .rooms { display: flex; flex-wrap: wrap; gap: 6px; }
 #top [data-history], #top [data-reset], #top [data-undo] { display: inline-flex; }
-#top [data-undo][hidden] { display: none; }
+#top [data-undo][hidden], #top [data-reset-quit][hidden] { display: none; }
+#top [data-reset-quit] { display: inline-flex; }
+#top [data-reset][aria-pressed="true"] { color: var(--run); }
+/* 外すカードを選んでいるあいだ：外すものは薄く破線にして消しゴムを載せ、押すと残す・外すが入れ替わる */
+#cards.picking .card, #cards.picking .shelf .tag { cursor: cell; }
+#cards.picking .card.fixed, #cards.picking .shelf .tag.fixed { cursor: not-allowed; }
+.card.clear, .shelf .tag.clear { opacity: .35; border-style: dashed; }
+.card.clear:hover, .shelf .tag.clear:hover { opacity: .6; }
+.card .gone, .shelf .tag .gone { display: inline-flex; color: var(--run); }
 #top [data-history][aria-pressed="true"] { color: var(--ink); }
 .room { font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
 #history { display: flex; flex-direction: column; gap: 12px; max-width: 860px; margin: 0 auto; width: 100%; }
@@ -516,7 +524,7 @@ main.dim > * { filter: blur(1.5px); opacity: .35; pointer-events: none; }
 </head>
 <body>
 <section id="chat">
-  <div id="top"><span class="brand">dyve</span><span id="quota" hidden></span><span id="mcp" hidden></span><button data-gear aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button><button data-undo hidden></button><button data-history aria-pressed="false" hidden></button><button data-reset></button></div>
+  <div id="top"><span class="brand">dyve</span><span id="quota" hidden></span><span id="mcp" hidden></span><button data-gear aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button><button data-undo hidden></button><button data-history aria-pressed="false" hidden></button><button data-reset-quit hidden></button><button data-reset aria-pressed="false"></button></div>
   <div id="flow"></div>
   <div id="input"><div id="roompick" hidden></div><div id="attach" hidden></div><div class="under"><button class="pill" data-roomchip aria-expanded="false"></button><span id="mode" hidden></span></div><div class="row"><textarea rows="1"></textarea><button id="mic" aria-pressed="false" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div><div id="note"></div></div><div class="split" data-split="chat"></div>
 </section>
@@ -747,7 +755,9 @@ const L = {
   rvGap: (x, a, b) => `${x}　畳んでいた ${a}–${b}`,
   rvKey: "セッションごとの、10 分の出来事（道具を使った・答えを書いた）の数：3 未満・8 未満・15 未満・25 未満・25 以上",
   reset: "リセット",
-  resetTitle: "チャットを空にし、動いていないセッションを一覧から外す（記録は消えない）",
+  resetTitle: "リセット：外すカードを選ぶ（押すと残す・外すが入れ替わる。もう一度押すと外す）",
+  resetGo: "選んだカードを外し、チャットを空にする（記録は消えない）",
+  resetQuit: "リセットをやめる",
   undo: "元に戻す",
   undoTitle: "直前のリセットを元に戻す（次に話すまで）",
   tools: (n) => `道具を ${n} 回`,
@@ -1124,6 +1134,24 @@ const ICON = {
 // サーバーの held と同じ決まり（リセットで外さないもの）
 const held = (x) => (x.status === "wait" || x.status === "done") && !x.asks && (x.plan ?? []).some((it) => it.status === "wait")
   && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done"));
+// リセットで外すカードを選んでいるあいだは、外すものの番号（選んでいないときは null）。
+// 初めは、いつもの決まりで外れるもの（止まっていて、保留でも、まだ始まっていないものでもない）を選んでおく
+let picking = null;
+const pickable = (x) => x.status !== "run" && !x.agents?.length;
+const pickFirst = () => new Set(state.sessions.filter((x) => !x.hidden && pickable(x) && x.status !== "idle" && !held(x)).map((x) => x.id));
+const pickOf = (x) => (picking == null ? "" : picking.has(x.id) ? " clear" : pickable(x) ? "" : " fixed");
+const goneOf = (x) => (picking?.has(x.id) ? `<span class="gone" role="img" title="${esc(L.resetGo)}" aria-label="${esc(L.resetGo)}">${ICON.reset}</span>` : "");
+function pickToggle(id) {
+  const x = ses(id);
+  if (!x || !pickable(x)) return;
+  picking.has(id) ? picking.delete(id) : picking.add(id);
+  renderCards();
+}
+function pickEnd() {
+  picking = null;
+  renderTop();
+  renderCards();
+}
 // 状態のアイコンは本体。本体が止まっていて裏だけが動いていれば輪（「待ち」にしない）。その横に、裏で動いているものを種類ごとに
 const statusOf = (x) => {
   const n = x.status !== "run" && x.status !== "stop" ? x.agents?.length ?? 0 : 0;
@@ -1377,21 +1405,22 @@ function renderCards() {
     ? stopBtn(x)
     : `<button class="act icon" data-fold="${x.id}" title="${esc(L.fold)}" aria-label="${esc(L.fold)}">${ICON.fold}</button>`;
   el.classList.toggle("big", bigCard());
+  el.classList.toggle("picking", picking != null);
   // 描き直してもスクロールした位置は保つ
   // 計画は、人が動かしたときだけ保つ（dyve が送った位置のままなら、やっているところへ送り直す）
   const scrolled = new Map([...el.querySelectorAll(".card[data-go] > .last, .card[data-go] > .steps.all")].filter((e) => e.scrollTop && String(e.scrollTop) !== e.dataset.auto)
     .map((e) => [`${e.parentElement.dataset.go}${e.className}`, e.scrollTop]));
   el.innerHTML = live.length
     ? open.map((x) => `
-    <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${asking(x) ? " asking" : ""}${asking(x) && wide > 1 ? " pair" : ""}${answering === x.id ? " answering" : ""}${vimOn() && sel === x.id ? " sel" : ""}${x.room && manyRooms() ? " roomed" : ""}" data-go="${x.id}" style="${x.room && manyRooms() ? `--rh:${roomHue(x.room)};` : ""}${asking(x) && wide > 1 ? `grid-column: span ${wide}` : ""}">
-      <div class="head">${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${roomTag(x)}${lowBtn(x)}${btn(x)}</div>
+    <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${asking(x) ? " asking" : ""}${asking(x) && wide > 1 ? " pair" : ""}${answering === x.id ? " answering" : ""}${vimOn() && sel === x.id ? " sel" : ""}${x.room && manyRooms() ? " roomed" : ""}${pickOf(x)}" data-go="${x.id}" style="${x.room && manyRooms() ? `--rh:${roomHue(x.room)};` : ""}${asking(x) && wide > 1 ? `grid-column: span ${wide}` : ""}">
+      <div class="head">${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${goneOf(x)}${roomTag(x)}${lowBtn(x)}${btn(x)}</div>
       ${cmdsOf(x)}
       ${bodyOf(x, bigCard() || (asking(x) && wide > 1))}
       ${asking(x) ? asksOf(x, answering === x.id) : ""}
       <div class="split" data-split="card" title="${esc(L.split)}"></div>
     </div>`).join("") +
       // 畳んだものは、一覧の下に小さな札で並べる
-      (folded.length ? `<div class="shelf">${folded.map((x) => `<span class="tag${marked(x) ? " mark" : ""}" data-go="${x.id}" title="${esc(headOf(x.last))}">${statusOf(x)}<span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span><button class="act icon" data-unfold="${x.id}" title="${esc(L.unfold)}" aria-label="${esc(L.unfold)}">${ICON.unfold}</button></span>`).join("")}</div>` : "")
+      (folded.length ? `<div class="shelf">${folded.map((x) => `<span class="tag${marked(x) ? " mark" : ""}${pickOf(x)}" data-go="${x.id}" title="${esc(headOf(x.last))}">${goneOf(x)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span><button class="act icon" data-unfold="${x.id}" title="${esc(L.unfold)}" aria-label="${esc(L.unfold)}">${ICON.unfold}</button></span>`).join("")}</div>` : "")
     : `<div class="empty">${esc(L.emptyCards)}</div>`;
   for (const e of el.querySelectorAll(".card[data-go] > .last, .card[data-go] > .steps.all")) {
     const top = scrolled.get(`${e.parentElement.dataset.go}${e.className}`);
@@ -1910,7 +1939,7 @@ function screenKey(e) {
     if (c && (c.offsetTop < main.scrollTop || c.offsetTop + c.offsetHeight > main.scrollTop + main.clientHeight)) main.scrollTop = c.offsetTop - 14;
     return true;
   }
-  if ((k === "Enter" || k === "o") && ids.includes(sel)) { open(sel); return true; }
+  if ((k === "Enter" || k === "o") && ids.includes(sel)) { picking != null ? pickToggle(sel) : open(sel); return true; }
   // 選んでいるカードに質問が出ていれば、v でその場で答えるモードに入る
   if (k === "v" && ids.includes(sel) && ses(sel)?.asks) { answering = sel; renderCards(); renderMode(); return true; }
   return false;
@@ -2130,11 +2159,21 @@ $("#history").addEventListener("mouseover", (e) => {
   for (const el of tl.querySelectorAll("[data-rx]")) el.classList.toggle("on", el.dataset.rx === t.dataset.rx);
 });
 
+// 上の帯：元に戻す、リセット（選んでいるあいだは押すと外す。やめるボタンが出る）
+function renderTop() {
+  $("[data-undo]").hidden = !state.undo || picking != null;
+  $("[data-reset-quit]").hidden = picking == null;
+  const r = $("[data-reset]"), label = picking == null ? L.resetTitle : L.resetGo;
+  r.setAttribute("aria-pressed", String(picking != null));
+  r.title = label;
+  r.setAttribute("aria-label", label);
+}
+
 function render() {
   renderSettings();
   renderQuota();
   renderMcp();
-  $("[data-undo]").hidden = !state.undo;
+  renderTop();
   renderRoom();
   renderChat();
   // 覗いていたセッションが一覧から外れていたら、一覧に戻る（renderPeek が peek を空にする）
@@ -2312,6 +2351,7 @@ document.addEventListener("click", (e) => {
     return renderChat();
   }
   const go = e.target.closest("[data-go]");
+  if (go && picking != null && !hist) return pickToggle(Number(go.dataset.go));
   if (go) return open(Number(go.dataset.go));
   if (e.target.closest("[data-close]")) open(null);
   if (t("[data-roomchip]")) { roomOpen = !roomOpen; return renderRoomPick(); }
@@ -2329,8 +2369,14 @@ document.addEventListener("click", (e) => {
   // 帯の札：種類のチップを押すと、その種類を帯の下に並べる（もう一度押すと閉じる）。まとめる・並べるはブラウザに覚える
   if (e.target.closest("[data-info-group]")) { const k = e.target.closest("[data-info-group]").dataset.infoGroup; infoOpen = infoOpen === k ? null : k; return renderPeek(); }
   if (e.target.closest("[data-info-all]")) { layout.infoAll = !layout.infoAll; saveLayout(); return renderPeek(); }
-  // リセットは確かめずに走らせる（記録は消えず、次に話すまでは「元に戻す」で戻せる）
-  if (e.target.closest("[data-reset]")) post("/api/reset").then(() => open(null));
+  // リセット：一度目で外すカードを選び始め、二度目で外す（記録は消えず、次に話すまでは「元に戻す」で戻せる）
+  if (e.target.closest("[data-reset-quit]")) return pickEnd();
+  if (e.target.closest("[data-reset]")) {
+    if (picking == null) { picking = pickFirst(); hist = false; peek = null; return render(); }
+    const sessions = [...picking];
+    picking = null;
+    return void post("/api/reset", { sessions }).then(() => open(null));
+  }
   if (t("[data-gear]")) return gear ? closePrefs() : openPrefs();
   if (t("[data-set]")) {
     const b = t("[data-set]"), raw = b.dataset.value;
@@ -2353,6 +2399,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && gear && !e.isComposing) { e.preventDefault(); return closePrefs(); }
   // 振り返り（履歴）も Esc で元の画面に戻る（覗いているときは覗くほうを先に閉じる）
   if (e.key === "Escape" && hist && peek == null && !e.isComposing) { e.preventDefault(); hist = false; return render(); }
+  // 外すカードを選んでいるときは、Esc でやめる
+  if (e.key === "Escape" && picking != null && !e.isComposing) { e.preventDefault(); return pickEnd(); }
   if (screenKey(e)) { e.preventDefault(); return; }
   if (e.key === "Escape" && roomOpen) { roomOpen = false; return renderRoomPick(); }
   if (e.key === "Escape" && infoOpen != null && peek != null) { infoOpen = null; return renderPeek(); }
@@ -2552,6 +2600,9 @@ $("[data-gear]").setAttribute("aria-label", L.gear);
 $("[data-reset]").title = L.resetTitle;
 $("[data-reset]").setAttribute("aria-label", L.reset);
 $("[data-reset]").innerHTML = ICON.reset;
+$("[data-reset-quit]").title = L.resetQuit;
+$("[data-reset-quit]").setAttribute("aria-label", L.resetQuit);
+$("[data-reset-quit]").innerHTML = ICON.close;
 $("[data-undo]").title = L.undoTitle;
 $("[data-undo]").setAttribute("aria-label", L.undo);
 $("[data-undo]").innerHTML = ICON.undo;
