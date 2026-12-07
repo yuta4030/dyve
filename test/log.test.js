@@ -66,6 +66,25 @@ test("リセット：チャットを空にし、動いていないセッショ�
   assert.deepEqual(s.sessions.map((x) => x.sym), ["A", "B", "A"]);
 });
 
+test("リセットで外すものを人が選べる：選んだものだけ外す。動いているもの・裏で動いているものは選んでも残す", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "済んだ" });
+  log.add("end", { session: 1, result: "答え" });
+  log.add("open", { session: 2, name: "まだ要る" });
+  log.add("end", { session: 2, result: "答え" });
+  log.add("open", { session: 3, name: "動いている" });
+  log.add("turn", { session: 3, says: [] });
+  log.add("open", { session: 4, name: "まだ始まっていない" });
+  log.add("reset", { sessions: [1, 3, 4] });
+  assert.deepEqual(log.state.sessions.map((x) => !!x.hidden), [true, false, false, true]);
+  assert.deepEqual(log.state.history[0].sessions, [1, 4]);
+  log.add("undo");
+  assert.deepEqual(log.state.sessions.map((x) => !!x.hidden), [false, false, false, false]);
+  // 何も選ばなければ、チャットを空にするだけ
+  log.add("reset", { sessions: [] });
+  assert.deepEqual(log.state.sessions.map((x) => !!x.hidden), [false, false, false, false]);
+});
+
 test("リセットは、次に話すまで戻せる。そのあいだに帰った結果も残る", () => {
   const log = new Log();
   log.add("open", { session: 1, name: "a" });

@@ -54,7 +54,8 @@
 //   call  { name }                         人が、係の呼び名を変えた（画面の言葉・係への指示・声の呼びかけに使う。前の名前「係」でも呼べる）
 //   k2    { session, act, rules, decision, proposal } セッションが k2down に記録した（act は apply・reject・propose。セッションが打ったコマンドから dyve が拾う）
 //                                          rules はルールの ID、proposal は出した提案の ID（propose のとき）。振り返りで、どのルールがどれだけ使われたかを見るため
-//   reset {}                               画面をまっさらにする（チャットを空にし、動いていないセッションを一覧から外す。保留・裏で動いているものは残す）。外したものは履歴に残る
+//   reset { sessions }                     画面をまっさらにする（チャットを空にし、動いていないセッションを一覧から外す。保留・裏で動いているものは残す）。外したものは履歴に残る。
+//                                          sessions があれば、外すのは人が選んだそれだけ（動いているもの・裏で動いているものは選んでも外さない）
 //   restore { era, session }               履歴の区切り（era はそのリセットの seq）に戻る。いまの画面は履歴へ入る。
 //                                          session があれば、そのセッション一枚だけをいまのボードに戻す（いまの画面とチャットはそのまま）
 //   undo  {}                               直前のリセットを戻す（リセットのあと、まだ何も話していないときだけ）
@@ -215,7 +216,7 @@ export const KINDS = {
   done: (b) => ({ session: need(b.session, "セッション") }),
   // 人が、計画の「人がやる」項目を済みにした（done が false なら戻した）
   check: (b) => ({ session: need(b.session, "セッション"), index: need(Number.isInteger(b.index) && b.index >= 0 ? b.index : null, "項目"), text: String(b.text ?? ""), done: !!b.done }),
-  reset: () => ({}),
+  reset: (b) => (Array.isArray(b.sessions) ? { sessions: b.sessions.filter(Number.isInteger) } : {}),
   restore: (b) => ({ era: need(b.era, "区切り"), ...(Number.isInteger(b.session) ? { session: b.session } : {}) }),
   undo: () => ({}),
   // 直送した発言を、裏で係にも読ませた答え。状態には使わず、記録に残すだけ（直送と係の判断を比べるため）
@@ -244,9 +245,11 @@ export const rewindable = (x, say) => {
 
 // いまの画面を履歴へ入れる：チャットを空にし、止まっているセッションを一覧から外す
 // （動いているもの・まだ始まっていないもの・保留のもの・裏で何かが動いているものは、続いている仕事なので残す）
+// 人が外すものを選んだとき（r.sessions）は、それだけを外す。動いているもの・裏で動いているものは選ばれても残す
 // 返すもの：外したセッションの番号
+const shelvable = (x) => x.status !== "run" && !x.agents?.length;
 function shelve(state, r) {
-  const hide = shown(state).filter((x) => x.status !== "run" && x.status !== "idle" && !held(x) && !x.agents?.length);
+  const hide = shown(state).filter((x) => shelvable(x) && (r.sessions ? r.sessions.includes(x.id) : x.status !== "idle" && !held(x)));
   if (state.chat.length || hide.length) state.history.push({ at: r.at, seq: r.seq, since: state.since, chat: state.chat, sessions: hide.map((x) => x.id) });
   for (const x of hide) x.hidden = true;
   state.chat = [];
