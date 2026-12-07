@@ -112,6 +112,8 @@ function whereOf(state, q, me) {
   const d = destOf(state, q);
   return d ? `→ ${d}` : "届けていない";
 }
+// 発言の文。セッションからの伝言（relay）には送り手を添える
+const sayText = (state, q) => (q.by != null ? `（${state.sessions.find((x) => x.id === q.by)?.sym ?? "?"} からの伝言）` : "") + q.text;
 // 係の問いと人の答え（その発言の下に出す）
 const answerLine = (q, me) => (q.answer ? `  （${me}の問い「${q.answer.title}」への人の答え：${q.answer.answer || "おまかせ"}）` : q.kask ? `  （${me}の問い「${q.kask.title}」に人の答えを待っている）` : null);
 
@@ -165,7 +167,7 @@ export function routePrompt(state, batch) {
     ...(many ? ["場所（一つめが既定）：", ...all.map((p) => `- ${baseOf(p)}：${p}`), ""] : []),
     "いまのセッション：",
     ...(live.length ? live.flatMap((x) => [line(x), ...extra(x)]) : ["（なし）"]),
-    ...(before.length ? ["", "直前の発言：", ...before.flatMap((p) => [`- ${p.id}（${whereOf(state, p, me)}）：${clip(oneLine(p.text), 120)}`, ...[answerLine(p, me)].filter(Boolean)])] : []),
+    ...(before.length ? ["", "直前の発言：", ...before.flatMap((p) => [`- ${p.id}（${whereOf(state, p, me)}）：${clip(oneLine(sayText(state, p)), 120)}`, ...[answerLine(p, me)].filter(Boolean)])] : []),
     "",
     `清書：${state.settings?.fair ? "する" : "しない"}`,
     "",
@@ -198,7 +200,7 @@ export function boardPrompt(state, p, now = Date.now()) {
     "いまのセッション：",
     ...(live.length ? live.flatMap(card) : ["（なし）"]),
     ...(recent.length ? ["", "近ごろの人の発言：", ...recent.flatMap((q) => [
-      `- ${ago(q.at)}（${whereOf(state, q, me)}）：${clip(oneLine(q.text), 120)}`,
+      `- ${ago(q.at)}（${whereOf(state, q, me)}）：${clip(oneLine(sayText(state, q)), 120)}`,
       ...[answerLine(q, me)].filter(Boolean),
       ...(q.reply ? [`  ${me}の答え：${clip(oneLine(q.reply), 200)}`] : []),
     ])] : []),

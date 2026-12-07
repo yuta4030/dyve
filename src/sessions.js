@@ -172,6 +172,11 @@ export function toolLine(name, input = {}) {
 // 発言の文（清書したものがあれば）。「それ」が指すものがあれば元の文のまま添え、分けて届けたなら受け持つところを添える
 export function withPointed(state, q) {
   if (!q) return "";
+  // ほかのセッションからの伝言（relay）。人の発言ではないと添える
+  if (q.by != null) {
+    const by = state.sessions.find((x) => x.id === q.by);
+    return `［dyve：次は人ではなく、${by ? `${by.sym}「${by.name}」` : "ほかのセッション"}からの伝言（dyve の relay）。あなたの仕事に効くところを取り込む。${by?.sym ?? "送り手"}には relay で返さない（答えは人が見る）］\n${q.text}`;
+  }
   // 清書したものは頼みとして渡し、元の文も削らずに添える（貼り付けた材料が清書で落ちても、届くように）
   const text = q.fair && q.fair !== q.text ? `${q.fair}\n\n［dyve：上は${state.call ?? "係"}が清書した文。人が言った・貼った元の文はそのまま次に写す］\n${q.text}` : q.text;
   const refs = (q.ref ?? []).map((id) => state.said.find((r) => r.id === id)).filter((r) => r && !r.canceled);
@@ -290,11 +295,14 @@ export class Sessions {
     const x = this.log.state.sessions.find((y) => y.id === session);
     // live：裏で動いているもの（サブエージェント・裏のシェルなど）。鍵は道具の呼び出しの ID か、タスクの ID
     // used・window：いまのコンテキストの大きさと窓（トークン）。stopping：interrupt を頼んで、ターンの終わりを待っている
-    const p = { busy: false, says: [], sent: [], stopped: false, stopping: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map(), ctrl: new Map(), used: null, window: x.ctx?.window ?? null, resumed: !!x.claude, cum: null };
+    const p = { busy: false, says: [], sent: [], stopped: false, stopping: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map(), kind: new Map(), since: new Map(), ctrl: new Map(), used: null, window: x.ctx?.window ?? null, resumed: !!x.claude, cum: null };
+    // 種類：agent（サブエージェント）・bgagent（裏のサブエージェント）・shell（裏のコマンドなど）
     const sync = () => {
-      const now = [...p.live.values()], keys = [...p.live.keys()].map((k) => (this.taskOf(p, k) ? k : null));
-      const y = this.log.state.sessions.find((z) => z.id === session), was = y?.agents ?? [], wasKeys = y?.agentKeys ?? [];
-      if (now.length !== was.length || now.some((n, i) => n !== was[i] || keys[i] !== (wasKeys[i] ?? null))) this.log.add("agents", { session, live: now, keys });
+      const all = [...p.live.keys()];
+      const now = [...p.live.values()], keys = all.map((k) => (this.taskOf(p, k) ? k : null));
+      const kinds = all.map((k) => p.kind.get(k) ?? "shell"), since = all.map((k) => p.since.get(k) ?? null);
+      const y = this.log.state.sessions.find((z) => z.id === session), was = y?.agents ?? [], wasKeys = y?.agentKeys ?? [], wasKinds = y?.agentKinds ?? [];
+      if (now.length !== was.length || now.some((n, i) => n !== was[i] || keys[i] !== (wasKeys[i] ?? null) || kinds[i] !== wasKinds[i])) this.log.add("agents", { session, live: now, keys, kinds, since });
       // 裏のものが終わって、答えてもいなければ、しばらく待って閉じる
       if (!now.length && !p.busy && !p.quiet && this.procs.get(session) === p) this.rest(session, p);
     };
@@ -336,6 +344,9 @@ export class Sessions {
         const key = ev.tool_use_id && p.live.has(ev.tool_use_id) ? ev.tool_use_id : ev.task_id;
         p.tasks.set(ev.task_id, key);
         if (ev.tool_use_id && key === ev.tool_use_id) p.bg.add(key);
+        // サブエージェントの呼び出しが裏に回ったものは裏のサブエージェント、ほかは裏のコマンドなど
+        p.kind.set(key, p.agents?.has(key) || ev.task_type === "local_agent" ? "bgagent" : "shell");
+        if (!p.since.has(key)) p.since.set(key, new Date().toISOString());
         if (!p.live.has(key)) p.live.set(key, clip(oneLine(ev.description || "裏の作業"), 30));
         sync();
       }
@@ -380,6 +391,8 @@ export class Sessions {
               const name = clip(oneLine(c.input?.description || c.input?.subagent_type || "サブエージェント"), 30);
               (p.agents ??= new Map()).set(c.id, name);
               p.live.set(c.id, name);
+              p.kind.set(c.id, c.input?.run_in_background ? "bgagent" : "agent");
+              p.since.set(c.id, new Date().toISOString());
               if (c.input?.run_in_background) p.bg.add(c.id);
               sync();
             }

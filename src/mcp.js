@@ -4,9 +4,15 @@
 //   done：頼まれたことを終えたと言う。ターンが終わるとカードが「終了」になる（畳まない。人が話しかければまた動く）。
 //         答えを書く前に呼ぶ（道具のあとには何か書かないとターンが終わらないので、答えのあとに呼ぶと答えを書き直してしまう）
 //   name：セッションの名前を付ける。一覧のカードに出る
+//   relay：ほかのセッションに伝える。宛先には発言と同じ道で「〜からの伝言」として届く（チャットにも出て、人が取り消し・付け替えできる）
 // 係には /mcp/<鍵>/kakari を渡す（session：セッションのやり取りを読む。ask：届け先を人に聞く）
 // 鍵は起動ごとに作る（ほかのプロセスから書かれないように）
 
+import { shown } from "./state.js";
+
+// ask の題の長さ（画面で切れずに読める）・伝言の長さ
+const TITLE_MAX = 24;
+const RELAY_MAX = 4000;
 const clip = (s, n) => { s = String(s ?? "").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 
 export const TOOLS = [
@@ -29,7 +35,7 @@ export const TOOLS = [
           items: {
             type: "object",
             properties: {
-              title: { type: "string", description: "短い見出し（10 字くらい）" },
+              title: { type: "string", description: `短い見出し（10 字くらい、${TITLE_MAX} 字まで。文にしない。説明は why に）` },
               why: { type: "string", description: "なぜ聞くのか。決めるのに要る背景" },
               options: {
                 type: "array",
@@ -102,7 +108,21 @@ export const TOOLS = [
     ].join(""),
     inputSchema: { type: "object", properties: { name: { type: "string", description: "短い名前（10 字くらい）" } }, required: ["name"] },
   },
+  {
+    name: "relay",
+    description: [
+      "ほかのセッションに伝える。宛先には、人の発言と同じように次のターンで届く（答えている途中なら差し込まれる）。人の画面のチャットにも、あなた → 宛先と本文が出る。",
+      "使うのは、人に「B に伝えて」と頼まれたときと、調べてわかったことが宛先のセッションの仕事（計画・やっている項目）に直に効くとき。宛先の記号は、ターンの頭の［dyve：…］のほかのセッションの一覧から選ぶ。",
+      "宛先がそれだけ読んで動けるように、わかったことと根拠を書く。返事は求めない（宛先の答えは人が見る）。伝言を受け取ったターンで、送り手に relay で返さない。",
+    ].join(""),
+    inputSchema: {
+      type: "object",
+      properties: { to: { type: "string", description: "宛先のセッションの記号（B など）" }, text: { type: "string", description: "伝えること" } },
+      required: ["to", "text"],
+    },
+  },
 ];
+
 
 // 受け取ったものを、記録に置ける形に整える（長すぎるものは切る）
 export function questionsOf(args) {
@@ -155,7 +175,8 @@ function rpc(m, tools, call) {
 }
 
 // セッションの道具の口に答える。返すのは送り返すもの（通知なら null）
-export function answer(log, session, m) {
+// send(to, say)：伝言（relay）を宛先のセッションに渡す
+export function answer(log, session, m, send = null) {
   return rpc(m, TOOLS, (name, args, ok, fail) => {
     if (!log.state.sessions.some((x) => x.id === session)) return fail(-32602, "そのセッションはない");
     if (name === "ask") {
@@ -164,6 +185,9 @@ export function answer(log, session, m) {
         log.add("asks", { session, questions: [], by: "session" });
         return ok({ content: [{ type: "text", text: "人の画面の質問を下げた" }] });
       }
+      // 長すぎる題は黙って切らずに返す（画面で切れて、人に読めない）
+      const long = args.questions.map((q) => String(q?.title ?? "").trim()).filter((t) => t.length > TITLE_MAX);
+      if (long.length) return ok({ content: [{ type: "text", text: `題が長すぎる（${long.map((t) => `「${clip(t, 30)}」`).join("")}）。人の画面には何も出していない。title は ${TITLE_MAX} 字までの短い見出し（名詞で、10 字くらい）にし、説明は why に書いて呼び直して` }], isError: true });
       // 問いごとの ID（記録の番号と並び。決断ルールの記録で、聞いたことと答えを結ぶ）
       const questions = questionsOf(args).map((q, i) => ({ ...q, id: `dyve-${log.state.seq + 1}-${i + 1}` }));
       if (!questions.length) return ok({ content: [{ type: "text", text: "質問が読めなかった。title と、2 つ以上の options（label）を書いて呼び直して" }], isError: true });
@@ -198,6 +222,24 @@ export function answer(log, session, m) {
       if (!n) return ok({ content: [{ type: "text", text: "名前が空。name に短い名前を書いて呼び直して" }], isError: true });
       log.add("name", { session, name: n });
       return ok({ content: [{ type: "text", text: `名前を「${n}」にした` }] });
+    }
+    if (name === "relay") {
+      const state = log.state;
+      const me = state.sessions.find((x) => x.id === session);
+      const sym = String(args.to ?? "").normalize("NFKC").trim().toUpperCase();
+      const to = shown(state).find((x) => x.sym === sym);
+      const text = String(args.text ?? "").trim();
+      if (!to) return ok({ content: [{ type: "text", text: `その記号のセッションは一覧にない：${args.to}。ターンの頭の［dyve：…］の一覧から選んで` }], isError: true });
+      if (to.id === session) return ok({ content: [{ type: "text", text: "宛先が自分になっている" }], isError: true });
+      if (!text) return ok({ content: [{ type: "text", text: "text が空。伝えることを書いて呼び直して" }], isError: true });
+      if (text.length > RELAY_MAX) return ok({ content: [{ type: "text", text: `長すぎる（${RELAY_MAX} 字まで）。要るところに絞って呼び直して` }], isError: true });
+      if (!send) return ok({ content: [{ type: "text", text: "いまは伝えられない" }], isError: true });
+      // 伝言を受け取ったターンで、送り手に返さない（セッションどうしで言い合いを続けないように）
+      const back = (me?.status === "run" ? me.turn ?? [] : []).some((id) => state.said.find((s) => s.id === id)?.by === to.id);
+      if (back) return ok({ content: [{ type: "text", text: `${to.sym} からの伝言を受け取ったターンなので、${to.sym} には返さない。答えは人が見る` }], isError: true });
+      const r = log.add("say", { text, to: to.id, by: session });
+      send(to.id, r.seq);
+      return ok({ content: [{ type: "text", text: `${to.sym}「${to.name}」に伝えた（人の画面のチャットにも出した）。返事は待たずに続けて` }] });
     }
     return null;
   });

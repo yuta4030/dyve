@@ -84,7 +84,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         if (!mcpKey || mcp[1] !== mcpKey) return json(404, { ok: false, message: "ない" });
         if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }); return res.end(); }
         const m = await readJson(req);
-        const out = mcp[2] === "kakari" ? answerKakari(log, m) : mcpAnswer(log, Number(mcp[2]), m);
+        const out = mcp[2] === "kakari" ? answerKakari(log, m) : mcpAnswer(log, Number(mcp[2]), m, sessions ? (to, say) => sessions.send(to, say) : null);
         if (!out) { res.writeHead(202); return res.end(); }
         return json(200, out);
       }
@@ -147,12 +147,14 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const x = log.state.sessions.find((y) => y.id === b.session);
         const dir = path.join(runDir, crypto.randomBytes(6).toString("hex"));
         const file = writeRun({ dir, cmd, cwd: x?.room ?? room, shell });
+        // 画面は、どのセッションの塊かで見分ける（ほかのセッションの同じコマンドに出さないように）
+        const at = x?.id ?? null;
         const stop = watchRun(dir, {
-          out: (out) => emit("run", { cmd, busy: true, out }),
+          out: (out) => emit("run", { cmd, session: at, busy: true, out }),
           end: (code, out) => {
             watching.delete(stop);
             const sent = !!(x && sessions && log.state.sessions.some((y) => y.id === x.id && !y.hidden));
-            emit("run", { cmd, code, out, sent });
+            emit("run", { cmd, session: at, code, out, sent });
             if (sent) {
               const record = log.add("say", { text: runReport(cmd, code, out), to: x.id });
               sessions.send(x.id, record.seq);
@@ -160,7 +162,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
           },
         });
         watching.add(stop);
-        terminal(file, (message) => { stop(); watching.delete(stop); emit("run", { cmd, code: -1, out: `ターミナルを開けなかった：${message}` }); });
+        terminal(file, (message) => { stop(); watching.delete(stop); emit("run", { cmd, session: at, code: -1, out: `ターミナルを開けなかった：${message}` }); });
         return json(200, { ok: true });
       }
       // これから起こすセッションの場所を変える。画面から押したときだけ。ある場所（フォルダ）だけ
@@ -209,8 +211,11 @@ export function createServer({ log, sessions = null, room = null, shell = proces
       if (route === "POST /api/reset") return json(200, { ok: true, record: log.add("reset") });
       if (route === "POST /api/restore") {
         const b = await readJson(req);
-        if (!log.state.history.some((e) => e.seq === b.era)) return json(404, { ok: false, message: "その履歴はない" });
-        return json(200, { ok: true, record: log.add("restore", { era: b.era }) });
+        const h = log.state.history.find((e) => e.seq === b.era);
+        if (!h) return json(404, { ok: false, message: "その履歴はない" });
+        // session があれば、その一枚だけを戻す
+        if (b.session != null && !h.sessions.includes(b.session)) return json(404, { ok: false, message: "その履歴にそのセッションはない" });
+        return json(200, { ok: true, record: log.add("restore", { era: b.era, ...(b.session != null ? { session: b.session } : {}) }) });
       }
       if (route === "POST /api/undo") {
         if (!log.state.undo) return json(409, { ok: false, message: "戻せるリセットがない" });
