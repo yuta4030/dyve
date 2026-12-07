@@ -18,7 +18,7 @@ test("MCP：始まりのあいさつと道具の一覧に答え、通知には�
   assert.deepEqual(init.result.capabilities, { tools: {} });
   assert.equal(answer(log, 1, { jsonrpc: "2.0", method: "notifications/initialized" }), null);
   const list = answer(log, 1, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "plan", "done", "name", "relay"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "plan", "done", "name", "relay", "pass", "quiet"]);
   assert.equal(answer(log, 1, { jsonrpc: "2.0", id: 3, method: "server/discover" }).error.code, -32601);
   assert.ok(TOOLS.every((t) => t.inputSchema.type === "object"));
 });
@@ -219,4 +219,69 @@ test("done：答えを書く前に呼ぶよう伝える。終えたあとに同�
   assert.equal(x.flow.filter((f) => f.who === "ai").length, 2);
   log.add("end", { session: 1, claude: "c", result: "以上です。" });
   assert.equal(x.status, "done");
+});
+
+test("pass：このターンの人の発言を受け持つセッションへ回す。伝言・回されてきたもの・宛先違いは断る", () => {
+  const log = setup();
+  log.add("open", { session: 2, name: "リリース" });
+  const moved = [];
+  // 本物の move の代わり：route を置く（pass の印付き）
+  const mover = (say, to) => { log.add("route", { say, session: to === "new" ? 9 : to, pass: 1 }); moved.push([say, to]); return true; };
+  const pass = (args, session = 1) => answer(log, session, { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "pass", arguments: args } }, null, mover);
+  // A には自分の仕事もある（回したあとも一覧に残る）
+  const own = log.add("say", { text: "料金を調べて" }).seq;
+  log.add("route", { say: own, session: 1 });
+  // ターンに人の発言がないと回せない
+  assert.equal(pass({ to: "B" }).result.isError, true);
+  const a = log.add("say", { text: "検証環境に出して" }).seq;
+  log.add("route", { say: a, session: 1 });
+  log.add("turn", { session: 1, says: [a] });
+  assert.equal(pass({ to: "Z" }).result.isError, true);
+  assert.equal(pass({ to: "A" }).result.isError, true);
+  const r = pass({ to: "ｂ" });
+  assert.match(r.result.content[0].text, /B「リリース」へ回した/);
+  assert.deepEqual(moved, [[a, 2]]);
+  const s = log.state.said.find((p) => p.id === a);
+  assert.deepEqual([s.session, s.passed], [2, 1]);
+  // 回されてきた発言は、もう回さない
+  log.add("turn", { session: 2, says: [a] });
+  assert.match(pass({ to: "A" }, 2).result.content[0].text, /もう回さない/);
+  // 発言が二つなら say で選ぶ
+  const b = log.add("say", { text: "一つめ" }).seq, c = log.add("say", { text: "二つめ" }).seq;
+  for (const id of [b, c]) log.add("route", { say: id, session: 2 });
+  log.add("turn", { session: 2, says: [b, c] });
+  assert.equal(pass({ to: "A" }, 2).result.isError, true);
+  assert.equal(pass({ to: "A", say: c }, 2).result.isError, undefined, "回せる");
+  assert.deepEqual(moved.at(-1), [c, 1]);
+  // 人や係が付け替えたら、回した印は外れる
+  log.add("route", { say: c, session: 2 });
+  assert.equal(log.state.said.find((p) => p.id === c).passed, undefined);
+});
+
+test("quiet：人の発言なしで起きたターンだけ。答えはチャットに流さず、カードの答え・状態・畳みも前のまま", () => {
+  const log = setup();
+  const a = log.add("say", { text: "CI を見張って" }).seq;
+  log.add("route", { say: a, session: 1 });
+  log.add("turn", { session: 1, says: [a] });
+  // 人の発言が届いたターンでは断る
+  assert.equal(call(log, "quiet", {}).result.isError, true);
+  log.add("end", { session: 1, result: "見張りを回した" });
+  log.add("fold", { session: 1, on: true });
+  const x = () => log.state.sessions[0];
+  const before = { last: x().last, endedAt: x().endedAt, chat: log.state.chat.length };
+  log.add("turn", { session: 1, says: [] });
+  assert.equal(call(log, "quiet", {}).result.isError, undefined);
+  log.add("end", { session: 1, result: "まだ変化なし" });
+  assert.deepEqual([x().last, x().endedAt, log.state.chat.length], [before.last, before.endedAt, before.chat]);
+  assert.deepEqual([x().status, x().folded], ["wait", true]);
+  assert.equal(x().flow.at(-1).text, "見張りを張り直した");
+  // 途中で人の発言が届いたら、ふつうに答える
+  log.add("turn", { session: 1, says: [] });
+  call(log, "quiet", {});
+  const b = log.add("say", { text: "どう？" }).seq;
+  log.add("route", { say: b, session: 1 });
+  log.add("turn", { session: 1, says: [b] });
+  log.add("end", { session: 1, result: "まだです" });
+  assert.equal(x().last, "まだです");
+  assert.equal(log.state.chat.length, before.chat + 2);
 });

@@ -596,6 +596,7 @@ const L = {
   cancel: "取り消す",
   canceled: "取り消した",
   relay: "セッションからの伝言",
+  passFrom: (sym, name) => `${sym}「${name}」が受け持ちでないとして回した`,
   relayFrom: (sym, name) => `${sym} ${name} からの伝言`,
   move: "送り先を変える",
   rewind: "ここから戻す",
@@ -1304,6 +1305,13 @@ function actsOf(s, head = "") {
     `</div>` + (moving === s.id ? moveTo(s) : "");
 }
 
+// セッションが pass で回した発言：回したセッション → 届け先
+function passOf(s) {
+  const by = s.passed != null && !s.canceled ? ses(s.passed) : null;
+  if (by?.hidden) return "";
+  return by ? chipBtn(`data-go="${by.id}"`, `<b>${esc(by.sym)}</b>`, by.name, L.passFrom(by.sym, by.name), "small") + `<span class="to">${ICON.arrow}</span>` : "";
+}
+
 function moveTo(s) {
   const to = state.sessions.filter((x) => !x.hidden && x.id !== s.session);
   return `<div class="moveto">${to.map((x) => chipBtn(`data-to="${x.id}" data-say="${s.id}"`, `<b>${esc(x.sym)}</b>`, x.name, L.to(x.sym, x.name))).join("")}` +
@@ -1340,7 +1348,7 @@ function renderChat() {
         const head = by ? chipBtn(`data-go="${by.id}"`, `<b>${esc(by.sym)}</b>`, by.name, L.relayFrom(by.sym, by.name), "small") + `<span class="to">${ICON.arrow}</span>` : "";
         return `<div class="say relay${s.canceled ? " canceled" : ""}" title="${esc(L.relay)}"><p>${linkify(esc(s.text), LINK_RULES)}</p>${actsOf(s, head)}</div>`;
       }
-      return `<div class="say${s.canceled && copies.every((r) => r.canceled) ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${[s, ...copies].map((r) => actsOf(r)).join("")}</div>`;
+      return `<div class="say${s.canceled && copies.every((r) => r.canceled) ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${[s, ...copies].map((r) => actsOf(r, passOf(r))).join("")}</div>`;
     }
     if (c.kakari != null) return kretOf(c);
     const x = ses(c.reply);

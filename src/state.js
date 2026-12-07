@@ -2,7 +2,8 @@
 //   say   { id, text, peek, to, images, of, by } 人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
 //                                          by は、セッションからの伝言（relay）のとき、送ったセッション。人の発言ではない
 //                                          of は、係が分けて届けた発言の写し（元の発言の id）。チャットには元の発言の下に並ぶ
-//   route { say, session | null, error, fair, ref, from, quote, part, self, by } 届け先（null はどこにも届けない。self は係が答える問い）。もう届け先がある発言なら、人が付け替えた
+//   route { say, session | null, error, fair, ref, from, quote, part, self, by, pass } 届け先（null はどこにも届けない。self は係が答える問い）。もう届け先がある発言なら、人が付け替えた
+//     pass：受け持ちでないとして、セッションが dyve の pass で回した（回したセッション）
 //     by：係が決めたときの、係が返したまま（says）・上のモデルに聞き直したか（hard）・ターン数（turns）・時間（ms）。状態には使わず、記録に残すだけ
 //                                          part は、分けて届けたとき、その先が受け持つところ（係が付けた短い名前）
 //                                          ref・from・quote は発言の「それ」が指すもの（前の発言の id、セッションとそのときの最後の答え）
@@ -35,6 +36,8 @@
 //   plan  { session, items }               セッションが dyve の道具（plan）で書いた、計画・やっている・済んだの並び（{ text, status, note, ask }。status は plan・doing・done）
 //   tree  { session, groups }              前の版の、決まったこと・まだのことの木。読むときに plan に直す（決まったもの→済んだ、まだのもの→計画）
 //   done  { session }                      セッションが dyve の道具（done）で、頼まれたことを終えたと言った。そのターンが終わると「終了」
+//   hush  { session }                      セッションが dyve の道具（quiet）で、このターンは見張りを張り直しただけと言った（人の発言なしで起きたターンだけ）。
+//                                          そのターンの答えはチャットに流さず、カードの答えも前のままにする
 //   check { session, index, text, done }  人が、計画の「人がやる」項目を押して済みにした（done が false なら戻した）。セッションには次に伝える
 //   open  { session, name, room, temp }    新しいセッション（room はそのセッションが起きる場所。temp は名前が仮：発言の頭から付けた）
 //   room  { path }                         人が、既定の場所を変えた（扱う場所にも足す）
@@ -122,8 +125,11 @@ export const shown = (state) => state.sessions.filter((x) => !x.hidden);
 export const held = (x) => (x.status === "wait" || x.status === "done") && !x.asks && (x.plan ?? []).some((it) => it.status === "wait")
   && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done"));
 // 一覧に出ているセッションが使っていない、いちばん若い記号
+// 一覧にあるものに加えて、いまのボード（前のリセットから）で起きて外れたもの（取り消しで外れたものなど）の記号も避ける
+// （人が答えやチャットで見た記号が、すぐ別のセッションを指さないように）
 const freeSym = (state) => {
-  const used = new Set(shown(state).map((x) => x.sym));
+  const shelved = new Set(state.history.flatMap((h) => h.sessions));
+  const used = new Set(state.sessions.filter((x) => !x.hidden || (x.opened > state.since && !shelved.has(x.id))).map((x) => x.sym));
   let n = 0;
   while (used.has(symOf(n))) n++;
   return symOf(n);
@@ -162,7 +168,7 @@ export const KINDS = {
   route: (b) => ({ say: need(b.say, "発言"), session: b.session ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.fair ? { fair: String(b.fair).trim() } : {}),
     ...(Array.isArray(b.ref) && b.ref.length ? { ref: b.ref.filter(Number.isInteger) } : {}),
     ...(Number.isInteger(b.from) && b.quote ? { from: b.from, quote: String(b.quote) } : {}),
-    ...(b.part ? { part: String(b.part).trim() } : {}), ...(b.self ? { self: true } : {}),
+    ...(b.part ? { part: String(b.part).trim() } : {}), ...(b.self ? { self: true } : {}), ...(Number.isInteger(b.pass) ? { pass: b.pass } : {}),
     ...(b.by && typeof b.by === "object" && Array.isArray(b.by.says) ? { by: b.by } : {}) }),
   quota: (b) => {
     const n = (v) => (Number.isFinite(v) ? v : null);
@@ -214,6 +220,7 @@ export const KINDS = {
   plan: (b) => ({ session: need(b.session, "セッション"), items: Array.isArray(b.items) ? b.items : [] }),
   tree: (b) => ({ session: need(b.session, "セッション"), groups: Array.isArray(b.groups) ? b.groups : [] }),
   done: (b) => ({ session: need(b.session, "セッション") }),
+  hush: (b) => ({ session: need(b.session, "セッション") }),
   // 人が、計画の「人がやる」項目を済みにした（done が false なら戻した）
   check: (b) => ({ session: need(b.session, "セッション"), index: need(Number.isInteger(b.index) && b.index >= 0 ? b.index : null, "項目"), text: String(b.text ?? ""), done: !!b.done }),
   reset: (b) => (Array.isArray(b.sessions) ? { sessions: b.sessions.filter(Number.isInteger) } : {}),
@@ -287,6 +294,9 @@ export function step(state, r) {
       if (r.ref) s.ref = r.ref;
       if (r.from != null) Object.assign(s, { from: r.from, quote: r.quote });
       if (r.part) s.part = r.part;
+      // セッションが dyve の pass で回した（そのセッション）。人や係が付け替えたら外す
+      if (r.pass != null) s.passed = r.pass;
+      else delete s.passed;
       // 係が答える問い（人が付け替えたら外す）
       if (r.self) s.self = true;
       else delete s.self;
@@ -403,6 +413,11 @@ export function step(state, r) {
       if (x) x.finished = true;
       break;
     }
+    case "hush": {
+      const x = ses(r.session);
+      if (x?.status === "run" && !(x.turn ?? []).length) x.hush = true;
+      break;
+    }
     case "check": {
       // 人が押したときの計画の項目と同じものだけ（セッションが書き直していたら触らない）
       const x = ses(r.session), it = x?.plan?.[r.index];
@@ -457,6 +472,8 @@ export function step(state, r) {
         if (!r.says.length) x.flow.push({ who: "note", text: x.cut.by === "human" ? "起動し直したことを伝えた" : "dyve を立て直したことを伝えた" });
         delete x.cut;
       }
+      // 動きだす前の状態と畳み（見張りを張り直しただけのターンなら、終わったら戻す）
+      if (x.status !== "run") x.prev = { status: x.status, folded: !!x.folded, endedAt: x.endedAt ?? null };
       // 畳んでいたものも、また動きだしたら広げる（もう終わっていないので）
       x.folded = false;
       // 本体が動きはじめた時刻（右のパネルに、動いてからの時間を出す）
@@ -464,6 +481,8 @@ export function step(state, r) {
       x.status = "run";
       // 新しく届いた発言があれば、前の「終えた」は取り消す（また言うまで「待ち」）
       if (r.says.length) x.finished = false;
+      // 人の発言が差し込まれたら、張り直しだけのターンではなくなる（答えを人に返す）
+      if (r.says.length) delete x.hush;
       for (const id of r.says) {
         const s = state.said.find((p) => p.id === id);
         if (s) x.flow.push({ who: "human", text: s.fair ?? s.text, say: id, ...(s.by != null ? { by: s.by } : {}) });
@@ -508,6 +527,17 @@ export function step(state, r) {
         x.flow.push({ who: "note", text: `止めた${r.lost?.length ? `。裏で動いていた ${r.lost.join("・")} も止まった` : ""}${r.kept?.length ? `。裏の ${r.kept.join("・")} は動いたまま` : ""}${x.asks ? "。質問は画面に残してある" : ""}` });
         // ターンだけを止めたときは、裏のものは動いたまま
         if (!r.kept?.length) { x.agents = []; x.agentKeys = []; x.agentKinds = []; x.agentSince = []; }
+        break;
+      }
+      // 見張りを張り直しただけのターン：答えはチャットに流さず、カードの答えと状態も前のまま（流れには一行残す）
+      const hush = x.hush && !r.error;
+      delete x.hush;
+      if (hush) {
+        x.status = x.prev?.status ?? "wait";
+        x.folded = !!x.prev?.folded;
+        // 新しい答えの印も付けない
+        x.endedAt = x.prev?.endedAt ?? x.endedAt;
+        x.flow.push({ who: "note", text: "見張りを張り直した" });
         break;
       }
       // 終えたと言ったターンは「終了」、ほかは人を「待ち」

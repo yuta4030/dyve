@@ -84,7 +84,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         if (!mcpKey || mcp[1] !== mcpKey) return json(404, { ok: false, message: "ない" });
         if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }); return res.end(); }
         const m = await readJson(req);
-        const out = mcp[2] === "kakari" ? answerKakari(log, m) : mcpAnswer(log, Number(mcp[2]), m, sessions ? (to, say) => sessions.send(to, say) : null);
+        const out = mcp[2] === "kakari" ? answerKakari(log, m) : mcpAnswer(log, Number(mcp[2]), m, sessions ? (to, say) => sessions.send(to, say) : null, sessions ? (say, to) => sessions.move(say, to, Number(mcp[2])) : null);
         if (!out) { res.writeHead(202); return res.end(); }
         return json(200, out);
       }
