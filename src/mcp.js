@@ -5,6 +5,8 @@
 //         答えを書く前に呼ぶ（道具のあとには何か書かないとターンが終わらないので、答えのあとに呼ぶと答えを書き直してしまう）
 //   name：セッションの名前を付ける。一覧のカードに出る
 //   relay：ほかのセッションに伝える。宛先には発言と同じ道で「〜からの伝言」として届く（チャットにも出て、人が取り消し・付け替えできる）
+//   pass：受け持ちでない人の発言を、受け持つセッションへ回す（人が付け替えるのと同じ。宛先には人の発言として届く。チャットでは回した印が付き、人が戻せる）
+//   quiet：人の発言なしで起きたターン（裏の見張りが時間切れで終わったなど）で、見張りを張り直しただけと言う。答えはチャットに流さず、カードも前のまま
 // 係には /mcp/<鍵>/kakari を渡す（session：セッションのやり取りを読む。ask：届け先を人に聞く）
 // 鍵は起動ごとに作る（ほかのプロセスから書かれないように）
 
@@ -121,6 +123,30 @@ export const TOOLS = [
       required: ["to", "text"],
     },
   },
+  {
+    name: "pass",
+    description: [
+      "届いた人の発言が、あなたの受け持ちではなく、ほかのセッションの仕事のとき（人が覗く先を間違えた・係が届け先を間違えた）、その発言を受け持つセッションへ回す。人が付け替えるのと同じで、宛先には人の発言として届く。人の画面のチャットには、あなたが回した印が付き、人は違えば戻せる。",
+      "呼ぶのは、手を動かす前、受け持ちでないとはっきりしているときだけ。一部だけがあなたの受け持ちなら回さず、自分の分を進める（ほかの分は答えに書くか、relay で知らせる）。宛先の記号は、ターンの頭の［dyve：…］のほかのセッションの一覧から選ぶ。どれにも当たらず新しい仕事なら to を new にする。",
+      "回した発言は、あなたは進めない。答えには「X へ回した」と一言だけ書いて終える。",
+    ].join(""),
+    inputSchema: {
+      type: "object",
+      properties: {
+        to: { type: "string", description: "宛先のセッションの記号（B など）。新しく起こすなら new" },
+        say: { type: "integer", description: "回す発言の番号。このターンに人の発言が一つだけなら書かない" },
+      },
+      required: ["to"],
+    },
+  },
+  {
+    name: "quiet",
+    description: [
+      "人の発言なしで起きたターン（裏で回していた見張りのコマンドが時間切れで終わったなど）で、変化がなく、見張りを張り直しただけのときに呼ぶ。そのターンの答えは人のチャットに流さず、カードの答えと状態も前のままにする（覗いた画面の流れには一行残る）。",
+      "呼んだら、答えは一言で終える。変化があった・人に伝えることがある・人の発言が届いたターンでは呼ばない。",
+    ].join(""),
+    inputSchema: { type: "object", properties: {} },
+  },
 ];
 
 
@@ -175,8 +201,8 @@ function rpc(m, tools, call) {
 }
 
 // セッションの道具の口に答える。返すのは送り返すもの（通知なら null）
-// send(to, say)：伝言（relay）を宛先のセッションに渡す
-export function answer(log, session, m, send = null) {
+// send(to, say)：伝言（relay）を宛先のセッションに渡す。pass(say, to)：人の発言を宛先へ回す（to はセッションの番号か "new"。回せたら true）
+export function answer(log, session, m, send = null, pass = null) {
   return rpc(m, TOOLS, (name, args, ok, fail) => {
     if (!log.state.sessions.some((x) => x.id === session)) return fail(-32602, "そのセッションはない");
     if (name === "ask") {
@@ -240,6 +266,32 @@ export function answer(log, session, m, send = null) {
       const r = log.add("say", { text, to: to.id, by: session });
       send(to.id, r.seq);
       return ok({ content: [{ type: "text", text: `${to.sym}「${to.name}」に伝えた（人の画面のチャットにも出した）。返事は待たずに続けて` }] });
+    }
+    if (name === "pass") {
+      const state = log.state;
+      const me = state.sessions.find((x) => x.id === session);
+      const fail = (text) => ok({ content: [{ type: "text", text }], isError: true });
+      // このターンに届いた人の発言（伝言は除く）で、まだここに届いているもの
+      const mine = (me?.status === "run" ? me.turn ?? [] : []).map((id) => state.said.find((s) => s.id === id)).filter((s) => s && s.session === session && !s.canceled && s.by == null);
+      if (!mine.length) return fail("このターンに回せる人の発言がない（人の発言でないもの・もう回したものは回せない）");
+      const say = args.say == null ? (mine.length === 1 ? mine[0] : null) : mine.find((s) => s.id === args.say);
+      if (!say) return fail(`回す発言を say に書いて。このターンの人の発言：${mine.map((s) => `${s.id}「${clip(s.fair ?? s.text, 30)}」`).join("、")}`);
+      // 一度回された発言は、もう一度は回さない（セッションどうしで行ったり来たりしないように）
+      if (say.passed != null) return fail("この発言はほかのセッションから回されてきたので、もう回さない。受け持てないなら、答えでそう書いて人に任せて");
+      const sym = String(args.to ?? "").normalize("NFKC").trim();
+      const fresh = /^new$/i.test(sym);
+      const to = fresh ? null : shown(state).find((x) => x.sym === sym.toUpperCase());
+      if (!fresh && !to) return fail(`その記号のセッションは一覧にない：${args.to}。ターンの頭の［dyve：…］の一覧から選ぶか、新しい仕事なら new にして`);
+      if (to?.id === session) return fail("宛先が自分になっている");
+      if (!pass?.(say.id, fresh ? "new" : to.id)) return fail("いまは回せない");
+      const got = state.sessions.find((x) => x.id === state.said.find((s) => s.id === say.id)?.session);
+      return ok({ content: [{ type: "text", text: `人の発言を ${got ? `${got.sym}「${got.name}」` : "宛先"}へ回した（チャットに回した印が出る）。この発言はもう進めない。答えは「${got?.sym ?? "宛先"} へ回した」と一言で終える` }] });
+    }
+    if (name === "quiet") {
+      const me = log.state.sessions.find((x) => x.id === session);
+      if (me?.status !== "run" || (me.turn ?? []).length) return ok({ content: [{ type: "text", text: "このターンには人の発言（か伝言）が届いているので、静かには終えない。ふつうに答えて" }], isError: true });
+      log.add("hush", { session });
+      return ok({ content: [{ type: "text", text: "このターンの答えは人のチャットに流さず、カードも前のままにする。答えは一言で終える（人の発言が途中で届いたら、ふつうに答える）" }] });
     }
     return null;
   });

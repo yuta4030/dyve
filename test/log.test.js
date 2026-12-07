@@ -299,3 +299,19 @@ test("後回し：人が付けたら残り、動きだしても外さない。�
   log.add("low", { session: 1, on: false });
   assert.equal(log.state.sessions[0].low, false);
 });
+
+test("取り消しで外れたセッションの記号は、そのボードでは使い回さない。リセットしたら空く", () => {
+  const log = new Log();
+  log.add("open", { session: 1, name: "B の続き" });
+  log.add("open", { session: 2, name: "付け替え先", temp: true });
+  const s = log.add("say", { text: "B の続き" }).seq;
+  log.add("route", { say: s, session: 2 });
+  log.add("cancel", { say: s });
+  assert.equal(log.state.sessions[1].hidden, true);
+  log.add("open", { session: 3, name: "次" });
+  assert.equal(log.state.sessions[2].sym, "C");
+  // リセットで外したあとは、外れた記号も空く
+  log.add("reset", {});
+  log.add("open", { session: 4, name: "明日" });
+  assert.equal(log.state.sessions[3].sym, "B");
+});

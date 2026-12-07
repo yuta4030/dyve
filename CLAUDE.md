@@ -13,7 +13,7 @@
 - `src/state.js`：記録の種類と、記録から状態を作るところ
 - `src/log.js`：追記だけの記録
 - `src/kakari.js`：係（発言の届け先を決める）
-- `src/mcp.js`：セッションと係に貸す道具（MCP の口。セッションには ask・plan・done・name・relay、係には session・ask）
+- `src/mcp.js`：セッションと係に貸す道具（MCP の口。セッションには ask・plan・done・name・relay・pass・quiet、係には session・ask）
 - `src/sessions.js`：セッション（Claude Code を起こし、続きを頼む）
 - `src/images.js`：貼った画像を置く・読む
 - `src/outputs.js`：道具の中身（差分・結果）・考え・サブエージェントの文を置く・読む（記録には入れない）

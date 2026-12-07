@@ -48,7 +48,7 @@ export function claudeArgs({ prompt, resume = null, resumeAt = null, model = nul
     ...(model ? ["--model", model] : []),
     ...(effort ? ["--effort", effort] : []),
     "--permission-mode", "auto",
-    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name"] : []),
+    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet"] : []),
   ];
 }
 
@@ -161,6 +161,17 @@ export function rosterOf(state, self) {
   const doing = (x) => (x.plan ?? []).filter((it) => it.status === "doing" && it.who !== "human").slice(0, 2).map((it) => clip(oneLine(it.text).replace(/[［］]/g, ""), 40)).join("・");
   const about = (x) => [x.last ? `最後：${last(x)}` : "", doing(x) ? `やっている：${doing(x)}` : ""].filter(Boolean).join("。");
   return `ほかのセッション：${others.map((x) => `${x.sym}「${x.name}」${about(x) ? `（${about(x)}）` : ""}`).join("／")}`;
+}
+
+// 同じ場所で、いま動いているほかのセッション（答えている・裏で何かが動いている）。いれば、commit が混ざらないよう知らせる一行
+// base：場所を持たないセッションが起きる場所（起動のときの既定）
+export function sameRoom(state, self, base = null) {
+  const at = (x) => x.room ?? base;
+  const me = state.sessions.find((x) => x.id === self);
+  if (!me || !at(me)) return "";
+  const busy = shown(state).filter((x) => x.id !== self && at(x) === at(me) && (x.status === "run" || x.agents?.length));
+  if (!busy.length) return "";
+  return `\n［dyve：同じ場所で ${busy.map((x) => `${x.sym}「${x.name}」`).join("・")} も動いている。git は stage と commit をあなたが書いたファイルだけに絞り（add -A・commit -a を使わない）、push の前に自分の commit だけかを確かめる］`;
 }
 
 // 道具を使ったことの一行（「Read README.md」など）
@@ -282,7 +293,7 @@ export class Sessions {
     const cut = !wasCut ? ""
       : wasCut.by === "human" ? `\n［dyve：人がこのセッションを起動し直した（MCP と Claude Code の設定を読み直した）。${cutWhat ? `${cutWhat}は止まった。` : ""}会話はそのまま。裏で待っていたもの（CI の待ち・見張りなど）があればやり直す。ほかに要ることがなければ、何もせず短く答えて終える］`
       : `\n［dyve：dyve（この道具）を起動し直した。${cutWhat || "このセッションのプロセス"}は止まった。会話はそのまま。止まったところの続きが要るなら進め、裏で待っていたもの（CI の待ち・見張りなど）はやり直す。要らなければ何もせず、短く答えて終える］`;
-    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${cut}${asked}${checked ? `\n${checked}` : ""}${temp}${renewed}${ruled}`;
+    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${sameRoom(this.log.state, session, this.room)}${cut}${asked}${checked ? `\n${checked}` : ""}${temp}${renewed}${ruled}`;
     // 貼った画像は、文のあとに画像として添える
     const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
     p.h.write(images.length
@@ -705,9 +716,14 @@ export class Sessions {
       // その発言だけで始まったターンの間に質問が変わっていたら、ターンの前の質問に戻す（届け間違いの発言で下げた・出し直したもの）
       const back = only && x && (x.asks ?? null) !== (x.turnAsks ?? null);
       if (back) this.log.add("asks", { session, questions: x.turnAsks?.questions ?? [], by: "dyve" });
-      p.h.write(`［dyve：人が、さっき届いた発言「${clip(oneLine(s?.fair ?? s?.text), 60)}」を${/^[A-Z]/.test(why) ? " " : ""}${why}。その頼みは進めない。そのために始めたことがあれば、そこでやめる。${back ? "そのあと出し直したり下げたりした質問は、dyve が元に戻した。" : ""}ほかの頼みや、裏で動いているサブエージェントは、そのまま続ける］`);
+      p.h.write(`［dyve：人が、さっき届いた発言「${clip(oneLine(s?.fair ?? s?.text), 60)}」を${/^[A-Z]/.test(why) ? " " : ""}${why}。その頼みは進めない。そのために始めたことがあれば、そこでやめる。${back ? "そのあと出し直したり下げたりした質問は、dyve が元に戻した。" : ""}この知らせは、この発言だけに当たる。ほかの頼み（このあと届く発言も）や、裏で動いているサブエージェントは、そのまま続ける］`);
       return;
     }
+  }
+
+  // 回した発言を、いまのターンの発言から外すだけ（知らせは書かない）
+  drop(say) {
+    for (const p of this.procs.values()) if (p.says.includes(say)) p.says = p.says.filter((id) => id !== say);
   }
 
   // 人が計画の「人がやる」項目を押した。答えている途中なら、すぐに知らせる（計画を書き直すときに戻されないように）。止まっていれば次の発言に添える
@@ -731,7 +747,8 @@ export class Sessions {
   }
 
   // 届け先を付け替える。to はセッションの番号か "new"（発言から名前を付けて新しく起こす）
-  move(say, to) {
+  // by：セッションが dyve の pass で回したとき、そのセッション（回したセッションには、進めないよう知らせない。自分で回したので）
+  move(say, to, by = null) {
     const s = this.log.state.said.find((p) => p.id === say);
     if (!s || s.canceled) return false;
     if (to !== "new" && !shown(this.log.state).some((x) => x.id === to)) return false;
@@ -740,8 +757,9 @@ export class Sessions {
     const target = to === "new" ? null : to;
     const fresh = target ?? this.open(tempName(s.fair ?? s.text), true);
     const x = this.log.state.sessions.find((y) => y.id === fresh);
-    if (s.session != null && !s.done) this.withdraw(say, `${x.sym}「${x.name}」へ付け替えた`);
-    this.log.add("route", { say, session: fresh });
+    if (by != null) this.drop(say);
+    else if (s.session != null && !s.done) this.withdraw(say, `${x.sym}「${x.name}」へ付け替えた`);
+    this.log.add("route", { say, session: fresh, ...(by != null ? { pass: by } : {}) });
     this.send(fresh, say);
     return true;
   }

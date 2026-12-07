@@ -63,7 +63,7 @@ test("起こしっぱなしで発言を流し込む形。道具を絞らず、�
   // dyve の道具の口を足すときは、その道具だけ聞かずに使える
   const c = claudeArgs({ prompt: "P", mcp: "http://127.0.0.1:1/mcp/k/3" });
   assert.deepEqual(JSON.parse(c[c.indexOf("--mcp-config") + 1]), { mcpServers: { dyve: { type: "http", url: "http://127.0.0.1:1/mcp/k/3" } } });
-  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name"]);
+  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet"]);
 });
 
 test("一ターン：出来事を記録し、結果で待ちになる。中で呼ばれたものは出さない。プロセスは起きたまま", async () => {
@@ -847,4 +847,45 @@ test("伝言（relay）は、人の発言ではないと添えて届ける", asy
   const t = withPointed(log.state, log.state.said.find((s) => s.id === r.seq));
   assert.match(t, /人ではなく、A「調べもの」からの伝言/);
   assert.match(t, /前日に起きた$/);
+});
+
+test("pass で回した発言：回したセッションには進めないよう知らせず、宛先へ人の発言として渡す", async () => {
+  const { log, sessions, say, procs, answer, tick } = setup();
+  const a = sessions.open("料金");
+  say("料金を調べて", a);
+  await answer(0);
+  const b = sessions.open("リリース");
+  const s = say("検証環境に出して", b);
+  assert.ok(sessions.move(s, a, b));
+  await tick();
+  assert.ok(!procs[1].writes.some((w) => typeof w === "string" && /付け替えた/.test(w)));
+  assert.equal(body(procs[0].writes.at(-1)), "検証環境に出して");
+  assert.equal(log.state.said.find((p) => p.id === s).passed, b);
+});
+
+test("人の付け替えの知らせは、その発言だけに当たると書く", async () => {
+  const { sessions, say, procs, answer, tick } = setup();
+  const a = sessions.open("料金");
+  say("料金を調べて", a);
+  await answer(0);
+  const wrong = sessions.open("年払い");
+  const s = say("年払いも", wrong);
+  sessions.move(s, a);
+  await tick();
+  assert.match(procs[1].writes.at(-1), /この知らせは、この発言だけに当たる。ほかの頼み（このあと届く発言も）/);
+});
+
+test("同じ場所で動いているほかのセッションがいれば、ターンの頭で commit を絞るよう知らせる", async () => {
+  const { log, sessions, say, procs, answer } = setup();
+  const a = sessions.open("料金");
+  say("料金を調べて", a);
+  const b = sessions.open("リリース");
+  say("出して", b);
+  assert.match(procs[1].writes.at(-1), /同じ場所で A「料金」 も動いている。git は stage と commit を/);
+  assert.doesNotMatch(procs[0].writes.at(-1), /同じ場所で/);
+  // ほかの場所なら知らせない
+  await answer(0);
+  const c = log.add("open", { session: 99, name: "別", room: "/other" }).seq && 99;
+  say("別の仕事", c);
+  assert.doesNotMatch(procs.at(-1).writes.at(-1), /同じ場所で/);
 });
