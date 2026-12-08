@@ -858,14 +858,15 @@ function fileLink(where, label) {
 }
 
 // 一行の中のマークダウン：コード・太字・斜体・リンク（http と https だけ）。先にエスケープしてから形を付け、最後にリンクの決まりを当てる
-// 文の中の別のパネルの記号：「B「名前」」の形で、いま一覧にある記号だけを、そのパネルを覗く札にする（ボタンの中にも入るので span）
+// 文の中の別のパネルの記号：「p:B」と「B「名前」」の形で、いま一覧にある記号だけを、そのパネルを覗く札にする（ボタンの中にも入るので span）。
+// p:B は記号といまの名前を出す（名前を直しても古くならない）。コードとリンクの中には当てない
 let symMap = null, symOf = null;
 function symChips(html) {
   if (symOf !== state.sessions) { symOf = state.sessions; symMap = new Map(state.sessions.filter((x) => !x.hidden).map((x) => [x.sym, x])); }
-  return html.replace(/(?<![A-Za-z0-9])([A-Z]{1,2})\u300c([^\u300c\u300d<>\n]{1,40})\u300d/g, (m, sym, name) => {
-    const x = symMap.get(sym);
-    return x ? `<span class="symchip" data-go="${x.id}" role="link" title="${esc(L.to(x.sym, x.name))}"><b>${esc(x.sym)}</b>${name}</span>` : m;
-  });
+  const chip = (x, name) => `<span class="symchip" data-go="${x.id}" role="link" title="${esc(L.to(x.sym, x.name))}"><b>${esc(x.sym)}</b>${name}</span>`;
+  return html.split(/(<code>[\s\S]*?<\/code>|<a [\s\S]*?<\/a>|<[^>]+>)/).map((part, i) => i % 2 ? part : part
+    .replace(/(?<![A-Za-z0-9_])p:([A-Z]{1,2})(?![A-Za-z0-9])/g, (m, sym) => { const x = symMap.get(sym); return x ? chip(x, esc(x.name)) : m; })
+    .replace(/(?<![A-Za-z0-9])([A-Z]{1,2})\u300c([^\u300c\u300d\n]{1,40})\u300d/g, (m, sym, name) => { const x = symMap.get(sym); return x ? chip(x, name) : m; })).join("");
 }
 
 function inline(t) {

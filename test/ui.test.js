@@ -110,14 +110,20 @@ let LINK_RULES = [];
 ${["symChips", "linkify", "fileLink", "inline", "inlineText", "codeBlock", "md", "excerptOf"].map(grab).join("\n")};
 return (rules) => { LINK_RULES = rules; return { inline, md, linkify, runs, runKey, withSid, excerptOf, setState: (s) => { state = s; } }; };`)()(rules);
 
-test("文の中の「X「名前」」は、いま一覧にある記号だけを、そのパネルを覗く札にする", () => {
+test("文の中の「p:X」「X「名前」」は、いま一覧にある記号だけを、そのパネルを覗く札にする。コードとリンクの中には当てない", () => {
   const { inline, md, setState } = mdOf();
   setState({ sessions: [{ id: 3, sym: "L", name: "出口" }, { id: 4, sym: "H", name: "消えた", hidden: true }] });
+  // p:X は記号といまの名前
+  assert.equal(inline("p:L に答える"), '<span class="symchip" data-go="3" role="link" title="→ L 出口"><b>L</b>出口</span> に答える');
   assert.match(inline("L「出口の設定」に答える"), /^<span class="symchip" data-go="3" role="link" title="→ L 出口"><b>L<\/b>出口の設定<\/span>に答える$/);
   // 一覧にない記号・英字の語の一部・形の違うものは、そのまま
-  assert.equal(inline("H「消えた」と PR「12」と AL「x」"), "H「消えた」と PR「12」と AL「x」");
+  assert.equal(inline("p:H と H「消えた」と PR「12」と AL「x」と ap:L と p:LL"), "p:H と H「消えた」と PR「12」と AL「x」と ap:L と p:LL");
   assert.doesNotMatch(inline("L の朝会"), /symchip/);
-  assert.match(md("- L「出口」で続ける"), /<li><span class="symchip" data-go="3"/);
+  // コードとリンクの中は、そのまま
+  assert.equal(inline("`p:L` と `L「出口」`"), "<code>p:L</code> と <code>L「出口」</code>");
+  assert.doesNotMatch(inline("[p:L](https://example.com/p:L)"), /symchip/);
+  assert.match(md("- p:L で続ける"), /<li><span class="symchip" data-go="3"/);
+  assert.doesNotMatch(md("```\np:L\n```"), /symchip/);
 });
 
 test("マークダウン：一行の中", () => {
