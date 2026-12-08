@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { Log } from "../src/log.js";
 import { createServer } from "../src/server.js";
-import { Sessions, claudeSpawn, claudeRestore, claudeMissing, claudeHas } from "../src/sessions.js";
+import { Sessions, claudeSpawn, claudeRestore, claudeMissing, claudeHas, MCP_WAIT } from "../src/sessions.js";
 import { Outputs } from "../src/outputs.js";
 import { Kakari, claudeAsk, places, KAKARI_TOOLS, ANSWER_PROMPT, ANSWER_SCHEMA, ANSWER_DYVE_TOOLS } from "../src/kakari.js";
 import { K2down, k2downMissing } from "../src/k2down.js";
@@ -128,7 +128,7 @@ const place = path.dirname(file);
 const mcpKey = crypto.randomBytes(16).toString("hex");
 const sessions = new Sessions({ log, room, model: v.model ?? null, effort: v.effort ?? null, slots, spawn: claudeSpawn(claude), restore: claudeRestore(claude), user: place, images: path.join(place, "images"), k2down,
   // 道具の中身・考え・サブエージェントの文は outputs/ に置く。サブエージェントの文は、その口を持つ Claude Code のときだけ流してもらう
-  outputs: new Outputs(path.join(place, "outputs")), subText: claudeHas(claude, "--forward-subagent-text") });
+  outputs: new Outputs(path.join(place, "outputs")), subText: claudeHas(claude, "--forward-subagent-text"), mcpWait: MCP_WAIT });
 // 係は読む道具と、dyve の session・ask だけを持つ。起きる場所は記録の隣の空のディレクトリ（リポジトリの CLAUDE.md などを読まないように）。
 // セッションが起きる場所は --add-dir で読めるようにする
 const kakariDir = path.join(path.dirname(file), "kakari");

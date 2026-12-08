@@ -43,6 +43,28 @@ export function createServer({ log, sessions = null, room = null, shell = proces
   };
   const off = log.on(() => { timer ??= setTimeout(push, BATCH); });
 
+  // 人が畳む。設定が仕上げてから（finish）で、やり残しがありそうなら、セッションに仕上げを頼んで畳み待ちにする
+  // （動いている・人を待って止まった・終えたが計画に自分の項目が残っている・裏で何かが動いている）。
+  // 人が止めた・失敗した・まだ動いていないものと、すぐ（now）の設定ならすぐ畳む。畳み待ちでもう一度畳めば、仕上げをやめて畳む
+  const fold = (x) => {
+    if (x.closing) {
+      sessions.unfinish(x.id);
+      const record = log.add("fold", { session: x.id, on: true });
+      if (x.status === "run") sessions.stop(x.id);
+      return { record };
+    }
+    const left = (x.plan ?? []).some((it) => it.who !== "human" && (it.status === "plan" || it.status === "doing"));
+    const unfinished = x.status === "run" || x.status === "wait" || (x.status === "done" && left) || !!x.agents?.length;
+    if ((log.state.settings?.close ?? "finish") === "finish" && unfinished) {
+      const record = log.add("fold", { session: x.id, on: true, finish: true });
+      sessions.finish(x.id);
+      return { record, finishing: true };
+    }
+    const record = log.add("fold", { session: x.id, on: true });
+    if (log.state.sessions.find((y) => y.id === x.id)?.folded) sessions.close?.(x.id);
+    return { record };
+  };
+
   const server = http.createServer(async (req, res) => {
     const json = (code, body) => {
       res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
@@ -84,7 +106,8 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         if (!mcpKey || mcp[1] !== mcpKey) return json(404, { ok: false, message: "ない" });
         if (req.method !== "POST") { res.writeHead(405, { allow: "POST" }); return res.end(); }
         const m = await readJson(req);
-        const out = mcp[2] === "kakari" ? answerKakari(log, m) : mcpAnswer(log, Number(mcp[2]), m, sessions ? (to, say) => sessions.send(to, say) : null, sessions ? (say, to) => sessions.move(say, to, Number(mcp[2])) : null);
+        const out = mcp[2] === "kakari" ? answerKakari(log, m) : mcpAnswer(log, Number(mcp[2]), m, sessions ? (to, say) => sessions.send(to, say) : null, sessions ? (say, to) => sessions.move(say, to, Number(mcp[2])) : null,
+          sessions ? (text, name) => sessions.spawnBy(Number(mcp[2]), text, name) : null);
         if (!out) { res.writeHead(202); return res.end(); }
         return json(200, out);
       }
@@ -190,8 +213,19 @@ export function createServer({ log, sessions = null, room = null, shell = proces
       // カードを畳む・広げる（人が押したとき）
       if (route === "POST /api/fold" || route === "POST /api/low") {
         const b = await readJson(req);
-        if (!log.state.sessions.some((x) => x.id === b.session)) return json(404, { ok: false, message: "そのセッションはない" });
+        const x = log.state.sessions.find((y) => y.id === b.session);
+        if (!x) return json(404, { ok: false, message: "そのセッションはない" });
+        if (route === "POST /api/fold" && b.on && sessions) return json(200, { ok: true, ...fold(x) });
         return json(200, { ok: true, record: log.add(route === "POST /api/fold" ? "fold" : "low", { session: b.session, on: b.on }) });
+      }
+      // 人がカードの名前・頼みを直す（空なら、名前はセッションに任せ直し、頼みは起こした発言に戻す）
+      if (route === "POST /api/name") {
+        const b = await readJson(req);
+        if (!log.state.sessions.some((x) => x.id === b.session)) return json(404, { ok: false, message: "そのセッションはない" });
+        const out = [];
+        if (b.name != null) out.push(log.add("name", { session: b.session, name: b.name, by: "human" }));
+        if (b.goal != null) out.push(log.add("goal", { session: b.session, text: b.goal, by: "human" }));
+        return json(200, { ok: true, records: out });
       }
       // 計画の「人がやる」項目を、人が押して済みにする・戻す。動いているセッションにはすぐ伝える
       if (route === "POST /api/check") {

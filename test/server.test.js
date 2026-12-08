@@ -233,6 +233,58 @@ test("カードを畳む・広げる。ないセッションは断る", async ()
   close();
 });
 
+test("畳む：仕上げてから（既定）なら、やり残しがありそうなものはセッションに仕上げを頼んで畳み待ちにする。done で終えたら畳む。もう一度畳めばすぐ畳む", async () => {
+  const log = new Log(), asked = [], stopped = [], closed = [];
+  const sessions = { finish: (id) => asked.push(id), unfinish: () => {}, stop: (id) => stopped.push(id), close: (id) => closed.push(id) };
+  const server = createServer({ log, sessions });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const fold = (session) => fetch(`${base}/api/fold`, { method: "POST", body: JSON.stringify({ session, on: true }) }).then((r) => r.json());
+  // 人を待って止まったもの：仕上げを頼み、done で終えたら畳む
+  log.add("open", { session: 1, name: "a" });
+  log.add("end", { session: 1, result: "x" });
+  assert.equal((await fold(1)).finishing, true);
+  assert.deepEqual(asked, [1]);
+  const x = log.state.sessions[0];
+  assert.equal(x.closing, true);
+  log.add("turn", { session: 1, says: [] });
+  log.add("done", { session: 1 });
+  log.add("end", { session: 1, result: "片付けた" });
+  assert.equal(x.folded, true);
+  assert.equal(x.closing, undefined);
+  // 閉じない理由を答えたら（done なし）、開いたまま
+  log.add("open", { session: 2, name: "b" });
+  log.add("end", { session: 2, result: "x" });
+  await fold(2);
+  log.add("turn", { session: 2, says: [] });
+  log.add("end", { session: 2, result: "CI を待っているので閉じない" });
+  const y = log.state.sessions[1];
+  assert.deepEqual([y.folded, y.closing], [false, undefined]);
+  // 動いているもので畳み待ちのとき、もう一度畳めば止めて畳む
+  log.add("turn", { session: 2, says: [] });
+  await fold(2);
+  assert.equal(y.closing, true);
+  await fold(2);
+  assert.deepEqual(stopped, [2]);
+  log.add("end", { session: 2, stopped: true });
+  assert.equal(y.folded, true);
+  // 終えたもの（自分の項目が残っていない）・すぐの設定は、すぐ畳んでプロセスも閉じる
+  log.add("open", { session: 3, name: "c" });
+  log.add("turn", { session: 3, says: [] });
+  log.add("done", { session: 3 });
+  log.add("end", { session: 3, result: "x" });
+  assert.equal((await fold(3)).finishing, undefined);
+  assert.equal(log.state.sessions[2].folded, true);
+  assert.deepEqual(closed, [3]);
+  log.add("set", { key: "close", value: "now" });
+  log.add("open", { session: 4, name: "d" });
+  log.add("end", { session: 4, result: "x" });
+  await fold(4);
+  assert.equal(log.state.sessions[3].folded, true);
+  assert.deepEqual(asked, [1, 2, 2]);
+  server.closeAll();
+});
+
 test("作業する場所を変える：あるフォルダだけ。画面から押したときだけ。シェルはそのセッションの場所で動く", async () => {
   const fsm = await import("node:fs"), osm = await import("node:os"), pathm = await import("node:path");
   const room = fsm.mkdtempSync(pathm.join(osm.tmpdir(), "dyve-room-"));

@@ -4,7 +4,7 @@
 
 ## 守ること
 - `PLAN.md` の「作らないもの」は、試して要るとわかるまで作らない。足すときは PLAN.md を先に直す
-- 画面はダイアログを出さない・フォーカスを奪わない・音を鳴らさない（`test/ui.test.js` が確かめる）。フォーカスを動かすのは、人がキーで頼んだときだけ（vim の画面のモードの i と /、ジャンプで欄を選んだとき。`keyFocus` の一か所）
+- 画面はダイアログを出さない・フォーカスを奪わない・音を鳴らさない（`test/ui.test.js` が確かめる）。フォーカスを動かすのは、人がキーで頼んだときだけ（vim の画面のモードの i と /、r・R で名前・頼みを直すとき、ジャンプで欄を選んだとき。`keyFocus` の一か所）
 - ボタンは文字で作らない。アイコンだけ（説明は title）か、アイコンと短い名前のチップ（`iconBtn`・`chipBtn`。`test/ui.test.js` が確かめる）
 - セッションに権限の確認を挟まない（流れを止めるため）。危ない操作は Claude Code の auto の判定に任せる
 
@@ -13,7 +13,7 @@
 - `src/state.js`：記録の種類と、記録から状態を作るところ
 - `src/log.js`：追記だけの記録
 - `src/kakari.js`：係（発言の届け先を決める）
-- `src/mcp.js`：セッションと係に貸す道具（MCP の口。セッションには ask・plan・done・name・relay・pass・quiet、係には session・ask）
+- `src/mcp.js`：セッションと係に貸す道具（MCP の口。セッションには ask・plan・done・name・relay・pass・open・quiet、係には session・ask）
 - `src/sessions.js`：セッション（Claude Code を起こし、続きを頼む）
 - `src/images.js`：貼った画像を置く・読む
 - `src/outputs.js`：道具の中身（差分・結果）・考え・サブエージェントの文を置く・読む（記録には入れない）

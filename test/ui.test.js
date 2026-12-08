@@ -23,10 +23,10 @@ test("画面の言葉は L にまとめる", () => {
 
 test("ダイアログを出さない・フォーカスを奪わない・音を鳴らさない", () => {
   assert.doesNotMatch(script, /\b(alert|confirm|prompt)\s*\(/);
-  // フォーカスを動かすのは keyFocus の中だけで、それを呼ぶのは画面のモードで人が i か / を押したときと、ジャンプで欄を選んだときだけ
+  // フォーカスを動かすのは keyFocus の中だけで、それを呼ぶのは画面のモードで人が i か / を押したとき、r・R で名前・頼みを直すとき、ジャンプで欄を選んだときだけ
   assert.deepEqual(script.match(/\.focus\s*\(/g), [".focus("]);
   assert.match(script, /^function keyFocus\(el\) \{\n  el\.focus\(\);\n\}$/m);
-  assert.equal(script.match(/keyFocus\(/g).length, 3);
+  assert.equal(script.match(/keyFocus\(/g).length, 4);
   assert.doesNotMatch(script, /autofocus/);
   assert.doesNotMatch(html, /autofocus/);
   assert.doesNotMatch(script, /new Audio|AudioContext|\.play\s*\(|speechSynthesis/);
@@ -98,7 +98,8 @@ test("返ってきた文の最初の一行", () => {
 // 画面の関数を取り出して、まとめて動かす（esc と inline と md）
 const grab = (name) => html.match(new RegExp(`^function ${name}\\([\\s\\S]*?^}$`, "m"))[0];
 const mdOf = (rules = []) => new Function(`const esc = ${html.match(/^const esc = (.*);$/m)[1]};
-const L = { copyCode: "c", run: "r", running: "…", exit: (c) => "exit " + c };
+const L = { copyCode: "c", run: "r", running: "…", exit: (c) => "exit " + c, to: (s, n) => "→ " + s + " " + n };
+let state = { sessions: [] }, symMap = null, symOf = null;
 const runs = new Map();
 const runKey = ${html.match(/^const runKey = (.*);$/m)[1]};
 let runSid = null;
@@ -106,8 +107,18 @@ const withSid = ${html.match(/^const withSid = (.*);$/m)[1]};
 const SHELL = ${html.match(/^const SHELL = (.*);$/m)[1]};
 const FILE = ${html.match(/^const FILE = (.*);$/m)[1]};
 let LINK_RULES = [];
-${["linkify", "fileLink", "inline", "codeBlock", "md", "excerptOf"].map(grab).join("\n")};
-return (rules) => { LINK_RULES = rules; return { inline, md, linkify, runs, runKey, withSid, excerptOf }; };`)()(rules);
+${["symChips", "linkify", "fileLink", "inline", "inlineText", "codeBlock", "md", "excerptOf"].map(grab).join("\n")};
+return (rules) => { LINK_RULES = rules; return { inline, md, linkify, runs, runKey, withSid, excerptOf, setState: (s) => { state = s; } }; };`)()(rules);
+
+test("文の中の「X「名前」」は、いま一覧にある記号だけを、そのパネルを覗く札にする", () => {
+  const { inline, md, setState } = mdOf();
+  setState({ sessions: [{ id: 3, sym: "L", name: "出口" }, { id: 4, sym: "H", name: "消えた", hidden: true }] });
+  assert.match(inline("L「出口の設定」に答える"), /^<span class="symchip" data-go="3" role="link" title="→ L 出口"><b>L<\/b>出口の設定<\/span>に答える$/);
+  // 一覧にない記号・英字の語の一部・形の違うものは、そのまま
+  assert.equal(inline("H「消えた」と PR「12」と AL「x」"), "H「消えた」と PR「12」と AL「x」");
+  assert.doesNotMatch(inline("L の朝会"), /symchip/);
+  assert.match(md("- L「出口」で続ける"), /<li><span class="symchip" data-go="3"/);
+});
 
 test("マークダウン：一行の中", () => {
   const { inline } = mdOf();

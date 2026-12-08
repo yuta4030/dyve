@@ -132,9 +132,10 @@ async function session() {
       buf = buf.slice(i + 1);
       try {
         const j = JSON.parse(line);
-        // 制御の頼み：interrupt だけを受け、答える（ほかは読み流す）
+        // 制御の頼み：interrupt と mcp_status（つながっている MCP はない）を受け、答える（ほかは読み流す）
         if (j.type === "control_request") {
           if (j.request?.subtype === "interrupt") { abort = working; out({ type: "control_response", response: { subtype: "success", request_id: j.request_id } }); }
+          if (j.request?.subtype === "mcp_status") out({ type: "control_response", response: { subtype: "success", request_id: j.request_id, response: { mcpServers: [] } } });
           continue;
         }
         // 画像を添えた発言は、文のあとに枚数を書いたことにする

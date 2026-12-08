@@ -18,7 +18,7 @@ test("MCP：始まりのあいさつと道具の一覧に答え、通知には�
   assert.deepEqual(init.result.capabilities, { tools: {} });
   assert.equal(answer(log, 1, { jsonrpc: "2.0", method: "notifications/initialized" }), null);
   const list = answer(log, 1, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "plan", "done", "name", "relay", "pass", "quiet"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "plan", "done", "name", "relay", "pass", "open", "quiet"]);
   assert.equal(answer(log, 1, { jsonrpc: "2.0", id: 3, method: "server/discover" }).error.code, -32601);
   assert.ok(TOOLS.every((t) => t.inputSchema.type === "object"));
 });
@@ -70,6 +70,36 @@ test("relay：ほかのセッションに伝言を届ける。宛先・自分・
   assert.equal(answer(log, 1, { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "relay", arguments: { to: "B", text: "x" } } }).result.isError, true);
 });
 
+test("relay の宛先を all にすると掲示：チャットに出て、ほかのセッションの次のターンの頭に載る。リセットで消える", async () => {
+  const { noticeNote } = await import("../src/sessions.js");
+  const log = setup();
+  log.add("open", { session: 2, name: "検証" });
+  const r = answer(log, 2, { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "relay", arguments: { to: "all", text: "検証に出すときは B に頼む" } } });
+  assert.match(r.result.content[0].text, /掲示/);
+  assert.deepEqual(log.state.notices.map((n) => [n.by, n.text]), [[2, "検証に出すときは B に頼む"]]);
+  assert.equal(log.state.chat.at(-1).notice, log.state.notices[0].seq);
+  assert.match(noticeNote(log.state, 1), /B「検証」：検証に出すときは B に頼む/);
+  assert.equal(noticeNote(log.state, 2), "");
+  assert.equal(noticeNote(log.state, 1, log.state.notices[0].seq), "");
+  log.add("reset", {});
+  assert.deepEqual(log.state.notices, []);
+  log.add("undo", {});
+  assert.equal(log.state.notices.length, 1);
+});
+
+test("open：頼み文で新しいセッションを起こす。空・多すぎ・口がないときは断る", () => {
+  const log = setup();
+  const made = [];
+  const spawn = (text, name) => { const id = 10 + made.length; log.add("open", { session: id, name: name || "仮" }); made.push([text, name]); return id; };
+  const open = (args, s = spawn) => answer(log, 1, { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "open", arguments: args } }, null, null, s);
+  assert.equal(open({ tasks: [] }).result.isError, true);
+  assert.equal(open({ tasks: Array.from({ length: 6 }, (_, i) => ({ text: `t${i}` })) }).result.isError, true);
+  assert.equal(open({ tasks: [{ text: "x" }] }, null).result.isError, true);
+  const r = open({ tasks: [{ text: "請求書の下書きを作る", name: "請求書" }, { text: "会議の部屋を取る" }] });
+  assert.match(r.result.content[0].text, /B「請求書」・C「仮」を起こして頼んだ/);
+  assert.deepEqual(made, [["請求書の下書きを作る", "請求書"], ["会議の部屋を取る", ""]]);
+});
+
 test("name：セッションの名前を付ける（仮の名前でなくなる）。空なら断る。質問はだれが下げたか残す", () => {
   const log = setup();
   log.add("open", { session: 2, name: "https://exa…", temp: true });
@@ -81,6 +111,23 @@ test("name：セッションの名前を付ける（仮の名前でなくなる�
   call(log, "ask", { questions: [{ title: "案", options: [{ label: "甲" }, { label: "乙" }] }] }, 2);
   call(log, "ask", { questions: [] }, 2);
   assert.equal(x.flow.at(-1).text, "セッションが質問を下げた");
+});
+
+test("name：goal で頼みも書く。人が直した名前・頼みはセッションが変えられない。人が空にすれば任せ直す", () => {
+  const log = setup();
+  call(log, "name", { name: "請求書", goal: "来月分の請求書を出せる形にする" });
+  const x = log.state.sessions[0];
+  assert.deepEqual([x.name, x.goal], ["請求書", "来月分の請求書を出せる形にする"]);
+  log.add("name", { session: 1, name: "請求 12 月", by: "human" });
+  log.add("goal", { session: 1, text: "12 月分だけ出す", by: "human" });
+  const r = call(log, "name", { name: "請求書まとめ", goal: "全部まとめる" });
+  assert.match(r.result.content[0].text, /人が「請求 12 月」と付けたので変えない。頼みは人が書いたので変えない/);
+  assert.deepEqual([x.name, x.goal, x.nameBy], ["請求 12 月", "12 月分だけ出す", "human"]);
+  log.add("name", { session: 1, name: "", by: "human" });
+  log.add("goal", { session: 1, text: "", by: "human" });
+  assert.equal(x.goal, undefined);
+  call(log, "name", { name: "請求書まとめ" });
+  assert.equal(x.name, "請求書まとめ");
 });
 
 test("係の道具：session でセッションの近ごろのやり取りを読み、ask で届け先を人に聞く（届け先が決まった発言には聞けない）", () => {

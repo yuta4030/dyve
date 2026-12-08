@@ -63,7 +63,7 @@ test("起こしっぱなしで発言を流し込む形。道具を絞らず、�
   // dyve の道具の口を足すときは、その道具だけ聞かずに使える
   const c = claudeArgs({ prompt: "P", mcp: "http://127.0.0.1:1/mcp/k/3" });
   assert.deepEqual(JSON.parse(c[c.indexOf("--mcp-config") + 1]), { mcpServers: { dyve: { type: "http", url: "http://127.0.0.1:1/mcp/k/3" } } });
-  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet"]);
+  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet", "mcp__dyve__open"]);
 });
 
 test("一ターン：出来事を記録し、結果で待ちになる。中で呼ばれたものは出さない。プロセスは起きたまま", async () => {
@@ -637,6 +637,36 @@ test("MCP のつながり：ターンの終わりに mcp_status で読み直す�
   assert.equal(procs[0].controls.length, n + 1);
 });
 
+test("起こしてすぐの発言は、MCP が pending を抜けるまで待って流す。待ちきれなかったものは、つながったら一度つなぎ直す", async () => {
+  const log = new Log(), f = fakeSpawn();
+  const sessions = new Sessions({ log, spawn: f.spawn, room: "/room", prompt: "P", mcpWait: 3000 });
+  const st = (p, servers) => { const c = p.controls.filter((x) => x.request.subtype === "mcp_status").at(-1); p.emit({ type: "control_response", response: { subtype: "success", request_id: c.id, response: { mcpServers: servers } } }); };
+  // つながり終えれば、すぐ流す
+  const a = sessions.open("a");
+  const r = log.add("say", { text: "一つめ" }); log.add("route", { say: r.seq, session: a }); sessions.send(a, r.seq);
+  assert.equal(f.procs[0].writes.length, 0);
+  st(f.procs[0], [{ name: "slow", status: "pending" }]);
+  assert.equal(f.procs[0].writes.length, 0);
+  await new Promise((ok) => setTimeout(ok, 600));
+  assert.equal(f.procs[0].writes.length, 0);
+  st(f.procs[0], [{ name: "slow", status: "connected" }]);
+  assert.equal(f.procs[0].writes.length, 1);
+  sessions.mcpWait = 200;
+  // 待ちきれなければ流し、あとでつながったら一度だけつなぎ直す
+  const b = sessions.open("b");
+  const q = log.add("say", { text: "二つめ" }); log.add("route", { say: q.seq, session: b }); sessions.send(b, q.seq);
+  st(f.procs[1], [{ name: "slow", status: "pending" }]);
+  await new Promise((ok) => setTimeout(ok, 300));
+  assert.equal(f.procs[1].writes.length, 1);
+  sessions.mcpStatus(b);
+  st(f.procs[1], [{ name: "slow", status: "connected" }]);
+  assert.deepEqual(f.procs[1].controls.at(-1).request, { subtype: "mcp_reconnect", serverName: "slow" });
+  const n = f.procs[1].controls.length;
+  sessions.mcpStatus(b);
+  st(f.procs[1], [{ name: "slow", status: "connected" }]);
+  assert.equal(f.procs[1].controls.length, n + 1);
+});
+
 test("MCP にログインする：ログインを待っている起きたセッションに mcp_authenticate を頼み、ログインのページの URL を返す", async () => {
   const { log, sessions, say, procs } = setup();
   assert.deepEqual(await sessions.mcpLogin("slack"), { ok: false, message: "no-live" });
@@ -888,4 +918,50 @@ test("同じ場所で動いているほかのセッションがいれば、タ�
   const c = log.add("open", { session: 99, name: "別", room: "/other" }).seq && 99;
   say("別の仕事", c);
   assert.doesNotMatch(procs.at(-1).writes.at(-1), /同じ場所で/);
+});
+
+test("open で起こしたセッションには、起こした者からの頼みとして届く。掲示は新しいセッションの最初のターンと、ほかのセッションの次のターンに一度だけ載る", async () => {
+  const { log, sessions, say, procs, answer } = setup();
+  const a = sessions.open("朝会");
+  say("今日の作業を挙げて", a);
+  await answer(0);
+  log.add("notice", { session: a, text: "検証は A に頼む" });
+  const b = sessions.spawnBy(a, "請求書の下書きを作る", "請求書");
+  const x = log.state.sessions.find((y) => y.id === b);
+  assert.equal(x.name, "請求書");
+  assert.ok(!x.temp);
+  const w = procs[1].writes[0];
+  assert.match(w, /A「朝会」があなたを起こして頼んだこと/);
+  assert.match(w, /このボードの掲示[^\n]*\n- A「朝会」：検証は A に頼む/);
+  assert.match(w, /請求書の下書きを作る/);
+  assert.equal(log.state.said.at(-1).spawn, true);
+  // 出した本人には載せない
+  say("続けて", a);
+  assert.doesNotMatch(procs[0].writes.at(-1), /掲示/);
+  // 二度目のターンには載せない
+  await answer(1);
+  say("続けて", b);
+  assert.doesNotMatch(procs[1].writes.at(-1), /掲示/);
+  // 名前がなければ仮
+  const c = sessions.spawnBy(a, "会議の部屋を取る");
+  assert.ok(log.state.sessions.find((y) => y.id === c).temp);
+});
+
+test("畳む前の仕上げ：止まっていれば次のターンの頭で、答えている途中なら差し込みで頼む。仕上げて畳んだらプロセスを閉じる", async () => {
+  const { log, sessions, say, procs, answer } = setup();
+  const a = sessions.open("a");
+  say("調べて", a);
+  // 答えている途中：そのまま差し込む
+  sessions.finish(a);
+  assert.match(procs[0].writes.at(-1), /^［dyve：人がこのパネルを閉じようとしている/);
+  await answer(0);
+  // 止まっている：発言なしのターンを起こし、頭に添える
+  log.add("fold", { session: a, on: true, finish: true });
+  sessions.finish(a);
+  assert.match(procs[0].writes.at(-1), /このセッションは A「a」[\s\S]*人がこのパネルを閉じようとしている/);
+  assert.equal(log.state.sessions[0].status, "run");
+  log.add("done", { session: a });
+  await answer(0);
+  assert.equal(log.state.sessions[0].folded, true);
+  assert.equal(procs[0].ended, true);
 });

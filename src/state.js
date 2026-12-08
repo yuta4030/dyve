@@ -1,13 +1,15 @@
 // 状態：記録を頭から一件ずつ当てて作る。データに持つのは記録だけで、状態はいつも作り直せる
 //   say   { id, text, peek, to, images, of, by } 人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
 //                                          by は、セッションからの伝言（relay）のとき、送ったセッション。人の発言ではない
+//                                          spawn は、セッションが dyve の open で新しく起こしたときの頼み（by が起こしたセッション）
 //                                          of は、係が分けて届けた発言の写し（元の発言の id）。チャットには元の発言の下に並ぶ
 //   route { say, session | null, error, fair, ref, from, quote, part, self, by, pass } 届け先（null はどこにも届けない。self は係が答える問い）。もう届け先がある発言なら、人が付け替えた
 //     pass：受け持ちでないとして、セッションが dyve の pass で回した（回したセッション）
 //     by：係が決めたときの、係が返したまま（says）・上のモデルに聞き直したか（hard）・ターン数（turns）・時間（ms）。状態には使わず、記録に残すだけ
 //                                          part は、分けて届けたとき、その先が受け持つところ（係が付けた短い名前）
 //                                          ref・from・quote は発言の「それ」が指すもの（前の発言の id、セッションとそのときの最後の答え）
-//   fold  { session, on }                  人がカードを畳んだ（on）・広げた
+//   fold  { session, on, finish }          人がカードを畳んだ（on）・広げた。finish は、畳む前にセッションに仕上げてもらう（畳み待ち。
+//                                          そのターンを done で終えたら畳み、done なしで終えたら開いたまま。畳み待ちでもう一度畳めば、止まりしだい畳む）
 //   low   { session, on }                  人がカードを後回しにした（on）・戻した。開いたまま一覧の後ろで薄く出る。動きだしても戻さない
 //   cancel { say }                         人が発言を取り消した
 //   rewind { session, say, files }         人がセッションを、その発言の手前まで巻き戻した（say はターンの最初の発言。files ならファイルも戻した）
@@ -29,7 +31,9 @@
 //   restart { session, lost }              人が、セッションを起動し直した（プロセスを閉じ、同じ会話で起こし直して MCP と設定を読み直させ、起動し直したと伝える）。lost は、いっしょに止まった裏のもの
 //   ctx   { session, used, window }        いまのコンテキストの大きさと窓（トークン）。窓の 2% より動いたときと、ターンの終わり
 //   compact { session, phase, trigger, pre } 要約（compact）の始まり（start）と終わり（done。trigger は auto か manual、pre は要約する前の大きさ）
-//   name  { session, name }                セッションが dyve の道具（name）で自分の名前を付けた
+//   name  { session, name, by }            セッションが dyve の道具（name）で自分の名前を付けた。by が human なら人が画面で直した（それからはセッションが付け直せない。
+//                                          人が空にしたら、名前はそのままでセッションに任せ直す）
+//   goal  { session, text, by }            この仕事の頼み（目的を一行で）。セッションが dyve の name で書いたか、人が画面で直した（by が human なら固定。空なら起こした発言に戻す）
 //   mcp   { session, servers }             セッションの MCP のつながり。起きたとき・ターンの終わり・人が一覧を開いたときに読む（{ name, status, error }。
 //                                          status は connected・failed・needs-auth・pending・disabled と、dyve が置く later（眠っているので、次に起きたときにつなぐ））。
 //                                          変わったときと、前に置いてから 5 分より経ったときだけ（記録の時刻が、いつの状態かになる）
@@ -57,6 +61,7 @@
 //   call  { name }                         人が、係の呼び名を変えた（画面の言葉・係への指示・声の呼びかけに使う。前の名前「係」でも呼べる）
 //   k2    { session, act, rules, decision, proposal } セッションが k2down に記録した（act は apply・reject・propose。セッションが打ったコマンドから dyve が拾う）
 //                                          rules はルールの ID、proposal は出した提案の ID（propose のとき）。振り返りで、どのルールがどれだけ使われたかを見るため
+//   notice { session, text }               セッションが relay の宛先を「全員」にした掲示。いまのボードのセッションに、次のターンの頭で届く（あとから起こすものにも）。リセットで消える
 //   reset { sessions }                     画面をまっさらにする（チャットを空にし、動いていないセッションを一覧から外す。保留・裏で動いているものは残す）。外したものは履歴に残る。
 //                                          sessions があれば、外すのは人が選んだそれだけ（動いているもの・裏で動いているものは選んでも外さない）
 //   restore { era, session }               履歴の区切り（era はそのリセットの seq）に戻る。いまの画面は履歴へ入る。
@@ -74,9 +79,10 @@ export function symOf(n) {
 // 設定：名前 -> 取れる値（最初のものが既定）
 //   send：声の送り方（pause は間があいたらまとめて、each は区切りごとにすぐ）。pause：間の秒数。fair：係が清書するか
 //   opener：返事の中のファイルを押したときに開くもの（os は OS の既定のアプリ）。keys：キー操作（vim なら入力欄と画面を vim のキーで動かす）
+//   close：人が畳むとき（finish は、やり残しがありそうならセッションに仕上げてもらってから畳む。now はすぐ畳む）
 //   pair：質問が出ているカード（side は幅があれば二枚分で左に答え・右に質問、stack は一枚分で答えの下に質問）
 //   diff・out・think・subtext：覗いた画面に出すもの（書き換えの差分・道具の結果・考え・サブエージェントの文）
-export const SETTINGS = { send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [false, true], opener: ["os", "vscode"], keys: ["plain", "vim"], pair: ["side", "stack"],
+export const SETTINGS = { send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [false, true], opener: ["os", "vscode"], keys: ["plain", "vim"], pair: ["side", "stack"], close: ["finish", "now"],
   diff: [true, false], out: [true, false], think: [true, false], subtext: [true, false] };
 const defaults = () => Object.fromEntries(Object.entries(SETTINGS).map(([k, v]) => [k, v[0]]));
 
@@ -116,7 +122,7 @@ function useRoom(state, p) {
   state.rooms = [p, ...state.rooms.filter((q) => q !== p)].slice(0, ROOMS);
 }
 
-export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], undo: null, settings: defaults(), call: CALL, k2: [], quota: null, links: [], room: null, rooms: [], history: [] });
+export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], notices: [], undo: null, settings: defaults(), call: CALL, k2: [], quota: null, links: [], room: null, rooms: [], history: [] });
 
 // 一覧に出ているセッション
 export const AGENT_KINDS = ["agent", "bgagent", "shell"];
@@ -163,8 +169,9 @@ export const KINDS = {
   say: (b) => {
     const images = (Array.isArray(b.images) ? b.images : []).filter((n) => IMAGE_NAME.test(n)).slice(0, 10);
     const text = String(b.text ?? "").trim() || (images.length ? "（画像）" : "");
-    return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}), ...(Number.isInteger(b.of) ? { of: b.of } : {}), ...(Number.isInteger(b.by) ? { by: b.by } : {}) };
+    return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}), ...(Number.isInteger(b.of) ? { of: b.of } : {}), ...(Number.isInteger(b.by) ? { by: b.by } : {}), ...(Number.isInteger(b.by) && b.spawn ? { spawn: true } : {}) };
   },
+  notice: (b) => ({ session: need(b.session, "セッション"), text: need(String(b.text ?? "").trim(), "掲示") }),
   route: (b) => ({ say: need(b.say, "発言"), session: b.session ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.fair ? { fair: String(b.fair).trim() } : {}),
     ...(Array.isArray(b.ref) && b.ref.length ? { ref: b.ref.filter(Number.isInteger) } : {}),
     ...(Number.isInteger(b.from) && b.quote ? { from: b.from, quote: String(b.quote) } : {}),
@@ -184,7 +191,10 @@ export const KINDS = {
     rules: (Array.isArray(b.rules) ? b.rules : []).map(String).filter((id) => /^R(-[0-9a-z]{5}|\d{3,})$/.test(id)).slice(0, 20),
     ...(b.decision ? { decision: String(b.decision).slice(0, 80) } : {}), ...(b.proposal && /^P-[0-9a-z]{5}$/.test(b.proposal) ? { proposal: String(b.proposal) } : {}) }),
   open: (b) => ({ session: need(b.session, "セッション"), name: String(b.name ?? "").trim() || "頼まれたこと", ...(b.room ? { room: String(b.room) } : {}), ...(b.temp ? { temp: true } : {}) }),
-  name: (b) => ({ session: need(b.session, "セッション"), name: need(String(b.name ?? "").trim().slice(0, 30), "名前") }),
+  name: (b) => b.by === "human"
+    ? { session: need(b.session, "セッション"), name: String(b.name ?? "").replace(/\s+/g, " ").trim().slice(0, 30), by: "human" }
+    : { session: need(b.session, "セッション"), name: need(String(b.name ?? "").trim().slice(0, 30), "名前") },
+  goal: (b) => ({ session: need(b.session, "セッション"), text: String(b.text ?? "").replace(/\s+/g, " ").trim().slice(0, 300), ...(b.by === "human" ? { by: "human" } : {}) }),
   mcp: (b) => ({ session: need(b.session, "セッション"), servers: (Array.isArray(b.servers) ? b.servers : []).slice(0, 40)
     .map((m) => ({ name: String(m?.name ?? "").slice(0, 60), status: String(m?.status ?? "").slice(0, 30), ...(m?.error ? { error: String(m.error).slice(0, 300) } : {}) })).filter((m) => m.name) }),
   agents: (b) => ({ session: need(b.session, "セッション"), live: (Array.isArray(b.live) ? b.live : []).map(String),
@@ -212,7 +222,7 @@ export const KINDS = {
   rewind: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), ...(b.files ? { files: true } : {}) }),
   prompt: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), uuid: String(need(b.uuid, "ID")) }),
   cancel: (b) => ({ say: need(b.say, "発言") }),
-  fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
+  fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on, ...(b.on && b.finish ? { finish: true } : {}) }),
   low: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
   asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(Array.isArray(b.keep) ? { keep: b.keep.filter(Number.isInteger) } : {}),
     ...(["session", "human", "dyve"].includes(b.by) ? { by: b.by } : {}),
@@ -260,6 +270,8 @@ function shelve(state, r) {
   if (state.chat.length || hide.length) state.history.push({ at: r.at, seq: r.seq, since: state.since, chat: state.chat, sessions: hide.map((x) => x.id) });
   for (const x of hide) x.hidden = true;
   state.chat = [];
+  // 掲示はボードごと
+  state.notices = [];
   state.since = r.seq;
   return hide.map((x) => x.id);
 }
@@ -274,7 +286,7 @@ export function step(state, r) {
   };
   switch (r.kind) {
     case "say": {
-      const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}), ...(r.of != null ? { of: r.of } : {}), ...(r.by != null ? { by: r.by } : {}) };
+      const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}), ...(r.of != null ? { of: r.of } : {}), ...(r.by != null ? { by: r.by } : {}), ...(r.spawn ? { spawn: true } : {}) };
       state.said.push(s);
       // 分けて届けた写しは、チャットでは元の発言の下に並べる
       if (r.of == null) state.chat.push({ say: s.id });
@@ -337,7 +349,27 @@ export function step(state, r) {
     }
     case "name": {
       const x = ses(r.session);
-      if (x) { x.name = r.name; x.temp = false; }
+      if (!x) break;
+      // 人が直した名前は、セッションには付け直させない（人が空にしたら任せ直す）
+      if (r.by === "human") {
+        if (r.name) { x.name = r.name; x.temp = false; x.nameBy = "human"; }
+        else delete x.nameBy;
+        break;
+      }
+      if (x.nameBy === "human") break;
+      x.name = r.name; x.temp = false;
+      break;
+    }
+    case "goal": {
+      const x = ses(r.session);
+      if (!x) break;
+      if (r.by === "human") {
+        if (r.text) { x.goal = r.text; x.goalBy = "human"; }
+        else { delete x.goal; delete x.goalBy; }
+        break;
+      }
+      if (x.goalBy === "human") break;
+      if (r.text) x.goal = r.text;
       break;
     }
     case "mcp": {
@@ -442,8 +474,14 @@ export function step(state, r) {
     }
     case "fold": {
       const x = ses(r.session);
+      if (!x) break;
+      // 仕上げてから畳む：畳み待ちにして、そのターンの終わりで決める（前の「終えた」は数えない）
+      if (r.finish) { x.closing = true; x.finished = false; break; }
+      // 畳み待ちで動いているものをもう一度畳んだ：止まりしだい畳む
+      if (r.on && x.closing && x.status === "run") { x.closing = "now"; break; }
       // 畳めるのは止まっているものだけ
-      if (x) x.folded = r.on && x.status !== "run" && x.status !== "idle";
+      x.folded = r.on && x.status !== "run" && x.status !== "idle";
+      delete x.closing;
       break;
     }
     case "cancel": {
@@ -483,6 +521,8 @@ export function step(state, r) {
       if (r.says.length) x.finished = false;
       // 人の発言が差し込まれたら、張り直しだけのターンではなくなる（答えを人に返す）
       if (r.says.length) delete x.hush;
+      // 畳み待ちのあいだに人が話しかけたら、畳むのはやめる（また使うので）
+      if (r.says.some((id) => state.said.find((p) => p.id === id)?.by == null)) delete x.closing;
       for (const id of r.says) {
         const s = state.said.find((p) => p.id === id);
         if (s) x.flow.push({ who: "human", text: s.fair ?? s.text, say: id, ...(s.by != null ? { by: s.by } : {}) });
@@ -523,6 +563,8 @@ export function step(state, r) {
       if (r.stopped) {
         // 人が止めたものは、チャットに返さない（止めたのは人なので知っている）
         x.status = "stop";
+        // 畳み待ちで止めたものは、そのまま畳む
+        if (x.closing) { x.folded = true; delete x.closing; }
         // いっしょに止まったもの・動いたままのものと、画面に残した質問を書く
         x.flow.push({ who: "note", text: `止めた${r.lost?.length ? `。裏で動いていた ${r.lost.join("・")} も止まった` : ""}${r.kept?.length ? `。裏の ${r.kept.join("・")} は動いたまま` : ""}${x.asks ? "。質問は画面に残してある" : ""}` });
         // ターンだけを止めたときは、裏のものは動いたまま
@@ -542,6 +584,12 @@ export function step(state, r) {
       }
       // 終えたと言ったターンは「終了」、ほかは人を「待ち」
       x.status = r.error ? "fail" : x.finished ? "done" : "wait";
+      // 畳み待ち：仕上げて done で終えたら畳む。done なしで終えたら（閉じない理由を答えた）開いたまま
+      if (x.closing) {
+        if (x.closing === "now" || (x.finished && !r.error)) x.folded = true;
+        else x.flow.push({ who: "note", text: "閉じなかった（理由は答えに）" });
+        delete x.closing;
+      }
       // 返事が空のターン（裏でサブエージェントを待ったときなど）は、最後の本文を返事にする
       const said = x.flow.filter((f) => f.who === "ai").at(-1)?.text;
       x.last = r.error ? r.error : r.result?.trim() ? r.result : said ?? x.last;
@@ -574,6 +622,11 @@ export function step(state, r) {
       x.info = [];
       break;
     }
+    case "notice":
+      (state.notices ??= []).push({ seq: r.seq, at: r.at, by: r.session, text: r.text });
+      state.chat.push({ notice: r.seq, by: r.session, text: r.text });
+      state.undo = null;
+      break;
     case "room":
       useRoom(state, r.path);
       break;
@@ -594,7 +647,7 @@ export function step(state, r) {
       state.settings[r.key] = SETTINGS[r.key]?.includes(r.value) ? r.value : SETTINGS[r.key]?.[0];
       break;
     case "reset": {
-      const before = { since: state.since, chat: state.chat };
+      const before = { since: state.since, chat: state.chat, notices: state.notices ?? [] };
       state.undo = { ...before, hidden: shelve(state, r), seq: r.seq };
       break;
     }
@@ -630,6 +683,7 @@ export function step(state, r) {
       if (!u) break;
       for (const x of state.sessions) if (u.hidden.includes(x.id)) x.hidden = false;
       state.chat = [...u.chat, ...state.chat];
+      state.notices = [...(u.notices ?? []), ...(state.notices ?? [])];
       state.since = u.since;
       if (state.history.at(-1)?.seq === u.seq) state.history.pop();
       state.undo = null;
