@@ -25,7 +25,7 @@ export const TOOLS = [
   {
     name: "ask",
     description: [
-      "人に決めてもらうことがあるときに使う。人の画面の下に、質問が一問ずつ出て、人は選択肢を押して答える（自由に書くこともできる）。",
+      "人に決めてもらうことがあるときに使う。人の画面の下に、質問が一問ずつ出て、人は選択肢を押して答える（いくつも選べる問いは multi にする）。人は選択肢に但し書きを添えたり、書くだけで答えたりもできる（答えは「A（ただし〜）」の形で届く）。",
       "質問ごとに、なぜ聞くのか（背景）と、選択肢ごとにそれを選ぶと何が変わるか（効き目）を、人がそれだけ読んで決められるように文で書く。勧めるものがあれば recommended にする。",
       "答えは、人の次の発言として届く。呼んだあと、答えを待たずに進められることがなければ、そこでターンを終える。呼ぶたびに、前の質問は置き換わる。",
       "人が文章で答えた・もう要らなくなったなど、画面の質問を下げたいときは、questions を空にして呼ぶ。出し直したり下げたりすると、plan の項目の ask の番号は外れるので、答えを待っている項目があれば plan も書き直す。",
@@ -43,6 +43,7 @@ export const TOOLS = [
             properties: {
               title: { type: "string", description: `短い見出し（10 字くらい、${TITLE_MAX} 字まで。文にしない。説明は why に）` },
               why: { type: "string", description: "なぜ聞くのか。決めるのに要る背景" },
+              multi: { type: "boolean", description: "いくつでも選べる問いなら true（答えは「A、C」と並んで届く）" },
               options: {
                 type: "array",
                 minItems: 2,
@@ -181,6 +182,7 @@ export function questionsOf(args) {
   return qs.slice(0, 6).map((q) => ({
     title: clip(q?.title, 40),
     why: clip(q?.why, 600),
+    ...(q?.multi === true ? { multi: true } : {}),
     options: (Array.isArray(q?.options) ? q.options : []).slice(0, 6).map((o) => ({ label: clip(o?.label, 60), effect: clip(o?.effect, 300), ...(o?.recommended ? { recommended: true } : {}) })).filter((o) => o.label),
   })).filter((q) => q.title && q.options.length);
 }

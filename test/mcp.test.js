@@ -161,6 +161,9 @@ test("plan：計画の並びを記録に置く。長すぎるものや形の崩�
   call(log, "plan", { items: [{ text: "人数を決める", status: "done", note: "8 人にした" }, { text: "案を選ぶ", status: "doing", ask: 1 }, { text: "見積もる", status: "?" }, { text: "" }] });
   assert.deepEqual(log.state.sessions[0].plan, [{ text: "人数を決める", status: "done", note: "8 人にした" }, { text: "案を選ぶ", status: "doing", ask: 1 }, { text: "見積もる", status: "plan" }]);
   assert.equal(questionsOf({ questions: [{ title: "x".repeat(100), options: [{ label: "a" }] }] })[0].title.length, 40);
+  // いくつも選べる問いは multi を残す（true のときだけ）
+  assert.equal(questionsOf({ questions: [{ title: "t", multi: true, options: [{ label: "a" }] }] })[0].multi, true);
+  assert.equal("multi" in questionsOf({ questions: [{ title: "t", multi: "yes", options: [{ label: "a" }] }] })[0], false);
   assert.deepEqual(planOf({}), []);
 });
 

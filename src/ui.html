@@ -388,6 +388,11 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .asks .opt:hover { border-color: var(--run); }
 .asks .opt.on { border: 1.5px solid var(--run); background: color-mix(in srgb, var(--run) 8%, var(--panel)); }
 .asks .opt b { font-size: 12.5px; color: var(--run); }
+.asks .opts.multi .opt b::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border: 1.5px solid currentColor; border-radius: 2px; vertical-align: -1px; }
+.asks .opts.multi .opt.on b::before { background: currentColor; }
+.asks .qt .multi { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--sub); }
+.asks .qn { display: block; width: 100%; margin-top: 6px; padding: 4px 8px; font: inherit; font-size: 12.5px; color: var(--ink); background: var(--panel); border: 1px dashed var(--line); border-radius: 8px; resize: vertical; field-sizing: content; max-height: 8em; }
+.asks .qn:focus { outline: none; border: 1px solid var(--run); }
 .asks .opt span { font-size: 11.5px; color: var(--sub); }
 .icon { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; vertical-align: middle; }
 .icon:hover { background: var(--soft); text-decoration: none; }
@@ -760,6 +765,8 @@ const L = {
   askSendTitle: "選んだ答えを、まとめてこのセッションに送る",
   askDrop: "質問を下げる",
   askMini: "小さくする",
+  askNote: "書き添える（選んだものの但し書き。書くだけでも答えになる）",
+  askMulti: "いくつでも",
   askOpen: "広げる",
   askRef: (n) => `Q${n}`,
   plan: { plan: "これから", doing: "やっている", wait: "待っている", done: "済んだ" },
@@ -1528,6 +1535,8 @@ const recountCards = () => {
 new ResizeObserver(recountCards).observe($("#cards"));
 function renderCards() {
   const el = $("#cards");
+  // 質問に書き添えているあいだは描き直さない（打っている字が消えないように。欄を離れたら描く）
+  if (document.activeElement?.closest?.("#cards [data-qnote]")) return;
   const live = [...state.sessions.filter((x) => !x.hidden)].reverse();
   // 後回しにしたものは、開いたまま後ろへ
   const asking = (x) => !!x.asks && !x.low;
@@ -1573,30 +1582,41 @@ function renderCards() {
   }
 }
 
-// 質問への答え（送るまでは画面の中だけ）：セッション -> { seq（どの質問の束か）, at（いま見ている質問）, picked（質問 -> 選んだ名前）, small（小さくしているか） }
+// 質問への答え（送るまでは画面の中だけ）：セッション -> { seq（どの質問の束か）, at（いま見ている質問）, picked（質問 -> 選んだ名前の並び）, notes（質問 -> 書き添えた文）, small（小さくしているか） }
 const answers = new Map();
 const answerOf = (x) => {
   let a = answers.get(x.id);
   // 新しい質問が来たら、選んだものも小さくしていたのも忘れる
-  if (!a || a.seq !== x.asks?.seq) answers.set(x.id, (a = { seq: x.asks?.seq, at: 0, picked: {}, small: false, cur: null }));
+  if (!a || a.seq !== x.asks?.seq) answers.set(x.id, (a = { seq: x.asks?.seq, at: 0, picked: {}, notes: {}, small: false, cur: null }));
   return a;
 };
 // キーで選んでいる選択肢：動かしていなければ、選んだもの・勧めるもの・先頭の順
 const curOf = (a, q) => {
   const opts = q?.options ?? [];
   if (a.cur != null && a.cur < opts.length) return a.cur;
-  const picked = opts.findIndex((o) => o.label === a.picked[a.at]), best = opts.findIndex((o) => o.recommended);
+  const picked = opts.findIndex((o) => (a.picked[a.at] ?? []).includes(o.label)), best = opts.findIndex((o) => o.recommended);
   return picked >= 0 ? picked : best >= 0 ? best : 0;
 };
-// 選択肢を選ぶ：まだ答えていない次の質問へ進む
+// 一問の答え：選んだ名前を「、」でつなぎ、書き添えた文は括弧で（文だけでも答え）
+function ansOf(a, i) {
+  const picks = (a.picked[i] ?? []).join("\u3001"), note = oneLine(a.notes[i]);
+  return picks && note ? `${picks}\uff08${note}\uff09` : picks || note;
+}
+const gotOf = (x, a) => x.asks.questions.filter((_, i) => ansOf(a, i)).length;
+// 選択肢を選ぶ：一つを選ぶ問いは、選んでまだ答えていない次の質問へ進む。いくつも選べる問いは、選ぶ・外すを切り替えてそこに留まる
 function pickOpt(x, label) {
-  const a = answerOf(x), n = x.asks.questions.length;
-  a.picked[a.at] = label;
-  const next = [...Array(n).keys()].find((i) => i > a.at && !a.picked[i]);
+  const a = answerOf(x), qs = x.asks.questions, q = qs[a.at];
+  const was = a.picked[a.at] ?? [];
+  if (q?.multi) {
+    a.picked[a.at] = was.includes(label) ? was.filter((l) => l !== label) : q.options.map((o) => o.label).filter((l) => l === label || was.includes(l));
+    return renderPeek();
+  }
+  a.picked[a.at] = [label];
+  const next = [...qs.keys()].find((i) => i > a.at && !ansOf(a, i));
   if (next != null) { a.at = next; a.cur = null; }
   renderPeek();
 }
-const sendAnswers = (x) => post("/api/answer", { session: x.id, answers: Object.entries(answerOf(x).picked).map(([q, v]) => ({ q: Number(q), a: v })) });
+const sendAnswers = (x) => { const a = answerOf(x); return post("/api/answer", { session: x.id, answers: x.asks.questions.map((_, q) => ({ q, a: ansOf(a, q) })).filter((r) => r.a) }); };
 
 // 見出しの帯の右の情報：見たページ・書いたファイル（道具から）と、返事に出てきたリンクの決まりの言葉（課題の番号など）
 // その MCP の道具を、そのセッションで使った回数（道具の一行が mcp__<名前>__ で始まるもの）
@@ -1682,7 +1702,7 @@ function planOf(x) {
   const a = x.asks ? answerOf(x) : null;
   return `<div class="planlist"><ol>${x.plan.map((it, i) => {
     const asked = it.status !== "done" && it.ask && x.asks?.questions[it.ask - 1];
-    const pick = asked && a?.picked[it.ask - 1];
+    const pick = asked && ansOf(a, it.ask - 1);
     return `<li class="s-${it.status}">${markOf(it, x, i)}<div><div>${inline(it.text)}${pick ? ` <span class="pick">→ ${esc(pick)}</span>` : ""}${asked ? ` <button class="qref" data-qtab="${it.ask - 1}" data-session="${x.id}">${esc(L.askRef(it.ask))}</button>` : ""}</div>${it.note ? `<div class="note">${inline(it.note)}</div>` : ""}</div></li>`;
   }).join("")}</ol></div>`;
 }
@@ -1744,16 +1764,17 @@ const effectOf = (t) => String(t).replace(/\r/g, "").split("\n").filter((l) => l
 function asksOf(x, keys = true) {
   if (!x.asks) return "";
   const qs = x.asks.questions, a = answerOf(x), q = qs[Math.min(a.at, qs.length - 1)];
-  const got = Object.keys(a.picked).length;
-  const tabs = qs.map((it, i) => `<button class="tab${i === a.at ? " on" : ""}${a.picked[i] ? " got" : ""}" data-qtab="${i}" data-session="${x.id}"><span class="dot${a.picked[i] ? " got" : ""}"></span>${i + 1} ${esc(a.picked[i] ?? it.title)}</button>`).join("");
+  const got = gotOf(x, a);
+  const tabs = qs.map((it, i) => `<button class="tab${i === a.at ? " on" : ""}${ansOf(a, i) ? " got" : ""}" data-qtab="${i}" data-session="${x.id}"><span class="dot${ansOf(a, i) ? " got" : ""}"></span>${i + 1} ${esc(ansOf(a, i) || it.title)}</button>`).join("");
   // 小さくしているときは上の一行だけ（番号を押すか、もう一度押すと広がる）
   const mini = `<button class="mini" data-mini="${x.id}" title="${esc(a.small ? L.askOpen : L.askMini)}" aria-label="${esc(a.small ? L.askOpen : L.askMini)}" aria-expanded="${!a.small}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${a.small ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"}"/></svg></button>`;
   const head = `<div class="tabs">${qs.length > 1 || a.small ? tabs : ""}<span class="n">${got}/${qs.length}</span><button class="send${got === qs.length ? " all" : ""}" data-send="${x.id}" title="${esc(L.askSendTitle)}" aria-label="${esc(L.askSend)}">${ICON.send}</button>${mini}<button class="x" data-drop="${x.id}" title="${esc(L.askDrop)}" aria-label="${esc(L.askDrop)}">${ICON.close}</button></div>`;
   if (a.small) return `<section class="asks small" aria-label="${esc(q.title)}">${head}</section>`;
   return `<section class="asks" aria-label="${esc(q.title)}">
     ${head}
-    <div class="q"><div class="qt">${inline(q.title)}</div>${q.why ? `<div class="qw md">${withSid(x.id, () => md(q.why))}</div>` : ""}
-      <div class="opts">${q.options.map((o, i) => `<button class="opt${a.picked[a.at] === o.label ? " on" : ""}${vimOn() && keys && i === curOf(a, q) ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${inline(o.label)}</b>${o.effect ? `<span>${effectOf(o.effect)}</span>` : ""}</button>`).join("")}</div>
+    <div class="q"><div class="qt">${inline(q.title)}${q.multi ? `<span class="multi">${esc(L.askMulti)}</span>` : ""}</div>${q.why ? `<div class="qw md">${withSid(x.id, () => md(q.why))}</div>` : ""}
+      <div class="opts${q.multi ? " multi" : ""}">${q.options.map((o, i) => `<button class="opt${(a.picked[a.at] ?? []).includes(o.label) ? " on" : ""}${vimOn() && keys && i === curOf(a, q) ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${inline(o.label)}</b>${o.effect ? `<span>${effectOf(o.effect)}</span>` : ""}</button>`).join("")}</div>
+      <textarea class="qn" rows="1" data-qnote="${x.id}:${a.at}" placeholder="${esc(L.askNote)}" aria-label="${esc(L.askNote)}">${esc(a.notes[a.at] ?? "")}</textarea>
     </div></section>`;
 }
 
@@ -1762,7 +1783,7 @@ function renderPeek() {
   if (!x || x.hidden) { peek = null; return renderCards(); }
   seen.set(x.id, x.endedAt);
   // 名前や頼みを直しているあいだは描き直さない（打っている字が消えないように。決めたら描き直す）
-  if (document.activeElement?.closest?.("#peek [data-edit]")) return;
+  if (document.activeElement?.closest?.("#peek [data-edit], #peek [data-qnote]")) return;
   const lv = liveList(x), goal = goalBox(x), aside = !!(x.plan?.length || lv || goal);
   const main = $("main"), keep = atBottom(main), side = aside && !layout.sideOff;
   const html = `
@@ -2105,11 +2126,14 @@ function askKey(x, k) {
   const cur = curOf(a, q);
   if (k === "h" || k === "l") { a.cur = (cur + (k === "l" ? 1 : opts.length - 1)) % opts.length; renderPeek(); return true; }
   if ((k === "H" || k === "L") && qs.length > 1) { a.at = (a.at + (k === "L" ? 1 : qs.length - 1)) % qs.length; a.cur = null; renderPeek(); return true; }
+  // いくつも選べる問いは、Enter で選ぶ・外すを切り替える（送るのは s）
+  if (k === "Enter" && q.multi) { pickOpt(x, opts[cur].label); return true; }
   if (k === "Enter") {
-    if (a.picked[a.at] !== opts[cur].label) { a.cur = null; pickOpt(x, opts[cur].label); }
-    else if (Object.keys(a.picked).length === qs.length) sendAnswers(x);
+    if (!(a.picked[a.at] ?? []).includes(opts[cur].label)) { a.cur = null; pickOpt(x, opts[cur].label); }
+    else if (gotOf(x, a) === qs.length) sendAnswers(x);
     return true;
   }
+  if (k === "s" && gotOf(x, a)) { sendAnswers(x); return true; }
   return false;
 }
 
@@ -2206,6 +2230,32 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); f.blur(); }
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); f.dataset.quit = "1"; f.blur(); }
 }, true);
+// 質問に書き添える欄：打ったものは送るまで画面の中に残す。Enter（Shift なし）か Esc で欄を離れる
+document.addEventListener("input", (e) => {
+  const f = e.target.closest?.("[data-qnote]");
+  if (!f) return;
+  const [id, i] = f.dataset.qnote.split(":").map(Number), x = ses(id);
+  if (!x?.asks) return;
+  const a = answerOf(x);
+  a.notes[i] = f.value;
+  // 答えた数・番号の札だけはその場で直す（欄は描き直さない）
+  const box = f.closest(".asks");
+  box.querySelector(".n").textContent = `${gotOf(x, a)}/${x.asks.questions.length}`;
+});
+document.addEventListener("keydown", (e) => {
+  const f = e.target.closest?.("[data-qnote]");
+  if (!f || e.isComposing || e.keyCode === 229) return;
+  if ((e.key === "Enter" && !e.shiftKey) || e.key === "Escape") { e.preventDefault(); e.stopPropagation(); f.blur(); }
+}, true);
+// 欄を離れたら描き直す。押して離れたときは、押し終えてから描く（先に描くと、押したボタンが入れ替わって押せない）
+let pressing = false;
+document.addEventListener("pointerdown", () => { pressing = true; }, true);
+document.addEventListener("pointerup", () => { pressing = false; }, true);
+document.addEventListener("focusout", (e) => {
+  if (!e.target.closest?.("[data-qnote]")) return;
+  if (pressing) addEventListener("mouseup", () => setTimeout(render), { once: true });
+  else setTimeout(render);
+});
 document.addEventListener("focusout", (e) => {
   const f = editIn(e);
   if (!f) return;
@@ -2652,6 +2702,8 @@ document.addEventListener("click", (e) => {
     moving = moving === id ? null : id;
     return renderChat();
   }
+  // 質問に書き添える欄を押したときは、カードを開かない
+  if (t("[data-qnote]")) return;
   const go = e.target.closest("[data-go]");
   if (go && picking != null && !hist) return pickToggle(Number(go.dataset.go));
   if (go) return open(Number(go.dataset.go));

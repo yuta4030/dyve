@@ -357,3 +357,13 @@ test("移る手：⌘K（Ctrl+K）でどこからでも、vim の画面では / 
   assert.match(script, /<div class="ai md" data-f="\$\{i\}">/);
   assert.match(script, /\$\(`#peek \.turns \[data-f="\$\{r\.f\}"\]`\)/);
 });
+
+test("質問：いくつも選べる問いは選ぶ・外すを切り替え、答えは「A、C」。書き添えた文は括弧で（文だけでも答え）", () => {
+  const ansOf = new Function(`const oneLine = (s) => String(s ?? "").replace(/\\s+/g, " ").trim();\n${script.match(/^function ansOf\(a, i\) \{[\s\S]*?^\}$/m)[0]}\nreturn ansOf;`)();
+  assert.equal(ansOf({ picked: { 0: ["A", "C"] }, notes: {} }, 0), "A、C");
+  assert.equal(ansOf({ picked: { 0: ["A"] }, notes: { 0: " ただし 来週 " } }, 0), "A（ただし 来週）");
+  assert.equal(ansOf({ picked: {}, notes: { 0: "どちらでもない" } }, 0), "どちらでもない");
+  assert.equal(ansOf({ picked: {}, notes: {} }, 0), "");
+  assert.match(script, /if \(q\?\.multi\) \{/);
+  assert.match(script, /<textarea class="qn" rows="1" data-qnote=/);
+});
