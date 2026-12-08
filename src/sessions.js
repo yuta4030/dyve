@@ -18,8 +18,14 @@ const IDLE = 10 * 60 * 1000;
 // MCP_RETRY ごとに起きているセッションを読み直し、つなぎ直しを自分から頼むのは、同じものにこの間に一度まで
 const MCP_FRESH = 5 * 60 * 1000;
 const MCP_RETRY = 60 * 1000;
+// 起こしてすぐの発言は、MCP がつながり終える（pending を抜ける）まで待ってから流す。その上限と、読み直す間（ミリ秒）
+// （つながる前に最初のターンが始まると、遅れてつながった MCP の道具がそのセッションの道具の一覧に入らない）
+export const MCP_WAIT = 8000;
+const MCP_POLL = 500;
 
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+// 人が畳もうとしたときに、セッションに頼む仕上げ
+export const FINISH_NOTE = "［dyve：人がこのパネルを閉じようとしている（一覧で畳む）。閉じる前に仕上げる：計画に残っているあなたの項目・書きかけのファイル・裏で回している見張りやサブエージェントがあれば片付け、plan を今に合わせる。外に届くこと（push・投稿・デプロイ・送る）は頼まれていなければやらず、やり残しとして答えに書く。仕上げて閉じてよければ dyve の done を呼び、何を片付けたかを一言で答える（パネルは畳まれ、また話しかければ続きから動く）。閉じるべきでない理由（外のものを待っている・人に決めてもらうことがある・頼まれたことが終わっていない）があれば、done を呼ばずにその理由を一言で答える（パネルは開いたまま残る）］";
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
 // 発言から仮の名前を付ける（セッションが dyve の name で付け直すまで）。URL はホストだけにする
@@ -48,7 +54,7 @@ export function claudeArgs({ prompt, resume = null, resumeAt = null, model = nul
     ...(model ? ["--model", model] : []),
     ...(effort ? ["--effort", effort] : []),
     "--permission-mode", "auto",
-    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet"] : []),
+    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet", "mcp__dyve__open"] : []),
   ];
 }
 
@@ -152,6 +158,14 @@ export function checkNote(x, since = 0) {
   return `［dyve：人が画面で、計画の「人がやる」項目を押した：${parts}。plan を書き直すときは、これに合わせる］`;
 }
 
+// 掲示（relay の宛先を全員にしたもの）のうち、since より後で、自分が出したものでないもの。なければ空
+export function noticeNote(state, self, since = 0) {
+  const fresh = (state.notices ?? []).filter((n) => n.seq > since && n.by !== self);
+  if (!fresh.length) return "";
+  const from = (n) => { const x = state.sessions.find((y) => y.id === n.by); return x ? `${x.sym}「${x.name}」` : "ほかのセッション"; };
+  return `\n［dyve：このボードの掲示（ほかのセッションが全員に向けた取り決め。従う）］\n${fresh.map((n) => `- ${from(n)}：${n.text}`).join("\n")}\n`;
+}
+
 // ほかのセッションの一覧（一行）。一覧に出ているものだけ、新しいほうから 8 つ。最後の一行と、計画でやっている項目
 export function rosterOf(state, self) {
   const others = shown(state).filter((x) => x.id !== self).slice(-8).reverse();
@@ -186,6 +200,7 @@ export function withPointed(state, q) {
   // ほかのセッションからの伝言（relay）。人の発言ではないと添える
   if (q.by != null) {
     const by = state.sessions.find((x) => x.id === q.by);
+    if (q.spawn) return `［dyve：次は人ではなく、${by ? `${by.sym}「${by.name}」` : "ほかのセッション"}があなたを起こして頼んだこと（dyve の open）。人の頼みと同じに進める。決めてもらうことは人に聞く（ask）］\n${q.text}`;
     return `［dyve：次は人ではなく、${by ? `${by.sym}「${by.name}」` : "ほかのセッション"}からの伝言（dyve の relay）。あなたの仕事に効くところを取り込む。${by?.sym ?? "送り手"}には relay で返さない（答えは人が見る）］\n${q.text}`;
   }
   // 清書したものは頼みとして渡し、元の文も削らずに添える（貼り付けた材料が清書で落ちても、届くように）
@@ -211,9 +226,10 @@ export class Sessions {
   // restore(job)：ファイルを戻す（claudeRestore と同じ形）
   // outputs：道具の中身・考え・サブエージェントの文を置くところ（Outputs。なければ覚えておくだけ）
   // subText：サブエージェントの文と考えも流してもらう（claudeHas で確かめてから）
-  constructor({ log, spawn, room, model = null, effort = null, slots = 3, prompt = null, idle = IDLE, user = null, mcpUrl = null, restore = null, images = null, k2down = null, outputs = null, subText = false }) {
+  // mcpWait：起こしてすぐの発言を、MCP がつながり終えるまで待たせる上限（0 なら待たない）
+  constructor({ log, spawn, room, model = null, effort = null, slots = 3, prompt = null, idle = IDLE, user = null, mcpUrl = null, restore = null, images = null, k2down = null, outputs = null, subText = false, mcpWait = 0 }) {
     // k2down：決断ルール（その場所で使うときだけ、使い方といまのルールを指示に足す）
-    Object.assign(this, { log, spawn, room, model, effort, slots, idle, user, mcpUrl, restore, images, k2down, subText });
+    Object.assign(this, { log, spawn, room, model, effort, slots, idle, user, mcpUrl, restore, images, k2down, subText, mcpWait });
     this.outputs = outputs ?? new Outputs();
     this.prompt = prompt ?? fs.readFileSync(PROMPT, "utf8").trim();
     this.pending = new Map(); // セッション -> 空きを待っている発言（動いているセッションが slots に達しているとき）
@@ -268,6 +284,9 @@ export class Sessions {
     const told = Math.max(p.toldCheck ?? 0, x.turns?.at(-1)?.seq ?? 0);
     const checked = checkNote(x, told);
     if (checked) p.toldCheck = x.checks.at(-1).seq;
+    // 掲示も、まだ伝えていないものを添える（新しいセッションには、いまの掲示を全部）
+    const posted = noticeNote(this.log.state, session, Math.max(p.toldNotice ?? 0, x.turns?.at(-1)?.seq ?? 0));
+    if (posted) p.toldNotice = this.log.state.notices.at(-1).seq;
     p.busy = true;
     p.says.push(...says);
     p.sent.push(says);
@@ -293,10 +312,12 @@ export class Sessions {
     const cut = !wasCut ? ""
       : wasCut.by === "human" ? `\n［dyve：人がこのセッションを起動し直した（MCP と Claude Code の設定を読み直した）。${cutWhat ? `${cutWhat}は止まった。` : ""}会話はそのまま。裏で待っていたもの（CI の待ち・見張りなど）があればやり直す。ほかに要ることがなければ、何もせず短く答えて終える］`
       : `\n［dyve：dyve（この道具）を起動し直した。${cutWhat || "このセッションのプロセス"}は止まった。会話はそのまま。止まったところの続きが要るなら進め、裏で待っていたもの（CI の待ち・見張りなど）はやり直す。要らなければ何もせず、短く答えて終える］`;
-    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${sameRoom(this.log.state, session, this.room)}${cut}${asked}${checked ? `\n${checked}` : ""}${temp}${renewed}${ruled}`;
+    // 人が畳もうとしている：仕上げを頼む（このターンで一度だけ）
+    const finish = this.finishing?.delete(session) ? `\n${FINISH_NOTE}` : "";
+    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${sameRoom(this.log.state, session, this.room)}${cut}${asked}${checked ? `\n${checked}` : ""}${temp}${posted}${renewed}${ruled}${finish}`;
     // 貼った画像は、文のあとに画像として添える
     const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
-    p.h.write(images.length
+    this.put(p, images.length
       ? [{ type: "text", text: `${head}\n\n${text}` }, ...images.map((m) => ({ type: "image", source: { type: "base64", media_type: m.type, data: m.data.toString("base64") } }))]
       : `${head}\n\n${text}`);
   }
@@ -455,7 +476,9 @@ export class Sessions {
         else this.log.add("end", ev.is_error
           ? { session, claude: p.claude, error: oneLine(ev.result || ev.subtype || "失敗した"), ...tok }
           : { session, claude: p.claude, result: String(ev.result ?? "").trim(), mark: p.mark, ...tok });
-        this.rest(session, p);
+        // 畳んだもの（仕上げて畳んだ・畳み待ちで止めた）は、裏で何も動いていなければすぐ閉じる
+        if (this.log.state.sessions.find((y) => y.id === session)?.folded && !p.live.size) this.close(session);
+        else this.rest(session, p);
         this.pump();
       }
     };
@@ -468,6 +491,7 @@ export class Sessions {
     const base = p.rules !== null ? `${own}\n\n${this.k2down.prompt(x.room ?? this.room, session)}\n\n${rulesPart(p.rules)}` : own;
     p.h = this.spawn({ args: claudeArgs({ prompt: withUser(base, this.user, "セッション"), resume: x.claude, resumeAt: x.resumeAt, model: this.model, effort: this.effort, mcp: this.mcpUrl?.(session) ?? null, subText: this.subText }), cwd: x.room ?? this.room }, emit);
     this.procs.set(session, p);
+    if (this.mcpWait) this.holdForMcp(session, p);
     p.h.done.then(({ code, stderr }) => {
       clearTimeout(p.timer);
       if (this.procs.get(session) === p) this.procs.delete(session);
@@ -482,6 +506,39 @@ export class Sessions {
       this.pump();
     });
     return p;
+  }
+
+  // 発言を一通流す。MCP を待っているあいだは、待ち終えてから順に流す
+  put(p, content) {
+    if (p.hold) p.hold.push(content);
+    else p.h.write(content);
+  }
+
+  // 起こしたばかりのプロセスの発言を、MCP が pending を抜けるまで止めておく（mcpWait まで。読めなければすぐ流す）。
+  // 待ちきれなかったものは late に覚え、あとで connected になったら一度だけつなぎ直す（道具の一覧に入れ直すため）
+  holdForMcp(session, p) {
+    p.hold = [];
+    let waiting = [];
+    const flush = () => {
+      if (!p.hold) return;
+      clearTimeout(p.holdTimer);
+      const q = p.hold;
+      p.hold = null;
+      for (const m of q) p.h.write(m);
+    };
+    p.holdTimer = setTimeout(() => { if (waiting.length) p.late = new Set(waiting); flush(); }, this.mcpWait);
+    p.holdTimer.unref?.();
+    const ask = () => {
+      if (!p.hold || this.procs.get(session) !== p) return;
+      const sent = this.mcpStatus(session, (servers) => {
+        waiting = servers.filter((m) => m?.status === "pending").map((m) => String(m.name));
+        if (!waiting.length) return flush();
+        const t = setTimeout(ask, MCP_POLL);
+        t.unref?.();
+      });
+      if (!sent) flush();
+    };
+    ask();
   }
 
   // このターンに使ったトークン（振り返りに出す）。modelUsage は、プロセスが起きてからの累計（サブエージェントも込み）なので、前のターンとの差を置く。
@@ -517,8 +574,15 @@ export class Sessions {
   // 起きているプロセスに、いまの MCP のつながりを聞いて記録に置く。then(servers) は読めたあとに呼ぶ
   mcpStatus(session, then = null) {
     return this.control(session, { subtype: "mcp_status" }, (r) => {
-      if (!Array.isArray(r.response?.mcpServers)) return;
+      if (!Array.isArray(r.response?.mcpServers)) return then?.([]);
       this.noteMcp(session, r.response.mcpServers);
+      // 起きたときに待ちきれなかった MCP が、あとでつながった：一度だけつなぎ直して、道具を読み込ませる
+      const p = this.procs.get(session);
+      for (const m of r.response.mcpServers) {
+        if (!p?.late?.has(String(m?.name)) || m.status !== "connected") continue;
+        p.late.delete(String(m.name));
+        this.control(session, { subtype: "mcp_reconnect", serverName: m.name }, () => this.mcpStatus(session));
+      }
       then?.(r.response.mcpServers);
     });
   }
@@ -577,6 +641,35 @@ export class Sessions {
     let live = 0, later = 0;
     for (const n of names) { const r = this.mcpReconnect(n); live += r.live; later += r.later; }
     return { ok: live + later > 0, live, later };
+  }
+
+  // 人が畳もうとした：仕上げのターンを頼む。答えている途中ならそのまま差し込み、止まっていれば次のターンで（空きがなければ待たせる）
+  finish(session) {
+    const x = this.log.state.sessions.find((y) => y.id === session);
+    if (!x) return false;
+    const p = this.procs.get(session);
+    if (p?.busy && !p.stopping) { this.put(p, FINISH_NOTE); return true; }
+    (this.finishing ??= new Set()).add(session);
+    if (this.pending.has(session) || p?.stopping) return true;
+    if (this.busy() < this.slots) this.deliver(session, []);
+    else this.pending.set(session, []);
+    return true;
+  }
+
+  // 仕上げを頼むのをやめる（まだ渡していなければ）
+  unfinish(session) {
+    this.finishing?.delete(session);
+    if (this.pending.get(session)?.length === 0) this.pending.delete(session);
+  }
+
+  // 起きているプロセスを閉じる（答えておらず、裏で何も動いていないときだけ。次に話しかけられたら同じ会話で起き直す）
+  close(session) {
+    const p = this.procs.get(session);
+    if (!p || p.busy || p.live.size) return false;
+    clearTimeout(p.timer);
+    p.quiet = true;
+    p.h.end();
+    return true;
   }
 
   // いまそのセッションの裏で動いているもの（サブエージェントなど）の名前
@@ -716,7 +809,7 @@ export class Sessions {
       // その発言だけで始まったターンの間に質問が変わっていたら、ターンの前の質問に戻す（届け間違いの発言で下げた・出し直したもの）
       const back = only && x && (x.asks ?? null) !== (x.turnAsks ?? null);
       if (back) this.log.add("asks", { session, questions: x.turnAsks?.questions ?? [], by: "dyve" });
-      p.h.write(`［dyve：人が、さっき届いた発言「${clip(oneLine(s?.fair ?? s?.text), 60)}」を${/^[A-Z]/.test(why) ? " " : ""}${why}。その頼みは進めない。そのために始めたことがあれば、そこでやめる。${back ? "そのあと出し直したり下げたりした質問は、dyve が元に戻した。" : ""}この知らせは、この発言だけに当たる。ほかの頼み（このあと届く発言も）や、裏で動いているサブエージェントは、そのまま続ける］`);
+      this.put(p, `［dyve：人が、さっき届いた発言「${clip(oneLine(s?.fair ?? s?.text), 60)}」を${/^[A-Z]/.test(why) ? " " : ""}${why}。その頼みは進めない。そのために始めたことがあれば、そこでやめる。${back ? "そのあと出し直したり下げたりした質問は、dyve が元に戻した。" : ""}この知らせは、この発言だけに当たる。ほかの頼み（このあと届く発言も）や、裏で動いているサブエージェントは、そのまま続ける］`);
       return;
     }
   }
@@ -734,7 +827,7 @@ export class Sessions {
     const note = checkNote(x, p.toldCheck ?? 0);
     if (!note) return;
     p.toldCheck = x.checks.at(-1).seq;
-    p.h.write(note);
+    this.put(p, note);
   }
 
   // 取り消す：まだ答え終えていない発言だけ
@@ -762,6 +855,17 @@ export class Sessions {
     this.log.add("route", { say, session: fresh, ...(by != null ? { pass: by } : {}) });
     this.send(fresh, say);
     return true;
+  }
+
+  // セッションが dyve の open で新しいセッションを起こす：頼み文を、起こしたセッションからの発言にして渡す。返すもの：起こしたセッションの番号
+  // 名前がなければ頼み文の頭から仮に付け、セッションが中身から付け直す。起きる場所は起こしたセッションと同じ
+  spawnBy(by, text, name = "") {
+    const me = this.log.state.sessions.find((x) => x.id === by);
+    if (!me) return null;
+    const id = this.open(name || tempName(text), !name, me.room ?? null);
+    const r = this.log.add("say", { text, to: id, by, spawn: true });
+    this.send(id, r.seq);
+    return id;
   }
 
   // 巻き戻す：止まっているセッションを、その発言の手前まで。起きたままのプロセスは閉じ、次の発言で枝分かれさせて起こす

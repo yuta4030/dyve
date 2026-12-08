@@ -225,7 +225,7 @@ test("付け替えた発言は、前のセッションが止まっても答え�
 
 test("設定：決まった名前と値だけ変えられ、立て直しても残る", () => {
   const log = new Log();
-  assert.deepEqual(log.state.settings, { send: "pause", pause: 2, fair: false, opener: "os", keys: "plain", pair: "side", diff: true, out: true, think: true, subtext: true });
+  assert.deepEqual(log.state.settings, { send: "pause", pause: 2, fair: false, opener: "os", keys: "plain", pair: "side", close: "finish", diff: true, out: true, think: true, subtext: true });
   log.add("set", { key: "fair", value: true });
   log.add("set", { key: "pause", value: 3 });
   assert.equal(log.state.settings.fair, true);
@@ -258,6 +258,9 @@ test("リンクの決まり：読めない正規表現・空に当たるもの�
   const log = new Log();
   log.add("links", { rules: [{ pattern: "[A-Z]+-\\d+", url: "https://x.atlassian.net/browse/$0" }] });
   assert.equal(log.state.links.length, 1);
+  // 名前は任意。空なら置かない
+  log.add("links", { rules: [{ pattern: "PR-\\d+", url: "https://a/$0", name: " PR " }, { pattern: "c\\w+", url: "https://a/$0", name: "" }] });
+  assert.deepEqual(log.state.links.map((r) => r.name), ["PR", undefined]);
   assert.throws(() => log.add("links", { rules: [{ pattern: "(", url: "https://a" }] }));
   assert.throws(() => log.add("links", { rules: [{ pattern: "a*", url: "https://a" }] }));
   assert.throws(() => log.add("links", { rules: [{ pattern: "a", url: "javascript:alert(1)" }] }));

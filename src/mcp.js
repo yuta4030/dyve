@@ -3,8 +3,10 @@
 //   plan：計画・やっている・済んだの並びを書く。カードと覗いた画面の右に出る
 //   done：頼まれたことを終えたと言う。ターンが終わるとカードが「終了」になる（畳まない。人が話しかければまた動く）。
 //         答えを書く前に呼ぶ（道具のあとには何か書かないとターンが終わらないので、答えのあとに呼ぶと答えを書き直してしまう）
-//   name：セッションの名前を付ける。一覧のカードに出る
-//   relay：ほかのセッションに伝える。宛先には発言と同じ道で「〜からの伝言」として届く（チャットにも出て、人が取り消し・付け替えできる）
+//   name：セッションの名前と、この仕事の頼み（目的を一行で）を付ける。名前は一覧のカードに、頼みは覗いた画面の右に出る。人が直したものは変えない
+//   relay：ほかのセッションに伝える。宛先には発言と同じ道で「〜からの伝言」として届く（チャットにも出て、人が取り消し・付け替えできる）。
+//          宛先を all にすると掲示になり、いまのボードのセッションの次のターンの頭に載る（あとから起こすものにも。リセットで消える）
+//   open：新しいセッションを、自分で書いた頼み文で起こす（人に頼まれた・人が決めた仕事を手分けするとき。チャットに起こした印が出て、人が取り消せる）
 //   pass：受け持ちでない人の発言を、受け持つセッションへ回す（人が付け替えるのと同じ。宛先には人の発言として届く。チャットでは回した印が付き、人が戻せる）
 //   quiet：人の発言なしで起きたターン（裏の見張りが時間切れで終わったなど）で、見張りを張り直しただけと言う。答えはチャットに流さず、カードも前のまま
 // 係には /mcp/<鍵>/kakari を渡す（session：セッションのやり取りを読む。ask：届け先を人に聞く）
@@ -15,13 +17,15 @@ import { shown } from "./state.js";
 // ask の題の長さ（画面で切れずに読める）・伝言の長さ
 const TITLE_MAX = 24;
 const RELAY_MAX = 4000;
+// open で一度に起こせる数
+const OPEN_MAX = 5;
 const clip = (s, n) => { s = String(s ?? "").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
 
 export const TOOLS = [
   {
     name: "ask",
     description: [
-      "人に決めてもらうことがあるときに使う。人の画面の下に、質問が一問ずつ出て、人は選択肢を押して答える（自由に書くこともできる）。",
+      "人に決めてもらうことがあるときに使う。人の画面の下に、質問が一問ずつ出て、人は選択肢を押して答える（いくつも選べる問いは multi にする）。人は選択肢に但し書きを添えたり、書くだけで答えたりもできる（答えは「A（ただし〜）」の形で届く）。",
       "質問ごとに、なぜ聞くのか（背景）と、選択肢ごとにそれを選ぶと何が変わるか（効き目）を、人がそれだけ読んで決められるように文で書く。勧めるものがあれば recommended にする。",
       "答えは、人の次の発言として届く。呼んだあと、答えを待たずに進められることがなければ、そこでターンを終える。呼ぶたびに、前の質問は置き換わる。",
       "人が文章で答えた・もう要らなくなったなど、画面の質問を下げたいときは、questions を空にして呼ぶ。出し直したり下げたりすると、plan の項目の ask の番号は外れるので、答えを待っている項目があれば plan も書き直す。",
@@ -39,6 +43,7 @@ export const TOOLS = [
             properties: {
               title: { type: "string", description: `短い見出し（10 字くらい、${TITLE_MAX} 字まで。文にしない。説明は why に）` },
               why: { type: "string", description: "なぜ聞くのか。決めるのに要る背景" },
+              multi: { type: "boolean", description: "いくつでも選べる問いなら true（答えは「A、C」と並んで届く）" },
               options: {
                 type: "array",
                 minItems: 2,
@@ -107,8 +112,10 @@ export const TOOLS = [
     description: [
       "このセッションの名前を付ける。人の画面の一覧のカードに出て、人はこれで仕事を見分ける。",
       "何の仕事かわかる短い名詞（10 字くらい）にする。dyve が名前は仮だと知らせたときと、話の中身が名前から離れたときに呼ぶ。",
+      "goal には、このセッションで何を達成するか（人の頼みの目的）を一行で書く。人は何枚ものパネルを回していて、覗いた画面の右の一番上でこれを読んで目的を思い出す。最初に名前を付けるときと、人の頼みが変わって目的が変わったときに書き直す（手順や進み具合は plan に書く）。",
+      "人が画面で直した名前・頼みは変わらない（返事にそう出る）。",
     ].join(""),
-    inputSchema: { type: "object", properties: { name: { type: "string", description: "短い名前（10 字くらい）" } }, required: ["name"] },
+    inputSchema: { type: "object", properties: { name: { type: "string", description: "短い名前（10 字くらい）" }, goal: { type: "string", description: "このセッションで達成すること（一行。80 字くらいまで）" } }, required: ["name"] },
   },
   {
     name: "relay",
@@ -116,10 +123,11 @@ export const TOOLS = [
       "ほかのセッションに伝える。宛先には、人の発言と同じように次のターンで届く（答えている途中なら差し込まれる）。人の画面のチャットにも、あなた → 宛先と本文が出る。",
       "使うのは、人に「B に伝えて」と頼まれたときと、調べてわかったことが宛先のセッションの仕事（計画・やっている項目）に直に効くとき。宛先の記号は、ターンの頭の［dyve：…］のほかのセッションの一覧から選ぶ。",
       "宛先がそれだけ読んで動けるように、わかったことと根拠を書く。返事は求めない（宛先の答えは人が見る）。伝言を受け取ったターンで、送り手に relay で返さない。",
+      "ほかのセッション全部に効く取り決め（「検証環境に出すときは C に頼む」など）は、to を all にして掲示にする。掲示はいまのボードのセッションの次のターンの頭に載り、あとから起こすセッションにも最初のターンで届く（すぐには起こさない。急ぐ宛先には別に relay する）。",
     ].join(""),
     inputSchema: {
       type: "object",
-      properties: { to: { type: "string", description: "宛先のセッションの記号（B など）" }, text: { type: "string", description: "伝えること" } },
+      properties: { to: { type: "string", description: "宛先のセッションの記号（B など）。全員への掲示なら all" }, text: { type: "string", description: "伝えること" } },
       required: ["to", "text"],
     },
   },
@@ -140,6 +148,24 @@ export const TOOLS = [
     },
   },
   {
+    name: "open",
+    description: [
+      "新しいセッションを、あなたが書いた頼み文で起こす（一度に 5 つまで）。起こしたセッションには、あなたが起こした頼みとして最初のターンで届き、人の画面のチャットにも、あなた → 新しいセッションと頼み文が出る（人は取り消せる）。",
+      "使うのは、人に「それぞれ起こして」「分けて進めて」と頼まれたときと、人と決めた仕事をあなたの受け持ちの外へ手分けするとき。頼み文を答えに書いて人に貼り直させる代わりに使う。人の発言を回すだけなら pass を使う。",
+      "頼み文は、受け取ったセッションがそれだけ読んで始められるように書く（目的・場所・決まっていること・終わりの形）。起こしたあと、返事は待たない（答えは人が見る）。",
+    ].join(""),
+    inputSchema: {
+      type: "object",
+      properties: {
+        tasks: {
+          type: "array", minItems: 1, maxItems: OPEN_MAX,
+          items: { type: "object", properties: { text: { type: "string", description: "頼み文" }, name: { type: "string", description: "短い名前（10 字くらい。なければ頼み文の頭から仮に付ける）" } }, required: ["text"] },
+        },
+      },
+      required: ["tasks"],
+    },
+  },
+  {
     name: "quiet",
     description: [
       "人の発言なしで起きたターン（裏で回していた見張りのコマンドが時間切れで終わったなど）で、変化がなく、見張りを張り直しただけのときに呼ぶ。そのターンの答えは人のチャットに流さず、カードの答えと状態も前のままにする（覗いた画面の流れには一行残る）。",
@@ -156,6 +182,7 @@ export function questionsOf(args) {
   return qs.slice(0, 6).map((q) => ({
     title: clip(q?.title, 40),
     why: clip(q?.why, 600),
+    ...(q?.multi === true ? { multi: true } : {}),
     options: (Array.isArray(q?.options) ? q.options : []).slice(0, 6).map((o) => ({ label: clip(o?.label, 60), effect: clip(o?.effect, 300), ...(o?.recommended ? { recommended: true } : {}) })).filter((o) => o.label),
   })).filter((q) => q.title && q.options.length);
 }
@@ -202,7 +229,8 @@ function rpc(m, tools, call) {
 
 // セッションの道具の口に答える。返すのは送り返すもの（通知なら null）
 // send(to, say)：伝言（relay）を宛先のセッションに渡す。pass(say, to)：人の発言を宛先へ回す（to はセッションの番号か "new"。回せたら true）
-export function answer(log, session, m, send = null, pass = null) {
+// spawn(text, name)：頼み文で新しいセッションを起こす（起こしたセッションの番号。起こせなければ null）
+export function answer(log, session, m, send = null, pass = null, spawn = null) {
   return rpc(m, TOOLS, (name, args, ok, fail) => {
     if (!log.state.sessions.some((x) => x.id === session)) return fail(-32602, "そのセッションはない");
     if (name === "ask") {
@@ -245,9 +273,17 @@ export function answer(log, session, m, send = null, pass = null) {
     }
     if (name === "name") {
       const n = clip(String(args.name ?? "").replace(/\s+/g, " "), 20);
+      const g = clip(String(args.goal ?? "").replace(/\s+/g, " "), 200);
       if (!n) return ok({ content: [{ type: "text", text: "名前が空。name に短い名前を書いて呼び直して" }], isError: true });
-      log.add("name", { session, name: n });
-      return ok({ content: [{ type: "text", text: `名前を「${n}」にした` }] });
+      const me = log.state.sessions.find((x) => x.id === session);
+      const said = [];
+      if (me?.nameBy === "human") said.push(`名前は人が「${me.name}」と付けたので変えない`);
+      else { log.add("name", { session, name: n }); said.push(`名前を「${n}」にした`); }
+      if (g) {
+        if (me?.goalBy === "human") said.push("頼みは人が書いたので変えない");
+        else { log.add("goal", { session, text: g }); said.push("頼みを書いた"); }
+      }
+      return ok({ content: [{ type: "text", text: said.join("。") }] });
     }
     if (name === "relay") {
       const state = log.state;
@@ -255,6 +291,13 @@ export function answer(log, session, m, send = null, pass = null) {
       const sym = String(args.to ?? "").normalize("NFKC").trim().toUpperCase();
       const to = shown(state).find((x) => x.sym === sym);
       const text = String(args.text ?? "").trim();
+      // 全員への掲示：いまのボードのセッションの次のターンの頭と、あとから起こすセッションの最初のターンに載せる
+      if (/^(ALL|\*|全員)$/.test(sym)) {
+        if (!text) return ok({ content: [{ type: "text", text: "text が空。伝えることを書いて呼び直して" }], isError: true });
+        if (text.length > RELAY_MAX) return ok({ content: [{ type: "text", text: `長すぎる（${RELAY_MAX} 字まで）。要るところに絞って呼び直して` }], isError: true });
+        log.add("notice", { session, text });
+        return ok({ content: [{ type: "text", text: "掲示にした（人の画面のチャットにも出した）。ほかのセッションには次のターンの頭で、あとから起こすセッションには最初のターンで届く。すぐ伝えたい宛先があれば、別に relay して" }] });
+      }
       if (!to) return ok({ content: [{ type: "text", text: `その記号のセッションは一覧にない：${args.to}。ターンの頭の［dyve：…］の一覧から選んで` }], isError: true });
       if (to.id === session) return ok({ content: [{ type: "text", text: "宛先が自分になっている" }], isError: true });
       if (!text) return ok({ content: [{ type: "text", text: "text が空。伝えることを書いて呼び直して" }], isError: true });
@@ -287,9 +330,21 @@ export function answer(log, session, m, send = null, pass = null) {
       const got = state.sessions.find((x) => x.id === state.said.find((s) => s.id === say.id)?.session);
       return ok({ content: [{ type: "text", text: `人の発言を ${got ? `${got.sym}「${got.name}」` : "宛先"}へ回した（チャットに回した印が出る）。この発言はもう進めない。答えは「${got?.sym ?? "宛先"} へ回した」と一言で終える` }] });
     }
+    if (name === "open") {
+      const tasks = (Array.isArray(args.tasks) ? args.tasks : []).map((t) => ({ text: String(t?.text ?? "").trim(), name: clip(String(t?.name ?? "").replace(/\s+/g, " "), 20) })).filter((t) => t.text);
+      if (!tasks.length) return ok({ content: [{ type: "text", text: "tasks が空。頼み文（text）を一つ以上書いて呼び直して" }], isError: true });
+      if (tasks.length > OPEN_MAX) return ok({ content: [{ type: "text", text: `一度に起こせるのは ${OPEN_MAX} つまで。何も起こしていない。要るものに絞るか、分けて呼び直して` }], isError: true });
+      const long = tasks.filter((t) => t.text.length > RELAY_MAX);
+      if (long.length) return ok({ content: [{ type: "text", text: `頼み文が長すぎる（${RELAY_MAX} 字まで）。何も起こしていない。要るところに絞って呼び直して` }], isError: true });
+      if (!spawn) return ok({ content: [{ type: "text", text: "いまは起こせない" }], isError: true });
+      const made = tasks.map((t) => spawn(t.text, t.name)).map((id) => log.state.sessions.find((x) => x.id === id)).filter(Boolean);
+      if (!made.length) return ok({ content: [{ type: "text", text: "いまは起こせない" }], isError: true });
+      return ok({ content: [{ type: "text", text: `${made.map((x) => `${x.sym}「${x.name}」`).join("・")}を起こして頼んだ（人の画面のチャットにも出した）。返事は待たずに続けて。答えには、起こした記号を一言書く` }] });
+    }
     if (name === "quiet") {
       const me = log.state.sessions.find((x) => x.id === session);
       if (me?.status !== "run" || (me.turn ?? []).length) return ok({ content: [{ type: "text", text: "このターンには人の発言（か伝言）が届いているので、静かには終えない。ふつうに答えて" }], isError: true });
+      if (me.closing) return ok({ content: [{ type: "text", text: "人がこのパネルを閉じようとしているので、静かには終えない。仕上げて done を呼ぶか、閉じない理由を答えて" }], isError: true });
       log.add("hush", { session });
       return ok({ content: [{ type: "text", text: "このターンの答えは人のチャットに流さず、カードも前のままにする。答えは一言で終える（人の発言が途中で届いたら、ふつうに答える）" }] });
     }

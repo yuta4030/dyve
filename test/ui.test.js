@@ -23,10 +23,10 @@ test("画面の言葉は L にまとめる", () => {
 
 test("ダイアログを出さない・フォーカスを奪わない・音を鳴らさない", () => {
   assert.doesNotMatch(script, /\b(alert|confirm|prompt)\s*\(/);
-  // フォーカスを動かすのは keyFocus の中だけで、それを呼ぶのは画面のモードで人が i か / を押したときと、ジャンプで欄を選んだときだけ
+  // フォーカスを動かすのは keyFocus の中だけで、それを呼ぶのは画面のモードで人が i か / を押したとき、r・R で名前・頼みを直すとき、ジャンプで欄を選んだとき、移る手（⌘K・/）を開いて探す欄へ移り Esc で元の欄へ戻るときだけ
   assert.deepEqual(script.match(/\.focus\s*\(/g), [".focus("]);
   assert.match(script, /^function keyFocus\(el\) \{\n  el\.focus\(\);\n\}$/m);
-  assert.equal(script.match(/keyFocus\(/g).length, 3);
+  assert.equal(script.match(/keyFocus\(/g).length, 6);
   assert.doesNotMatch(script, /autofocus/);
   assert.doesNotMatch(html, /autofocus/);
   assert.doesNotMatch(script, /new Audio|AudioContext|\.play\s*\(|speechSynthesis/);
@@ -98,7 +98,8 @@ test("返ってきた文の最初の一行", () => {
 // 画面の関数を取り出して、まとめて動かす（esc と inline と md）
 const grab = (name) => html.match(new RegExp(`^function ${name}\\([\\s\\S]*?^}$`, "m"))[0];
 const mdOf = (rules = []) => new Function(`const esc = ${html.match(/^const esc = (.*);$/m)[1]};
-const L = { copyCode: "c", run: "r", running: "…", exit: (c) => "exit " + c };
+const L = { copyCode: "c", run: "r", running: "…", exit: (c) => "exit " + c, to: (s, n) => "→ " + s + " " + n };
+let state = { sessions: [] }, symMap = null, symOf = null;
 const runs = new Map();
 const runKey = ${html.match(/^const runKey = (.*);$/m)[1]};
 let runSid = null;
@@ -106,8 +107,24 @@ const withSid = ${html.match(/^const withSid = (.*);$/m)[1]};
 const SHELL = ${html.match(/^const SHELL = (.*);$/m)[1]};
 const FILE = ${html.match(/^const FILE = (.*);$/m)[1]};
 let LINK_RULES = [];
-${["linkify", "fileLink", "inline", "codeBlock", "md", "excerptOf"].map(grab).join("\n")};
-return (rules) => { LINK_RULES = rules; return { inline, md, linkify, runs, runKey, withSid, excerptOf }; };`)()(rules);
+${["symChips", "linkify", "fileLink", "inline", "inlineText", "codeBlock", "md", "excerptOf"].map(grab).join("\n")};
+return (rules) => { LINK_RULES = rules; return { inline, md, linkify, runs, runKey, withSid, excerptOf, setState: (s) => { state = s; } }; };`)()(rules);
+
+test("文の中の「p:X」「X「名前」」は、いま一覧にある記号だけを、そのパネルを覗く札にする。コードとリンクの中には当てない", () => {
+  const { inline, md, setState } = mdOf();
+  setState({ sessions: [{ id: 3, sym: "L", name: "出口" }, { id: 4, sym: "H", name: "消えた", hidden: true }] });
+  // p:X は記号といまの名前
+  assert.equal(inline("p:L に答える"), '<span class="symchip" data-go="3" role="link" title="→ L 出口"><b>L</b>出口</span> に答える');
+  assert.match(inline("L「出口の設定」に答える"), /^<span class="symchip" data-go="3" role="link" title="→ L 出口"><b>L<\/b>出口の設定<\/span>に答える$/);
+  // 一覧にない記号・英字の語の一部・形の違うものは、そのまま
+  assert.equal(inline("p:H と H「消えた」と PR「12」と AL「x」と ap:L と p:LL"), "p:H と H「消えた」と PR「12」と AL「x」と ap:L と p:LL");
+  assert.doesNotMatch(inline("L の朝会"), /symchip/);
+  // コードとリンクの中は、そのまま
+  assert.equal(inline("`p:L` と `L「出口」`"), "<code>p:L</code> と <code>L「出口」</code>");
+  assert.doesNotMatch(inline("[p:L](https://example.com/p:L)"), /symchip/);
+  assert.match(md("- p:L で続ける"), /<li><span class="symchip" data-go="3"/);
+  assert.doesNotMatch(md("```\np:L\n```"), /symchip/);
+});
 
 test("マークダウン：一行の中", () => {
   const { inline } = mdOf();
@@ -326,4 +343,32 @@ test("画面のスクリプトは、読み込めば通る（名前のぶつか�
   const scripts = [...html.matchAll(/<script(?: type="module")?>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
   assert.ok(scripts.length);
   for (const s of scripts) assert.doesNotThrow(() => new Script(s));
+});
+
+test("移る手：⌘K（Ctrl+K）でどこからでも、vim の画面では / で開く。i・a は入力欄へ。ダイアログではなく浮く欄", () => {
+  assert.match(script, /\(e\.metaKey \|\| e\.ctrlKey\) && !e\.altKey && !e\.shiftKey && e\.key\.toLowerCase\(\) === "k"/);
+  assert.match(script, /if \(k === "\/"\) \{ jumpOn\(\); return true; \}/);
+  assert.match(script, /if \(k === "i" \|\| k === "a"\) \{/);
+  assert.match(html, /<div id="jump" hidden>/);
+  // 空のままは人の番の順。前に覗いていたパネルが先頭
+  assert.match(script, /if \(x\.asks && !x\.low\) return 0;\n  if \(marked\(x\)\) return 1;/);
+  assert.match(script, /const before = all\.find\(\(x\) => x\.id === lastPeek && x\.id !== peek\);/);
+  // 発言に当たった行は、選ぶとその発言までスクロールする（発言には番号を付けておく）
+  assert.match(script, /<div class="ai md" data-f="\$\{i\}">/);
+  assert.match(script, /\$\(`#peek \.turns \[data-f="\$\{r\.f\}"\]`\)/);
+});
+
+test("質問：いくつも選べる問いは選ぶ・外すを切り替え、答えは「A、C」。書き添えた文は括弧で（文だけでも答え）", () => {
+  const ansOf = new Function(`const oneLine = (s) => String(s ?? "").replace(/\\s+/g, " ").trim();\n${script.match(/^function ansOf\(a, i\) \{[\s\S]*?^\}$/m)[0]}\nreturn ansOf;`)();
+  assert.equal(ansOf({ picked: { 0: ["A", "C"] }, notes: {} }, 0), "A、C");
+  assert.equal(ansOf({ picked: { 0: ["A"] }, notes: { 0: " ただし 来週 " } }, 0), "A（ただし 来週）");
+  assert.equal(ansOf({ picked: {}, notes: { 0: "どちらでもない" } }, 0), "どちらでもない");
+  assert.equal(ansOf({ picked: {}, notes: {} }, 0), "");
+  assert.match(script, /if \(q\?\.multi\) \{/);
+  assert.match(script, /<textarea class="qn" rows="1" data-qnote=/);
+});
+
+test("リンクの札：まとめた札は、決まりの名前があれば「名前 数」、なければいちばん新しい言葉と残りの数", () => {
+  assert.match(script, /g\.label \? `\$\{g\.label\} \$\{g\.items\.length\}` : g\.newest \? `\$\{g\.newest\} \+\$\{g\.items\.length - 1\}`/);
+  assert.match(script, /data-part="name"/);
 });

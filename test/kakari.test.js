@@ -389,6 +389,25 @@ test("覗いていても係に回す発言：新しく起こす頼みと、係�
   for (const t of ["それで新規の分も", "A は新規で", "係数を調べて", "いまどうなってる？"]) assert.ok(!toKakari(t), t);
 });
 
+test("係が答えを書いてみて、受け持つセッションがあると返したら、人の発言をそこへ回す", async () => {
+  const log = new Log(), sessions = fakeSessions(log), moved = [];
+  sessions.move = (say, to) => { log.add("route", { say, session: to }); moved.push([say, to]); return true; };
+  const kakari = new Kakari({ log, sessions, ask: async () => ({ ok: true, json: { says: [{ id: 3, to: "self" }] } }),
+    answer: async () => ({ ok: true, json: { answer: "A「dyve振り返り」に回した（dyve の要望を記録している）", to: "a" } }) });
+  log.add("open", { session: 1, name: "dyve振り返り" });
+  log.add("say", { text: "要望を記録して", to: 1 });
+  kakari.start();
+  const id = log.add("say", { text: "dyve、カードの名前を直せるようにしてほしい" }).seq;
+  await kakari.kick();
+  await Promise.all(kakari.replying);
+  assert.deepEqual(moved, [[id, 1]]);
+  const s = log.state.said.find((p) => p.id === id);
+  assert.equal(s.session, 1);
+  assert.equal(s.self, undefined);
+  assert.match(log.state.chat.at(-1).text, /A「dyve振り返り」に回した/);
+  kakari.stop();
+});
+
 test("係が答える（self）：どこにも届けず、上のモデルに答えを書かせてチャットに返す", async () => {
   const log = new Log(), sessions = fakeSessions(log), boards = [];
   const kakari = new Kakari({ log, sessions, ask: async () => ({ ok: true, json: { says: [{ id: 3, to: "self" }] } }),

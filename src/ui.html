@@ -46,6 +46,23 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* 答えのモード（v）：そのカードの質問を、キーで選んでいる */
 .card.answering .asks { border-color: var(--run); box-shadow: 0 0 0 1px var(--run); }
 #mode.answer { color: var(--run); }
+/* 移る手（⌘K・/）：画面の上に浮く探す欄と並び。開いているあいだだけ出る */
+#jump { position: fixed; top: 12vh; left: 50%; transform: translateX(-50%); width: min(600px, 92vw); max-height: 70vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, .25); z-index: 900; overflow: hidden; }
+#jump .jq { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); color: var(--sub); }
+#jump input { flex: 1; min-width: 0; font: inherit; font-size: 15px; color: var(--ink); background: none; border: 0; outline: none; }
+#jump .jl { overflow-y: auto; padding: 4px 0; }
+#jump .jr { display: flex; align-items: center; gap: 8px; padding: 5px 12px; cursor: pointer; min-width: 0; }
+#jump .jr.on { background: var(--soft); box-shadow: inset 2px 0 0 var(--run); }
+#jump .jr .sym { font-weight: 600; flex: none; }
+#jump .jr .name { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#jump .jr .gl, #jump .jr .snip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); font-size: 12px; }
+#jump .jr .snip { color: var(--ink); }
+#jump .jr .who { flex: none; color: var(--sub); display: inline-flex; }
+#jump .jr mark { background: color-mix(in srgb, var(--mark) 40%, transparent); color: inherit; border-radius: 2px; }
+#jump .jr.folded { opacity: .6; }
+#jump .none { padding: 8px 12px; color: var(--sub); font-size: 12px; }
+.found { animation: found 1.6s ease-out; }
+@keyframes found { from { background: color-mix(in srgb, var(--mark) 35%, transparent); } to { background: transparent; } }
 #hints { position: fixed; inset: 0; pointer-events: none; z-index: 1000; }
 #hints span { position: absolute; padding: 0 3px; border-radius: 3px; font: 600 11px/16px ui-monospace, Menlo, monospace; text-transform: uppercase; background: var(--mark); color: #1d1d1b; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); }
 #hints span b { font-weight: 600; opacity: .4; }
@@ -84,9 +101,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 @media (prefers-color-scheme: dark) { #history { --g1: #1d4a2c; --g2: #2a6b3f; --g3: #3f9a5e; --g4: #6cc48a; --g5: #a8e6bb; } }
 .rv { display: flex; flex-direction: column; gap: 10px; }
 .rv-stats { display: flex; flex-wrap: wrap; gap: 4px 22px; }
-.rv-stats span { display: inline-flex; align-items: center; gap: 6px; color: var(--sub); }
+.rv-stats > span { display: inline-flex; flex-direction: column; align-items: flex-start; color: var(--sub); }
+.rv-stats .v { display: inline-flex; align-items: center; gap: 6px; }
+.rv-stats small { font-size: 10px; line-height: 1.2; }
 .rv-stats b { font-size: 20px; line-height: 1.1; color: var(--ink); font-variant-numeric: tabular-nums; }
-.rv-tl { display: grid; grid-template-columns: 18px 1fr; gap: 3px 8px; align-items: center; }
+.rv-tl { display: grid; grid-template-columns: 22px 1fr; gap: 3px 8px; align-items: center; }
 .rv-tl .lab { display: flex; justify-content: flex-end; color: var(--sub); font-size: 10px; font-variant-numeric: tabular-nums; }
 .rv-tl .lane { position: relative; height: 12px; background: var(--soft); border-radius: 3px; }
 .rv-tl .lane.you { height: 12px; background: none; border-bottom: 1px solid var(--line); border-radius: 0; }
@@ -103,6 +122,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .rv-tl.hl [data-rx].on { opacity: 1; }
 .rv-tl .axis { position: relative; height: 14px; color: var(--sub); font-size: 10px; font-variant-numeric: tabular-nums; }
 .rv-tl .axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.rv-tl .axis span.day { font-weight: 600; color: var(--ink); }
+.rv-tl .lab.one { font-weight: 600; font-size: 11px; color: var(--ink); }
+.rv-tl .before { position: absolute; top: 50%; transform: translate(-100%, -50%); display: inline-flex; color: var(--sub); z-index: 2; }
+.rv-tl .before svg { width: 10px; height: 10px; }
 .rv-key { display: flex; align-items: center; gap: 3px; justify-content: flex-end; color: var(--sub); }
 .rv-key i { width: 12px; height: 7px; border-radius: 2px; }
 #top .brand { margin-right: 0; }
@@ -295,6 +318,18 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 #mcp > b { font-size: 10px; font-weight: 600; }
 #mcp .tip .sub { color: var(--sub); }
 /* 右：決まったこと・まだのことの木 */
+/* 右の一番上：この仕事の頼み（3 行で切り、押すと全部が出て、そのまま直せる） */
+.goal { display: flex; gap: 6px; align-items: flex-start; margin-bottom: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; font-size: 12.5px; }
+.goal > svg { flex: none; width: 15px; height: 15px; margin-top: 2px; color: var(--sub); }
+.goal.human > svg { color: var(--ink); }
+.goal .gt { flex: 1; min-width: 0; outline: none; cursor: text; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
+.goal .gt:focus { display: block; -webkit-line-clamp: unset; }
+.goal:focus-within { border-color: var(--sub); }
+/* 覗いた画面の帯の名前：押すとそのまま直せる */
+#peek .bar .name[contenteditable] { outline: none; cursor: text; border-radius: 4px; }
+#peek .bar .name[contenteditable]:hover { box-shadow: 0 1px 0 var(--line); }
+#peek .bar .name[contenteditable]:focus { box-shadow: 0 1px 0 var(--sub); text-overflow: clip; }
+#peek .bar .name.human::after { content: "·"; color: var(--sub); margin-left: 2px; }
 .planlist { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 12.5px; }
 .planlist ol { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .planlist li { display: flex; gap: 6px; }
@@ -353,12 +388,17 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .asks.small .tabs { border-bottom: 0; }
 .asks .q { padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 6px; }
 .asks .qt { font-weight: 600; font-size: 14px; }
-.asks .qw { font-size: 12.5px; color: var(--sub); white-space: pre-wrap; }
+.asks .qw { font-size: 12.5px; color: var(--sub); }
 .asks .opts { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 6px; }
 .asks .opt { display: flex; flex-direction: column; text-align: left; padding: 4px 8px; border: 1px solid color-mix(in srgb, var(--run) 30%, var(--line)); border-radius: 8px; }
 .asks .opt:hover { border-color: var(--run); }
 .asks .opt.on { border: 1.5px solid var(--run); background: color-mix(in srgb, var(--run) 8%, var(--panel)); }
 .asks .opt b { font-size: 12.5px; color: var(--run); }
+.asks .opts.multi .opt b::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border: 1.5px solid currentColor; border-radius: 2px; vertical-align: -1px; }
+.asks .opts.multi .opt.on b::before { background: currentColor; }
+.asks .qt .multi { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--sub); }
+.asks .qn { display: block; width: 100%; margin-top: 6px; padding: 4px 8px; font: inherit; font-size: 12.5px; color: var(--ink); background: var(--panel); border: 1px dashed var(--line); border-radius: 8px; resize: vertical; field-sizing: content; max-height: 8em; }
+.asks .qn:focus { outline: none; border: 1px solid var(--run); }
 .asks .opt span { font-size: 11.5px; color: var(--sub); }
 .icon { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; vertical-align: middle; }
 .icon:hover { background: var(--soft); text-decoration: none; }
@@ -421,6 +461,12 @@ a.file code { color: inherit; }
 .md blockquote { border-left: 3px solid var(--line); padding-left: 10px; color: var(--sub); }
 .md hr { border: 0; border-top: 1px solid var(--line); }
 .md a, .last a, .ret a { color: var(--run); }
+/* 文の中の別のパネルの記号：押すとそのパネルを覗く */
+.closing { display: inline-flex; align-self: center; color: var(--mark); animation: blink 1.6s ease-in-out infinite; }
+.closing svg { width: 14px; height: 14px; }
+.symchip { display: inline-flex; align-items: baseline; gap: 3px; padding: 0 6px 0 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); cursor: pointer; white-space: nowrap; font-size: .95em; }
+.symchip b { font-weight: 700; }
+.symchip:hover { border-color: var(--sub); }
 .last code, .ret code { font: .92em ui-monospace, Menlo, monospace; }
 .turns .human { align-self: flex-end; background: var(--soft); border-radius: 10px; padding: 6px 10px; max-width: 80%; position: relative; }
 .turns .human .rewind { position: absolute; right: 100%; top: 4px; margin-right: 4px; opacity: 0; color: var(--sub); }
@@ -461,7 +507,8 @@ main.dim > * { filter: blur(1.5px); opacity: .35; pointer-events: none; }
 #prefs .lr .grip { color: var(--sub); cursor: grab; display: inline-grid; place-items: center; width: 18px; }
 #prefs .lr input { flex: 1; min-width: 0; font: 12px ui-monospace, Menlo, monospace; color: inherit; background: var(--soft); border: 1px solid transparent; border-radius: 6px; padding: 4px 7px; }
 #prefs .lr input:focus { border-color: var(--line); background: var(--panel); outline: none; }
-#prefs .lr input:first-of-type { flex: .55; }
+#prefs .lr input[data-part="pattern"] { flex: .55; }
+#prefs .lr input[data-part="name"] { flex: .25; font-family: inherit; }
 #prefs .lr .to { color: var(--sub); display: inline-flex; }
 #prefs .lr button { color: var(--sub); }
 #prefs .lr .mv { opacity: 0; }
@@ -535,6 +582,7 @@ main.dim > * { filter: blur(1.5px); opacity: .35; pointer-events: none; }
 </main>
 <div id="prefs" hidden></div>
 <div id="hints" hidden></div>
+<div id="jump" hidden><div class="jq"><span data-jump-icon></span><input data-jump-q type="text" spellcheck="false" autocomplete="off"></div><div class="jl"></div></div>
 <script type="module">
 const L = {
   emptyChat: "話すか書くと、ここに流れる。マイクを押して話すと、間があいたところでまとめて置かれる（歯車で変えられる）。打ったものは Enter で置かれる（改行は Shift+Enter）",
@@ -583,6 +631,11 @@ const L = {
   kaskOpt: (effect) => (effect ? `${CALL}にこう答える：${effect}` : `${CALL}にこう答える`),
   get kaskLeave() { return `答えずに${CALL}に任せる`; },
   tempName: "名前は仮（セッションが中身から付け直す）",
+  nameEdit: "押して名前を直す（Enter で決める・Esc でやめる。空にして決めるとセッションに任せる）",
+  nameHuman: "人が付けた名前（セッションは付け直さない。空にして決めると任せる）",
+  goalHead: "この仕事の頼み",
+  goalEdit: "この仕事の頼み。押すと全部が出て、そのまま直せる（Enter で決める・Esc でやめる。空にして決めると起こした発言に戻る）",
+  goalHuman: "人が書いた頼み（セッションは書き直さない）",
   mcpState: { connected: "つながっている", failed: "つながらなかった", "needs-auth": "ログインが要る", pending: "つないでいるところ", disabled: "切ってある", later: "次に起きたときにつなぐ" },
   mcpRe: (name) => `${name} をつなぎ直す`,
   mcpReAll: "MCP を全部つなぎ直す",
@@ -598,6 +651,9 @@ const L = {
   relay: "セッションからの伝言",
   passFrom: (sym, name) => `${sym}「${name}」が受け持ちでないとして回した`,
   relayFrom: (sym, name) => `${sym} ${name} からの伝言`,
+  spawned: "セッションが起こして頼んだこと",
+  spawnFrom: (sym, name) => `${sym} ${name} が起こした`,
+  notice: "掲示（全員への取り決め。いまのボードのセッションの次のターンと、あとから起こすセッションに届く）",
   move: "送り先を変える",
   rewind: "ここから戻す",
   rewindSure: "この発言から後を外して、手前から続ける",
@@ -613,6 +669,8 @@ const L = {
   moveQuit: "送り先を変えるのをやめる",
   stop: "止める",
   fold: "畳む",
+  get foldFinish() { return state.settings?.close === "now" ? "畳む" : "畳む（やり残しがありそうなら、セッションに仕上げてもらってから。もう一度押すとすぐ畳む）"; },
+  closing: "畳み待ち：セッションが仕上げている（done で終えたら畳む。閉じない理由を答えたら開いたまま）。もう一度畳むと、すぐ畳む",
   low: "後回しにする（開いたまま、一覧の後ろで薄く出す）",
   unlow: "後回しをやめる",
   unfold: "広げる",
@@ -650,7 +708,7 @@ const L = {
   proposalsHead: "dyve から出た提案（受け入れはターミナルで k2down accept）",
   k2Chip: { apply: "ルールで決めた", reject: "言い直された", propose: "ルールにする提案" },
   prefClose: "閉じる（Esc）",
-  prefIcons: { send: "声", fair: "清書", keys: "キー", opener: "ファイルを開く", pair: "質問のカード", show: "覗いた画面に出すもの" },
+  prefIcons: { send: "声", fair: "清書", keys: "キー", opener: "ファイルを開く", pair: "質問のカード", close: "畳む", show: "覗いた画面に出すもの" },
   pairPics: { side: "横", stack: "縦" },
   pauseLabel: "間",
   linkTry: "試す：文を書くと、リンクになるところが下に出る",
@@ -677,6 +735,8 @@ const L = {
   links: "リンク",
   linkPattern: "当てはまる言葉（正規表現）",
   linkUrl: "開く URL（$0 が言葉）",
+  linkName: "名前",
+  linkNameTitle: "種類の名前（PR・commit など。任意）。覗いた画面の帯で、まとめた札に「名前 数」と出る。なければ、いちばん新しい言葉と残りの数",
   linkAdd: "決まりを足す",
   linkDel: "この決まりを消す",
   linkUp: "上へ（上の決まりから当てる）",
@@ -703,6 +763,7 @@ const L = {
     out: { label: "道具の結果", values: { true: "出す", false: "出さない" } },
     think: { label: "考え", values: { true: "出す", false: "出さない" } },
     subtext: { label: "サブエージェントの文", values: { true: "出す", false: "出さない" } },
+    close: { label: "畳むとき", values: { finish: "仕上げてから", now: "すぐ" } },
   },
   original: (t) => `元の文：${t}`,
   infoNav: "見たもの・書いたもの",
@@ -713,6 +774,8 @@ const L = {
   askSendTitle: "選んだ答えを、まとめてこのセッションに送る",
   askDrop: "質問を下げる",
   askMini: "小さくする",
+  askNote: "書き添える（選んだものの但し書き。書くだけでも答えになる）",
+  askMulti: "いくつでも",
   askOpen: "広げる",
   askRef: (n) => `Q${n}`,
   plan: { plan: "これから", doing: "やっている", wait: "待っている", done: "済んだ" },
@@ -725,7 +788,12 @@ const L = {
   lost: "つながりが切れた。つなぎ直している",
   room: "作業する場所",
   modes: { insert: "入力", screen: "画面", answer: "答え" },
-  modeTitle: "vim のキー（入力欄で Esc を押すと画面へ。一覧では j/k でチャットを動かし、h/l でカードを選んで Enter で開く、Esc で一覧に戻る。質問は h/l で選び Enter で決め、もう一度 Enter で送る。f で押せるものに札が出て打つとそれを押す、i か / で入力欄へ）",
+  jumpPlace: "パネルか言葉を探す（↑↓ で選び Enter で移る、Esc で閉じる）",
+  jumpNone: "当たるものがない",
+  jumpBefore: "前に覗いていたパネル",
+  jumpHuman: "人の発言",
+  jumpAi: "答え",
+  modeTitle: "vim のキー（入力欄で Esc を押すと画面へ。一覧では j/k でチャットを動かし、h/l でカードを選んで Enter で開く、Esc で一覧に戻る。質問は h/l で選び Enter で決め、もう一度 Enter で送る。f で押せるものに札が出て打つとそれを押す、x で畳む、覗いた画面では r で名前・R で頼みを直す、/ か ⌘K で移る欄（パネルを選ぶ・本文を探す）、i か a で入力欄へ）",
   roomTitle: (p) => `既定の場所：${p}（${CALL}が場所を決めなかったときに起こす場所。最後に話しかけたセッションの場所になる。押すと変える）`,
   roomHint: "フォルダの場所を書いて Enter。動いているセッションは元の場所のまま",
   roomBad: (m) => `場所を変えられなかった：${m}`,
@@ -743,6 +811,13 @@ const L = {
   rvNow: "いまのボード",
   rvNone: "まだ動いたセッションがない",
   rvAsks: "人が答えた問い",
+  rvAsksName: "質問",
+  rvDoneName: "終わり",
+  rvPlanName: "計画の項目",
+  rvMaxName: "同時最大",
+  rvAvgName: "同時平均",
+  rvTokName: "トークン",
+  rvBefore: (x) => `${x}　前のボードから続いている`,
   rvDone: "セッションが done と言った回数",
   rvPlan: "計画の済んだ項目",
   rvMax: "同時に動いていた数の最大",
@@ -773,6 +848,7 @@ const NEAR = 40;
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < NEAR;
 // Enter で置く。Shift+Enter は改行。IME の変換を確定する Enter では置かない（Safari は isComposing が外れていて keyCode が 229 になる）
 function isSendKey(e) {
@@ -828,7 +904,21 @@ function fileLink(where, label) {
 }
 
 // 一行の中のマークダウン：コード・太字・斜体・リンク（http と https だけ）。先にエスケープしてから形を付け、最後にリンクの決まりを当てる
+// 文の中の別のパネルの記号：「p:B」と「B「名前」」の形で、いま一覧にある記号だけを、そのパネルを覗く札にする（ボタンの中にも入るので span）。
+// p:B は記号といまの名前を出す（名前を直しても古くならない）。コードとリンクの中には当てない
+let symMap = null, symOf = null;
+function symChips(html) {
+  if (symOf !== state.sessions) { symOf = state.sessions; symMap = new Map(state.sessions.filter((x) => !x.hidden).map((x) => [x.sym, x])); }
+  const chip = (x, name) => `<span class="symchip" data-go="${x.id}" role="link" title="${esc(L.to(x.sym, x.name))}"><b>${esc(x.sym)}</b>${name}</span>`;
+  return html.split(/(<code>[\s\S]*?<\/code>|<a [\s\S]*?<\/a>|<[^>]+>)/).map((part, i) => i % 2 ? part : part
+    .replace(/(?<![A-Za-z0-9_])p:([A-Z]{1,2})(?![A-Za-z0-9])/g, (m, sym) => { const x = symMap.get(sym); return x ? chip(x, esc(x.name)) : m; })
+    .replace(/(?<![A-Za-z0-9])([A-Z]{1,2})\u300c([^\u300c\u300d\n]{1,40})\u300d/g, (m, sym, name) => { const x = symMap.get(sym); return x ? chip(x, name) : m; })).join("");
+}
+
 function inline(t) {
+  return symChips(inlineText(t));
+}
+function inlineText(t) {
   return linkify(String(t ?? "").split(/(`[^`\n]+`)/).map((part, i) => i % 2
     // コードの中身がまるごとファイルの場所なら、押せるようにする
     ? (new RegExp(`^(?:${FILE.source})$`).test(part.slice(1, -1)) ? fileLink(esc(part.slice(1, -1)), `<code>${esc(part.slice(1, -1))}</code>`) : `<code>${esc(part.slice(1, -1))}</code>`)
@@ -960,9 +1050,9 @@ function turnsOf(x, opened, label) {
     const f = x.flow[i];
     if (f.who !== "tool") {
       out.push(f.who === "ai"
-        ? `<div class="ai md"><button class="copy icon" data-copy-flow="${x.id}:${i}" title="${esc(L.copy)}" aria-label="${esc(L.copy)}">${ICON.copy}</button>${withSid(x.id, () => md(f.text))}</div>`
+        ? `<div class="ai md" data-f="${i}"><button class="copy icon" data-copy-flow="${x.id}:${i}" title="${esc(L.copy)}" aria-label="${esc(L.copy)}">${ICON.copy}</button>${withSid(x.id, () => md(f.text))}</div>`
         : f.who === "human"
-          ? `<div class="human${f.by != null ? " relay" : ""}">${f.by != null ? `<span class="rs" title="${esc(L.relayFrom(ses(f.by)?.sym ?? "?", ses(f.by)?.name ?? ""))}">${esc(ses(f.by)?.sym ?? "?")}</span>` : ""}${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}${imgsOf(state.said.find((s) => s.id === f.say))}</div>` +
+          ? `<div class="human${f.by != null ? " relay" : ""}" data-f="${i}">${f.by != null ? `<span class="rs" title="${esc(L.relayFrom(ses(f.by)?.sym ?? "?", ses(f.by)?.name ?? ""))}">${esc(ses(f.by)?.sym ?? "?")}</span>` : ""}${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}${imgsOf(state.said.find((s) => s.id === f.say))}</div>` +
             (rewinding === `${x.id}:${f.say}` ? rewindAsk(x, f.say) : "")
           : f.who === "think"
             // 考え：頭の一行だけ。開くと中身を読む（設定で出さないこともできる）
@@ -1037,6 +1127,8 @@ const whenOf = (at) => { const d = new Date(at); return `${d.getMonth() + 1}/${d
 
 const svg = (d) => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
+  // 探す：虫めがね
+  search: svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'),
   // 右のパネル：右に縦の仕切りがある枠
   side: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>'),
   // 送り先を変える：行き先を入れ替える矢印
@@ -1095,6 +1187,10 @@ const ICON = {
   gear: svg('<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1"/>'),
   // 足す：十字
   plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  // この仕事の頼み（的）
+  goal: svg('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/>'),
+  // 掲示（全員への取り決め）
+  pin: svg('<path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8"/>'),
   // 送る：上向きの矢印
   send: svg('<path d="M12 19V5M6 11l6-6 6 6"/>'),
   // 元に戻す：左へ戻る曲がった矢印
@@ -1141,6 +1237,8 @@ let picking = null;
 const pickable = (x) => x.status !== "run" && !x.agents?.length;
 const pickFirst = () => new Set(state.sessions.filter((x) => !x.hidden && pickable(x) && x.status !== "idle" && !held(x)).map((x) => x.id));
 const pickOf = (x) => (picking == null ? "" : picking.has(x.id) ? " clear" : pickable(x) ? "" : " fixed");
+// 畳み待ち（セッションが仕上げている）の印
+const closingOf = (x) => (x.closing ? `<span class="closing" role="img" title="${esc(L.closing)}" aria-label="${esc(L.closing)}">${ICON.fold}</span>` : "");
 const goneOf = (x) => (picking?.has(x.id) ? `<span class="gone" role="img" title="${esc(L.resetGo)}" aria-label="${esc(L.resetGo)}">${ICON.reset}</span>` : "");
 function pickToggle(id) {
   const x = ses(id);
@@ -1196,7 +1294,16 @@ function liveList(x) {
       a.key ? iconBtn(`data-stop-task="${x.id}" data-key="${esc(a.key)}"`, ICON.stop, L.stopOne(a.name), "act") : "")).join("") +
     `</ol></section>`;
 }
-const nameOf = (x) => `<span class="name${x.temp ? " temp" : ""}"${x.temp ? ` title="${esc(L.tempName)}"` : ""}>${esc(x.name)}</span>`;
+const nameOf = (x) => `<span class="name${x.temp ? " temp" : ""}" title="${esc(x.temp ? `${L.tempName}\n${goalOf(x)}` : goalOf(x))}">${esc(x.name)}</span>`;
+// この仕事の頼み：セッションが name で書いたもの・人が直したもの。なければ起こした発言（清書したもの）
+const goalOf = (x) => x.goal || (() => { const s = state.said.find((p) => p.session === x.id && !p.canceled); return s ? oneLine(s.fair ?? s.text) : ""; })();
+// 覗いた画面の帯の名前：押せばそのまま直せる（data-edit）
+const peekNameOf = (x) => `<span class="name${x.temp ? " temp" : ""}${x.nameBy === "human" ? " human" : ""}" contenteditable="plaintext-only" spellcheck="false" data-edit="name" data-session="${x.id}" title="${esc(x.nameBy === "human" ? `${L.nameHuman}\n${L.nameEdit}` : x.temp ? `${L.tempName}\n${L.nameEdit}` : L.nameEdit)}">${esc(x.name)}</span>`;
+// 右の一番上：この仕事の頼み
+const goalBox = (x) => {
+  const g = goalOf(x);
+  return g ? `<div class="goal${x.goalBy === "human" ? " human" : ""}" role="note" aria-label="${esc(L.goalHead)}">${ICON.goal}<div class="gt" contenteditable="plaintext-only" spellcheck="false" data-edit="goal" data-session="${x.id}" title="${esc(x.goalBy === "human" ? `${L.goalHuman}\n${L.goalEdit}` : L.goalEdit)}">${esc(g)}</div></div>` : "";
+};
 
 // ボタンは文字で作らない：アイコンだけ（説明はマウスを載せると出る）か、アイコンと短い名前のチップ
 // 発言に貼った画像：小さく並べ、押すと別の窓で大きく見る
@@ -1333,10 +1440,49 @@ function chipOf(s) {
   return x ? chipBtn(`data-go="${x.id}"`, `<b>${esc(x.sym)}</b>`, x.name, L.to(x.sym, x.name), "small") : "";
 }
 
+// 中身を描き直す（renderChat・renderCards・renderPeek が使う）。state は何かが動くたびに届くので、毎回まるごと作り直すと
+// 読んでいる所が戻る。同じ HTML なら描かない。描くときは、横や縦に送ってあるもの（コードの塊・表・道具の出力・右の欄）の位置を、
+// 近くの鍵（data-key・data-out・data-go）からの道のりで控えて戻す。中で文字を選んでいるあいだは描かずに、選び終えてから描く
+const painted = new WeakMap();
+const SCROLLS = "pre, table, .out, .run-out, .side, .qw, .livelist, .planlist";
+const ANCHOR = "[data-key], [data-out], [data-go]";
+let paintLater = false;
+function scrollKey(root, e) {
+  const a = e.parentElement?.closest(ANCHOR);
+  const top = a && root.contains(a) ? a : root;
+  const path = [];
+  for (let n = e; n && n !== top; n = n.parentElement) path.push(`${n.tagName}${[...(n.parentElement?.children ?? [])].filter((c) => c.tagName === n.tagName).indexOf(n)}`);
+  return `${top === root ? "" : top.getAttribute("data-key") ?? top.getAttribute("data-out") ?? top.getAttribute("data-go")}/${path.reverse().join("/")}`;
+}
+function selecting(el) {
+  const s = getSelection();
+  return !!s && !s.isCollapsed && s.rangeCount > 0 && el.contains(s.getRangeAt(0).commonAncestorContainer);
+}
+// who：中身の持ち主（覗いているセッションなど）。変わったら位置は戻さない
+function paint(el, html, who = "") {
+  if (painted.get(el) === html) return false;
+  if (selecting(el)) { paintLater = true; return false; }
+  const same = (el.dataset.who ?? "") === String(who);
+  el.dataset.who = String(who);
+  const kept = !same ? [] : [...el.querySelectorAll(SCROLLS)].filter((e) => e.scrollLeft || e.scrollTop).map((e) => [scrollKey(el, e), e.scrollLeft, e.scrollTop]);
+  el.innerHTML = html;
+  painted.set(el, html);
+  if (kept.length) {
+    const at = new Map(kept.map(([k, l, t]) => [k, [l, t]]));
+    for (const e of el.querySelectorAll(SCROLLS)) {
+      const v = at.get(scrollKey(el, e));
+      if (v) { e.scrollLeft = v[0]; e.scrollTop = v[1]; }
+    }
+  }
+  return true;
+}
+// 選び終えたら（選んだものが外れたら）、後回しにした分を描く
+document.addEventListener("selectionchange", () => { if (paintLater && getSelection()?.isCollapsed) { paintLater = false; render(); } });
+
 function renderChat() {
   const el = $("#flow"), keep = atBottom(el);
   const said = new Map(state.said.map((s) => [s.id, s]));
-  el.innerHTML = state.chat.length ? state.chat.map((c) => {
+  const html = state.chat.length ? state.chat.map((c) => {
     if (c.say != null) {
       const s = said.get(c.say);
       // 清書した文を出し、元の文は title に残す
@@ -1345,15 +1491,22 @@ function renderChat() {
       // セッションからの伝言：送り手 → 宛先のチップと本文
       if (s.by != null) {
         const by = ses(s.by);
-        const head = by ? chipBtn(`data-go="${by.id}"`, `<b>${esc(by.sym)}</b>`, by.name, L.relayFrom(by.sym, by.name), "small") + `<span class="to">${ICON.arrow}</span>` : "";
-        return `<div class="say relay${s.canceled ? " canceled" : ""}" title="${esc(L.relay)}"><p>${linkify(esc(s.text), LINK_RULES)}</p>${actsOf(s, head)}</div>`;
+        const head = by ? chipBtn(`data-go="${by.id}"`, `<b>${esc(by.sym)}</b>`, by.name, s.spawn ? L.spawnFrom(by.sym, by.name) : L.relayFrom(by.sym, by.name), "small") + `<span class="to">${s.spawn ? ICON.plus : ICON.arrow}</span>` : "";
+        return `<div class="say relay${s.canceled ? " canceled" : ""}" title="${esc(s.spawn ? L.spawned : L.relay)}"><p>${linkify(esc(s.text), LINK_RULES)}</p>${actsOf(s, head)}</div>`;
       }
       return `<div class="say${s.canceled && copies.every((r) => r.canceled) ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${[s, ...copies].map((r) => actsOf(r, passOf(r))).join("")}</div>`;
     }
     if (c.kakari != null) return kretOf(c);
+    // 掲示：出したセッション → 全員
+    if (c.notice != null) {
+      const by = ses(c.by);
+      const head = by ? chipBtn(`data-go="${by.id}"`, `<b>${esc(by.sym)}</b>`, by.name, L.relayFrom(by.sym, by.name), "small") : "";
+      return `<div class="say relay" title="${esc(L.notice)}"><p>${linkify(esc(c.text), LINK_RULES)}</p><div class="acts">${head}<span class="to">${ICON.pin}</span></div></div>`;
+    }
     const x = ses(c.reply);
     return `<button class="ret${c.error ? " fail" : ""}" data-go="${x.id}"><span class="rs">${esc(x.sym)}</span>${inline(headOf(c.text))}</button>`;
   }).join("") : `<div class="empty">${esc(L.emptyChat)}</div>`;
+  if (!paint(el, html) && !first) return;
   if (keep || first) el.scrollTop = el.scrollHeight;
 }
 
@@ -1398,6 +1551,8 @@ const recountCards = () => {
 new ResizeObserver(recountCards).observe($("#cards"));
 function renderCards() {
   const el = $("#cards");
+  // 質問に書き添えているあいだは描き直さない（打っている字が消えないように。欄を離れたら描く）
+  if (document.activeElement?.closest?.("#cards [data-qnote]")) return;
   const live = [...state.sessions.filter((x) => !x.hidden)].reverse();
   // 後回しにしたものは、開いたまま後ろへ
   const asking = (x) => !!x.asks && !x.low;
@@ -1411,17 +1566,17 @@ function renderCards() {
   const lowBtn = (x) => `<button class="act icon" data-low="${x.id}" aria-pressed="${!!x.low}" title="${esc(x.low ? L.unlow : L.low)}" aria-label="${esc(x.low ? L.unlow : L.low)}">${ICON.low}</button>`;
   const btn = (x) => stoppable(x)
     ? stopBtn(x)
-    : `<button class="act icon" data-fold="${x.id}" title="${esc(L.fold)}" aria-label="${esc(L.fold)}">${ICON.fold}</button>`;
+    : `<button class="act icon" data-fold="${x.id}" title="${esc(L.foldFinish)}" aria-label="${esc(L.fold)}">${ICON.fold}</button>`;
   el.classList.toggle("big", bigCard());
   el.classList.toggle("picking", picking != null);
   // 描き直してもスクロールした位置は保つ
   // 計画は、人が動かしたときだけ保つ（dyve が送った位置のままなら、やっているところへ送り直す）
   const scrolled = new Map([...el.querySelectorAll(".card[data-go] > .last, .card[data-go] > .steps.all")].filter((e) => e.scrollTop && String(e.scrollTop) !== e.dataset.auto)
     .map((e) => [`${e.parentElement.dataset.go}${e.className}`, e.scrollTop]));
-  el.innerHTML = live.length
+  const html = live.length
     ? open.map((x) => `
     <div class="card${marked(x) ? " mark" : ""}${x.low ? " low" : ""}${asking(x) ? " asking" : ""}${asking(x) && wide > 1 ? " pair" : ""}${answering === x.id ? " answering" : ""}${vimOn() && sel === x.id ? " sel" : ""}${x.room && manyRooms() ? " roomed" : ""}${pickOf(x)}" data-go="${x.id}" style="${x.room && manyRooms() ? `--rh:${roomHue(x.room)};` : ""}${asking(x) && wide > 1 ? `grid-column: span ${wide}` : ""}">
-      <div class="head">${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${goneOf(x)}${roomTag(x)}${lowBtn(x)}${btn(x)}</div>
+      <div class="head">${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${goneOf(x)}${closingOf(x)}${roomTag(x)}${lowBtn(x)}${btn(x)}</div>
       ${cmdsOf(x)}
       ${bodyOf(x, bigCard() || (asking(x) && wide > 1))}
       ${asking(x) ? asksOf(x, answering === x.id) : ""}
@@ -1430,6 +1585,7 @@ function renderCards() {
       // 畳んだものは、一覧の下に小さな札で並べる
       (folded.length ? `<div class="shelf">${folded.map((x) => `<span class="tag${marked(x) ? " mark" : ""}${pickOf(x)}" data-go="${x.id}" title="${esc(headOf(x.last))}">${goneOf(x)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span><span class="name">${esc(x.name)}</span><button class="act icon" data-unfold="${x.id}" title="${esc(L.unfold)}" aria-label="${esc(L.unfold)}">${ICON.unfold}</button></span>`).join("")}</div>` : "")
     : `<div class="empty">${esc(L.emptyCards)}</div>`;
+  if (!paint(el, html)) return;
   for (const e of el.querySelectorAll(".card[data-go] > .last, .card[data-go] > .steps.all")) {
     const top = scrolled.get(`${e.parentElement.dataset.go}${e.className}`);
     if (top != null) { e.scrollTop = top; continue; }
@@ -1442,30 +1598,41 @@ function renderCards() {
   }
 }
 
-// 質問への答え（送るまでは画面の中だけ）：セッション -> { seq（どの質問の束か）, at（いま見ている質問）, picked（質問 -> 選んだ名前）, small（小さくしているか） }
+// 質問への答え（送るまでは画面の中だけ）：セッション -> { seq（どの質問の束か）, at（いま見ている質問）, picked（質問 -> 選んだ名前の並び）, notes（質問 -> 書き添えた文）, small（小さくしているか） }
 const answers = new Map();
 const answerOf = (x) => {
   let a = answers.get(x.id);
   // 新しい質問が来たら、選んだものも小さくしていたのも忘れる
-  if (!a || a.seq !== x.asks?.seq) answers.set(x.id, (a = { seq: x.asks?.seq, at: 0, picked: {}, small: false, cur: null }));
+  if (!a || a.seq !== x.asks?.seq) answers.set(x.id, (a = { seq: x.asks?.seq, at: 0, picked: {}, notes: {}, small: false, cur: null }));
   return a;
 };
 // キーで選んでいる選択肢：動かしていなければ、選んだもの・勧めるもの・先頭の順
 const curOf = (a, q) => {
   const opts = q?.options ?? [];
   if (a.cur != null && a.cur < opts.length) return a.cur;
-  const picked = opts.findIndex((o) => o.label === a.picked[a.at]), best = opts.findIndex((o) => o.recommended);
+  const picked = opts.findIndex((o) => (a.picked[a.at] ?? []).includes(o.label)), best = opts.findIndex((o) => o.recommended);
   return picked >= 0 ? picked : best >= 0 ? best : 0;
 };
-// 選択肢を選ぶ：まだ答えていない次の質問へ進む
+// 一問の答え：選んだ名前を「、」でつなぎ、書き添えた文は括弧で（文だけでも答え）
+function ansOf(a, i) {
+  const picks = (a.picked[i] ?? []).join("\u3001"), note = oneLine(a.notes[i]);
+  return picks && note ? `${picks}\uff08${note}\uff09` : picks || note;
+}
+const gotOf = (x, a) => x.asks.questions.filter((_, i) => ansOf(a, i)).length;
+// 選択肢を選ぶ：一つを選ぶ問いは、選んでまだ答えていない次の質問へ進む。いくつも選べる問いは、選ぶ・外すを切り替えてそこに留まる
 function pickOpt(x, label) {
-  const a = answerOf(x), n = x.asks.questions.length;
-  a.picked[a.at] = label;
-  const next = [...Array(n).keys()].find((i) => i > a.at && !a.picked[i]);
+  const a = answerOf(x), qs = x.asks.questions, q = qs[a.at];
+  const was = a.picked[a.at] ?? [];
+  if (q?.multi) {
+    a.picked[a.at] = was.includes(label) ? was.filter((l) => l !== label) : q.options.map((o) => o.label).filter((l) => l === label || was.includes(l));
+    return renderPeek();
+  }
+  a.picked[a.at] = [label];
+  const next = [...qs.keys()].find((i) => i > a.at && !ansOf(a, i));
   if (next != null) { a.at = next; a.cur = null; }
   renderPeek();
 }
-const sendAnswers = (x) => post("/api/answer", { session: x.id, answers: Object.entries(answerOf(x).picked).map(([q, v]) => ({ q: Number(q), a: v })) });
+const sendAnswers = (x) => { const a = answerOf(x); return post("/api/answer", { session: x.id, answers: x.asks.questions.map((_, q) => ({ q, a: ansOf(a, q) })).filter((r) => r.a) }); };
 
 // 見出しの帯の右の情報：見たページ・書いたファイル（道具から）と、返事に出てきたリンクの決まりの言葉（課題の番号など）
 // その MCP の道具を、そのセッションで使った回数（道具の一行が mcp__<名前>__ で始まるもの）
@@ -1513,7 +1680,11 @@ function infoOf(x) {
         seenRef.add(m[0]);
         let host = r.url;
         try { host = new URL(r.url.replace(/\$\d/g, "x")).host.replace(/^www\./, ""); } catch {}
-        group(`link${n}`, ICON.link, L.infoKinds.link(host)).items.push(`<a href="${esc(r.url.replace(/\$(\d)/g, (_, k) => m[Number(k)] ?? ""))}" target="_blank" rel="noopener" title="${esc(m[0])}">${ICON.link}<span>${esc(m[0])}</span></a>`);
+        const g = group(`link${n}`, ICON.link, r.name ? `${r.name}\u3000${L.infoKinds.link(host)}` : L.infoKinds.link(host));
+        g.label = r.name;
+        // 名前のない決まりは、いちばん新しい一件の言葉で見分ける
+        g.newest ??= m[0];
+        g.items.push(`<a href="${esc(r.url.replace(/\$(\d)/g, (_, k) => m[Number(k)] ?? ""))}" target="_blank" rel="noopener" title="${esc(m[0])}">${ICON.link}<span>${esc(m[0])}</span></a>`);
       }
     });
   }
@@ -1528,7 +1699,7 @@ function infoOf(x) {
   }
   if (!groups.some((g) => g.key === infoOpen && g.items.length > 1)) infoOpen = null;
   const chips = groups.map((g) => (g.items.length === 1 ? g.items[0]
-    : chipBtn(`data-info-group="${esc(g.key)}" aria-expanded="${infoOpen === g.key}"`, g.ic, String(g.items.length), `${g.name}（${g.items.length}）`, infoOpen === g.key ? "on" : "")));
+    : chipBtn(`data-info-group="${esc(g.key)}" aria-expanded="${infoOpen === g.key}"`, g.ic, g.label ? `${g.label} ${g.items.length}` : g.newest ? `${g.newest} +${g.items.length - 1}` : String(g.items.length), `${g.name}（${g.items.length}）`, infoOpen === g.key ? "on" : "")));
   const open = groups.find((g) => g.key === infoOpen);
   return `<nav class="info merged" aria-label="${esc(L.infoNav)}">${chips.join("")}${toggle}</nav>` +
     (open ? `<div class="infopop" aria-label="${esc(open.name)}">${open.items.join("")}</div>` : "");
@@ -1551,7 +1722,7 @@ function planOf(x) {
   const a = x.asks ? answerOf(x) : null;
   return `<div class="planlist"><ol>${x.plan.map((it, i) => {
     const asked = it.status !== "done" && it.ask && x.asks?.questions[it.ask - 1];
-    const pick = asked && a?.picked[it.ask - 1];
+    const pick = asked && ansOf(a, it.ask - 1);
     return `<li class="s-${it.status}">${markOf(it, x, i)}<div><div>${inline(it.text)}${pick ? ` <span class="pick">→ ${esc(pick)}</span>` : ""}${asked ? ` <button class="qref" data-qtab="${it.ask - 1}" data-session="${x.id}">${esc(L.askRef(it.ask))}</button>` : ""}</div>${it.note ? `<div class="note">${inline(it.note)}</div>` : ""}</div></li>`;
   }).join("")}</ol></div>`;
 }
@@ -1608,19 +1779,22 @@ function planChip(x) {
 
 // 下の質問：一問ずつ。上の一行に番号と答え、送る。選んだら、まだ答えていない次の質問へ
 // keys：キーで選んでいる選択肢の枠を出すか（覗いた画面と、答えのモードのカード）
+// 選択肢の効き目：ボタンの中なので、行と箇条書きだけを残す（コードの塊などは inline のまま）
+const effectOf = (t) => String(t).replace(/\r/g, "").split("\n").filter((l) => l.trim()).map((l) => inline(l.replace(/^\s*[-*+]\s+/, "\u30fb"))).join("<br>");
 function asksOf(x, keys = true) {
   if (!x.asks) return "";
   const qs = x.asks.questions, a = answerOf(x), q = qs[Math.min(a.at, qs.length - 1)];
-  const got = Object.keys(a.picked).length;
-  const tabs = qs.map((it, i) => `<button class="tab${i === a.at ? " on" : ""}${a.picked[i] ? " got" : ""}" data-qtab="${i}" data-session="${x.id}"><span class="dot${a.picked[i] ? " got" : ""}"></span>${i + 1} ${esc(a.picked[i] ?? it.title)}</button>`).join("");
+  const got = gotOf(x, a);
+  const tabs = qs.map((it, i) => `<button class="tab${i === a.at ? " on" : ""}${ansOf(a, i) ? " got" : ""}" data-qtab="${i}" data-session="${x.id}"><span class="dot${ansOf(a, i) ? " got" : ""}"></span>${i + 1} ${esc(ansOf(a, i) || it.title)}</button>`).join("");
   // 小さくしているときは上の一行だけ（番号を押すか、もう一度押すと広がる）
   const mini = `<button class="mini" data-mini="${x.id}" title="${esc(a.small ? L.askOpen : L.askMini)}" aria-label="${esc(a.small ? L.askOpen : L.askMini)}" aria-expanded="${!a.small}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${a.small ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"}"/></svg></button>`;
   const head = `<div class="tabs">${qs.length > 1 || a.small ? tabs : ""}<span class="n">${got}/${qs.length}</span><button class="send${got === qs.length ? " all" : ""}" data-send="${x.id}" title="${esc(L.askSendTitle)}" aria-label="${esc(L.askSend)}">${ICON.send}</button>${mini}<button class="x" data-drop="${x.id}" title="${esc(L.askDrop)}" aria-label="${esc(L.askDrop)}">${ICON.close}</button></div>`;
   if (a.small) return `<section class="asks small" aria-label="${esc(q.title)}">${head}</section>`;
   return `<section class="asks" aria-label="${esc(q.title)}">
     ${head}
-    <div class="q"><div class="qt">${inline(q.title)}</div>${q.why ? `<div class="qw">${inline(q.why)}</div>` : ""}
-      <div class="opts">${q.options.map((o, i) => `<button class="opt${a.picked[a.at] === o.label ? " on" : ""}${vimOn() && keys && i === curOf(a, q) ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${esc(o.label)}</b>${o.effect ? `<span>${inline(o.effect)}</span>` : ""}</button>`).join("")}</div>
+    <div class="q"><div class="qt">${inline(q.title)}${q.multi ? `<span class="multi">${esc(L.askMulti)}</span>` : ""}</div>${q.why ? `<div class="qw md">${withSid(x.id, () => md(q.why))}</div>` : ""}
+      <div class="opts${q.multi ? " multi" : ""}">${q.options.map((o, i) => `<button class="opt${(a.picked[a.at] ?? []).includes(o.label) ? " on" : ""}${vimOn() && keys && i === curOf(a, q) ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${inline(o.label)}</b>${o.effect ? `<span>${effectOf(o.effect)}</span>` : ""}</button>`).join("")}</div>
+      <textarea class="qn" rows="1" data-qnote="${x.id}:${a.at}" placeholder="${esc(L.askNote)}" aria-label="${esc(L.askNote)}">${esc(a.notes[a.at] ?? "")}</textarea>
     </div></section>`;
 }
 
@@ -1628,11 +1802,14 @@ function renderPeek() {
   const el = $("#peek"), x = ses(peek);
   if (!x || x.hidden) { peek = null; return renderCards(); }
   seen.set(x.id, x.endedAt);
-  const lv = liveList(x), aside = !!(x.plan?.length || lv);
+  // 名前や頼みを直しているあいだは描き直さない（打っている字が消えないように。決めたら描き直す）
+  if (document.activeElement?.closest?.("#peek [data-edit], #peek [data-qnote]")) return;
+  const lv = liveList(x), goal = goalBox(x), aside = !!(x.plan?.length || lv || goal);
   const main = $("main"), keep = atBottom(main), side = aside && !layout.sideOff;
-  el.innerHTML = `
-    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
-    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${lv}${planOf(x)}</aside>` : ""}</div>`;
+  const html = `
+    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${peekNameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${closingOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${x.status !== "idle" ? iconBtn(`data-fold="${x.id}"`, ICON.fold, L.foldFinish) : ""}${infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
+    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${goal}${lv}${planOf(x)}</aside>` : ""}</div>`;
+  if (!paint(el, html, x.id)) return;
   if (keep) main.scrollTop = main.scrollHeight;
 }
 
@@ -1688,6 +1865,7 @@ function talkPane() {
     tile("keys", ICON.keyboard, seg("keys")) +
     tile("opener", ICON.file, seg("opener")) +
     tile("pair", ICON.cards, `<div class="pics">${pic("side")}${pic("stack")}</div>`) +
+    tile("close", ICON.fold, seg("close")) +
     // 覗いた画面に出すもの：一つずつ、出す・出さないを選ぶ
     tile("show", ICON.eye, [["diff", ICON.diff], ["out", ICON.term], ["think", ICON.bulb], ["subtext", ICON.agent]]
       .map(([k, icon]) => `<div class="sub" title="${esc(L.settings[k].label)}">${icon}<span>${esc(L.settings[k].label)}</span>${seg(k)}</div>`).join("")) +
@@ -1744,6 +1922,7 @@ function rulesBlock(d) {
 // リンクの面：決まりを一行ずつ（引いて並べ替える）。下の欄に文を書くと、どこがリンクになるかが出る
 function linksPane() {
   const rows = linkRows.map((r, i) => `<div class="lr" data-link-row="${i}"><span class="grip" draggable="true" data-link-grip="${i}" title="${esc(L.linkDrag)}">${ICON.grip}</span>` +
+    `<input data-link="${i}" data-part="name" value="${esc(r.name ?? "")}" placeholder="${esc(L.linkName)}" title="${esc(L.linkNameTitle)}" spellcheck="false">` +
     `<input data-link="${i}" data-part="pattern" value="${esc(r.pattern)}" placeholder="${esc(L.linkPattern)}" spellcheck="false"><span class="to">${ICON.arrow}</span><input data-link="${i}" data-part="url" value="${esc(r.url)}" placeholder="${esc(L.linkUrl)}" spellcheck="false">` +
     (i > 0 ? iconBtn(`data-link-move="${i}" data-by="-1"`, ICON.up, L.linkUp, "mv") : `<span class="icon mv"></span>`) +
     (i < linkRows.length - 1 ? iconBtn(`data-link-move="${i}" data-by="1"`, ICON.down, L.linkDown, "mv") : `<span class="icon mv"></span>`) +
@@ -1898,13 +2077,14 @@ function keyFocus(el) {
   el.focus();
 }
 const editable = (el) => el?.matches?.("input, textarea, select, [contenteditable]");
-// 画面のモード：入力欄の外で j/k・Enter・gg/G・i か /
+// 画面のモード：入力欄の外で j/k・Enter・gg/G・i か a・/ で移る手
 let screenPend = "";
 function screenKey(e) {
   if (!vimOn() || editable(e.target) || e.metaKey || e.ctrlKey || e.altKey) return false;
   const main = $("main"), k = screenPend + e.key;
   screenPend = "";
-  if (k === "i" || k === "/" || k === "a") {
+  if (k === "/") { jumpOn(); return true; }
+  if (k === "i" || k === "a") {
     answering = null;
     // 入力欄へ戻ったら、続きを打てるように文の終わりから（ノーマルの一文字の選択は外す）
     keyFocus(input.m);
@@ -1916,6 +2096,11 @@ function screenKey(e) {
   if (k === "g") { screenPend = "g"; return true; }
   if (peek != null || hist) {
     const x = peek != null ? ses(peek) : null;
+    // r で名前を、R で頼みを直す（その欄へ移り、中身を選んでおく）
+    const field = x && { r: "name", R: "goal" }[k] && $(`#peek [data-edit="${{ r: "name", R: "goal" }[k]}"]`);
+    if (field) { keyFocus(field); getSelection().selectAllChildren(field); return true; }
+    // x で畳んで一覧に戻る
+    if (x && k === "x") { foldIt(x.id); return true; }
     if (x?.asks && !answerOf(x).small && askKey(x, k)) return true;
     const step = { j: 60, k: -60, d: main.clientHeight / 2, u: -main.clientHeight / 2 }[k];
     if (step) { main.scrollTop += step; return true; }
@@ -1948,6 +2133,8 @@ function screenKey(e) {
     return true;
   }
   if ((k === "Enter" || k === "o") && ids.includes(sel)) { picking != null ? pickToggle(sel) : open(sel); return true; }
+  // x で選んでいるカードを畳む（次のカードを選び直す）
+  if (k === "x" && ids.includes(sel)) { const id = sel; sel = ids[ids.indexOf(id) + 1] ?? ids[ids.indexOf(id) - 1] ?? null; foldIt(id); renderCards(); return true; }
   // 選んでいるカードに質問が出ていれば、v でその場で答えるモードに入る
   if (k === "v" && ids.includes(sel) && ses(sel)?.asks) { answering = sel; renderCards(); renderMode(); return true; }
   return false;
@@ -1960,11 +2147,14 @@ function askKey(x, k) {
   const cur = curOf(a, q);
   if (k === "h" || k === "l") { a.cur = (cur + (k === "l" ? 1 : opts.length - 1)) % opts.length; renderPeek(); return true; }
   if ((k === "H" || k === "L") && qs.length > 1) { a.at = (a.at + (k === "L" ? 1 : qs.length - 1)) % qs.length; a.cur = null; renderPeek(); return true; }
+  // いくつも選べる問いは、Enter で選ぶ・外すを切り替える（送るのは s）
+  if (k === "Enter" && q.multi) { pickOpt(x, opts[cur].label); return true; }
   if (k === "Enter") {
-    if (a.picked[a.at] !== opts[cur].label) { a.cur = null; pickOpt(x, opts[cur].label); }
-    else if (Object.keys(a.picked).length === qs.length) sendAnswers(x);
+    if (!(a.picked[a.at] ?? []).includes(opts[cur].label)) { a.cur = null; pickOpt(x, opts[cur].label); }
+    else if (gotOf(x, a) === qs.length) sendAnswers(x);
     return true;
   }
+  if (k === "s" && gotOf(x, a)) { sendAnswers(x); return true; }
   return false;
 }
 
@@ -2052,6 +2242,51 @@ function hintGo(el) {
   el.click();
 }
 document.addEventListener("keydown", (e) => { if (hints) hintKey(e); }, true);
+
+// 名前・頼みを直す（覗いた画面の帯の名前と、右の一番上の頼み）。Enter で決め、Esc でやめる。欄を離れたら決める
+const editIn = (e) => e.target.closest?.("#peek [data-edit]");
+document.addEventListener("keydown", (e) => {
+  const f = editIn(e);
+  if (!f || e.isComposing || e.keyCode === 229) return;
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); f.blur(); }
+  else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); f.dataset.quit = "1"; f.blur(); }
+}, true);
+// 質問に書き添える欄：打ったものは送るまで画面の中に残す。Enter（Shift なし）か Esc で欄を離れる
+document.addEventListener("input", (e) => {
+  const f = e.target.closest?.("[data-qnote]");
+  if (!f) return;
+  const [id, i] = f.dataset.qnote.split(":").map(Number), x = ses(id);
+  if (!x?.asks) return;
+  const a = answerOf(x);
+  a.notes[i] = f.value;
+  // 答えた数・番号の札だけはその場で直す（欄は描き直さない）
+  const box = f.closest(".asks");
+  box.querySelector(".n").textContent = `${gotOf(x, a)}/${x.asks.questions.length}`;
+});
+document.addEventListener("keydown", (e) => {
+  const f = e.target.closest?.("[data-qnote]");
+  if (!f || e.isComposing || e.keyCode === 229) return;
+  if ((e.key === "Enter" && !e.shiftKey) || e.key === "Escape") { e.preventDefault(); e.stopPropagation(); f.blur(); }
+}, true);
+// 欄を離れたら描き直す。押して離れたときは、押し終えてから描く（先に描くと、押したボタンが入れ替わって押せない）
+let pressing = false;
+document.addEventListener("pointerdown", () => { pressing = true; }, true);
+document.addEventListener("pointerup", () => { pressing = false; }, true);
+document.addEventListener("focusout", (e) => {
+  if (!e.target.closest?.("[data-qnote]")) return;
+  if (pressing) addEventListener("mouseup", () => setTimeout(render), { once: true });
+  else setTimeout(render);
+});
+document.addEventListener("focusout", (e) => {
+  const f = editIn(e);
+  if (!f) return;
+  const x = ses(Number(f.dataset.session)), what = f.dataset.edit;
+  const now = oneLine(f.textContent), was = what === "name" ? x?.name : goalOf(x ?? {});
+  // 押しただけ（変えていない）・やめたときは何も送らない
+  if (x && !f.dataset.quit && now !== was) post("/api/name", { session: x.id, [what]: now });
+  // 決めたあとは描き直す（直しているあいだ止めていた分も）
+  setTimeout(renderPeek);
+});
 document.addEventListener("mousedown", () => { if (hints) hintsOff(); }, true);
 document.addEventListener("scroll", () => { if (hints) placeHints(); }, true);
 addEventListener("resize", () => { if (hints) placeHints(); });
@@ -2120,16 +2355,19 @@ function reviewOf(era) {
   if (b.from == null) return era == null ? "" : `<div class="rv"><span class="empty">${esc(L.rvNone)}</span></div>`;
   const span = Math.max(b.to - b.from, 60000), at = (t) => ((t - b.from) / span) * 100, w = (a, z) => Math.max(((z - a) / span) * 100, 0.15);
   const s = b.stats, tok = s.tok.in + s.tok.out + s.tok.cr + s.tok.cw;
-  const stat = (icon, v, title) => `<span title="${esc(title)}">${icon}<b>${esc(v)}</b></span>`;
-  const stats = [stat(ICON.rvAsk, s.asks, L.rvAsks), stat(ICON.st.done, s.done, L.rvDone), stat(ICON.rvPlan, s.plan, L.rvPlan),
-    stat(ICON.rvMax, s.max, L.rvMax), stat(ICON.rvAvg, s.avg, L.rvAvg), stat(ICON.rvTok, kilo(tok), L.rvTok(s.tok, kilo))].join("");
+  // 数字の下に小さく名前（何の数かを当てずに読めるように）
+  const stat = (icon, v, name, title) => `<span title="${esc(title)}"><span class="v">${icon}<b>${esc(v)}</b></span><small>${esc(name)}</small></span>`;
+  const stats = [stat(ICON.rvAsk, s.asks, L.rvAsksName, L.rvAsks), stat(ICON.st.done, s.done, L.rvDoneName, L.rvDone), stat(ICON.rvPlan, s.plan, L.rvPlanName, L.rvPlan),
+    stat(ICON.rvMax, s.max, L.rvMaxName, L.rvMax), stat(ICON.rvAvg, s.avg, L.rvAvgName, L.rvAvg), stat(ICON.rvTok, kilo(tok), L.rvTokName, L.rvTok(s.tok, kilo))].join("");
   const you = b.says.map((t) => `<i class="tick" style="left:${at(t)}%"></i>`).join("");
   const par = b.conc.map(([t, n], i) => (n && b.conc[i + 1] ? `<i style="left:${at(t)}%;width:${w(t, b.conc[i + 1][0])}%;opacity:${n / s.max}" title="${esc(L.rvConc(hm(t), n))}"></i>` : "")).join("");
   const lane = (xs) => xs.map((x) => {
     const who = `${x.sym} ${x.name}`.trim(), room = x.room && manyRooms() ? ` roomed" style="--rh:${roomHue(x.room)};` : `" style="`;
     const a0 = x.lives[0]?.[0], z0 = x.lives.at(-1)?.[1];
     const frame = a0 == null ? "" : `<span class="sess" data-rx="${x.id}" style="left:${at(a0)}%;width:${w(a0, z0)}%"></span>`;
-    return frame + x.lives.map(([a, z], j) => {
+    // ボードを始める前から続いていたものは、左端に矢印
+    const before = x.before ? `<span class="before" data-rx="${x.id}" style="left:${at(a0)}%" title="${esc(L.rvBefore(who))}">${ICON.back}</span>` : "";
+    return frame + before + x.lives.map(([a, z], j) => {
       const gap = j ? `<span class="gap" data-rx="${x.id}" style="left:${at(x.lives[j - 1][1])}%;width:${w(x.lives[j - 1][1], a)}%" title="${esc(L.rvGap(who, hm(x.lives[j - 1][1]), hm(a)))}"></span>` : "";
       // 答えていたあいだを、10 分の区切りごとに、そのセッションの出来事の数で塗る
       const segs = x.runs.filter(([p, q]) => q > a && p < z).flatMap(([p, q]) => {
@@ -2143,18 +2381,22 @@ function reviewOf(era) {
       return `${gap}<span class="life${room}left:${at(a)}%;width:${w(a, z)}%" data-rx="${x.id}" title="${esc(L.rvWait(who))}">${segs}</span>`;
     }).join("");
   }).join("");
-  // 時刻の目盛り：一時間ごと（長ければ二時間ごと）
-  const step = span > 8 * 3600e3 ? 2 : 1, ticks = [];
+  // 時刻の目盛り：1・2・3・6・12・24 時間から、目盛りが 9 本までに収まるいちばん細かいもの。0:00 には日付を出す
+  const step = [1, 2, 3, 6, 12, 24].find((h) => span / (h * 3600e3) <= 9) ?? 24, ticks = [];
   for (let d = new Date(b.from); ; ) {
-    d.setMinutes(0, 0, 0); d.setHours(d.getHours() + (ticks.length ? step : 1));
+    d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1);
+    while (d.getHours() % step) d.setHours(d.getHours() + 1);
     if (d.getTime() > b.to) break;
     ticks.push(d.getTime());
+    d = new Date(d.getTime() + (step - 1) * 3600e3);
   }
+  const tickOf = (t) => { const d = new Date(t); return d.getHours() ? hm(t) : `${d.getMonth() + 1}/${d.getDate()}`; };
   return `<div class="rv"><div class="rv-stats">${stats}</div><div class="rv-tl">` +
     `<span class="lab" title="${esc(L.rvSays(b.says.length))}">${ICON.human}</span><div class="lane you">${you}</div>` +
     `<span class="lab" title="${esc(L.rvConcLab)}">${ICON.rvMax}</span><div class="lane par">${par}</div>` +
-    b.lanes.map((xs, i) => `<span class="lab">${i + 1}</span><div class="lane">${lane(xs)}</div>`).join("") +
-    `<span></span><div class="axis">${ticks.map((t) => `<span style="left:${at(t)}%">${hm(t)}</span>`).join("")}</div>` +
+    // 段の頭：一本だけの段はその記号、何本か並ぶ段は番号
+    b.lanes.map((xs, i) => `<span class="lab${xs.length === 1 ? " one" : ""}"${xs.length === 1 ? ` title="${esc(`${xs[0].sym} ${xs[0].name}`)}"` : ""}>${esc(xs.length === 1 ? xs[0].sym : i + 1)}</span><div class="lane">${lane(xs)}</div>`).join("") +
+    `<span></span><div class="axis">${ticks.map((t) => `<span class="${new Date(t).getHours() ? "" : "day"}" style="left:${at(t)}%">${tickOf(t)}</span>`).join("")}</div>` +
     `<span></span><div class="rv-key" title="${esc(L.rvKey)}">${ICON.rvBolt}${[1, 2, 3, 4, 5].map((k) => `<i style="background:var(--g${k})"></i>`).join("")}</div>` +
     `</div></div>`;
 }
@@ -2191,9 +2433,139 @@ function render() {
   $("#history").hidden = peek != null || !hist;
   $("#peek").hidden = peek == null;
   if (hints) placeHints();
+  if (jump) renderJump();
 }
 
+// 畳む：サーバーが、すぐ畳むか、仕上げてもらってから畳むかを決める。覗いている画面から畳んだら一覧に戻る
+function foldIt(id) {
+  post("/api/fold", { session: id, on: true });
+  if (peek === id) open(null);
+}
+
+// 移る手（⌘K・/）：探す欄に打つとパネルと発言を並べ、選ぶとそこへ移る（開いているあいだだけ。画面の中だけ）
+let jump = null; // { q, i, rows, back }（back：開く前にフォーカスがあった欄。閉じたらそこへ戻す）
+let lastPeek = null; // 前に覗いていたパネル
+// 人の番の順：質問 → 新しい答え → 人がやる項目 → 動いている → ほか → 畳んだもの
+function jumpRank(x) {
+  if (x.folded) return 5;
+  if (x.asks && !x.low) return 0;
+  if (marked(x)) return 1;
+  if ((x.plan ?? []).some((it) => it.who === "human" && it.status !== "done")) return 2;
+  if (x.status === "run") return 3;
+  return 4;
+}
+function jumpRows() {
+  const all = state.sessions.filter((x) => !x.hidden).reverse();
+  const q = jump.q.trim().toLowerCase();
+  if (!q) {
+    const before = all.find((x) => x.id === lastPeek && x.id !== peek);
+    const rest = all.filter((x) => x !== before).map((x, n) => [x, jumpRank(x) + (x.low ? 0.5 : 0), n]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(([x]) => x);
+    return [...(before ? [before] : []), ...rest].map((x) => ({ x, before: x === before }));
+  }
+  // パネル：記号が同じ → 記号で始まる → 名前 → 頼み → 計画 の順
+  const has = (t) => String(t ?? "").toLowerCase().includes(q);
+  const score = (x) => (x.sym.toLowerCase() === q ? 0 : x.sym.toLowerCase().startsWith(q) ? 1 : has(x.name) ? 2 : has(goalOf(x)) ? 3 : (x.plan ?? []).some((it) => has(it.text)) ? 4 : null);
+  const panels = all.map((x, n) => [x, score(x), n]).filter((r) => r[1] != null).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(([x]) => ({ x }));
+  // 発言：新しいものから。人の発言と答えの本文だけ
+  const hits = [];
+  for (const x of all) {
+    for (let i = x.flow.length - 1; i >= 0 && hits.length < 50; i--) {
+      const f = x.flow[i];
+      if ((f.who === "human" || f.who === "ai") && has(f.text)) hits.push({ x, f: i, who: f.who, text: f.text });
+    }
+  }
+  return [...panels, ...hits].slice(0, 80);
+}
+// 当たったところの前後を一行で、当たった言葉に印を付けて
+function jumpSnip(text, q) {
+  const t = oneLine(String(text).replace(/```\w*/g, " ")), at = t.toLowerCase().indexOf(q);
+  if (at < 0) return esc(t.slice(0, 120));
+  const from = Math.max(0, at - 30);
+  return `${from ? "…" : ""}${esc(t.slice(from, at))}<mark>${esc(t.slice(at, at + q.length))}</mark>${esc(t.slice(at + q.length, at + q.length + 100))}`;
+}
+function renderJump() {
+  const el = $("#jump");
+  el.hidden = !jump;
+  if (!jump) return;
+  jump.rows = jumpRows();
+  jump.i = Math.max(0, Math.min(jump.i, jump.rows.length - 1));
+  const q = jump.q.trim().toLowerCase();
+  const row = (r, n) => `<div class="jr${n === jump.i ? " on" : ""}${r.x.folded ? " folded" : ""}" data-jump-row="${n}"${r.before ? ` title="${esc(L.jumpBefore)}"` : ""}>${statusOf(r.x)}<span class="sym">${esc(r.x.sym)}</span>${r.f != null
+    ? `<span class="who" title="${esc(r.who === "human" ? L.jumpHuman : L.jumpAi)}">${r.who === "human" ? ICON.send : ICON.brain}</span><span class="snip">${jumpSnip(r.text, q)}</span>`
+    : `<span class="name">${esc(r.x.name)}</span><span class="gl">${esc(goalOf(r.x))}</span>`}${r.before ? `<span class="who">${ICON.back}</span>` : ""}</div>`;
+  const list = el.querySelector(".jl");
+  const html = jump.rows.length ? jump.rows.map(row).join("") : `<div class="none">${esc(L.jumpNone)}</div>`;
+  if (list.innerHTML !== html) list.innerHTML = html;
+  // 選んでいる行が見えるように並びを送る
+  const on = list.querySelector(".jr.on");
+  if (on) {
+    if (on.offsetTop < list.scrollTop) list.scrollTop = on.offsetTop;
+    else if (on.offsetTop + on.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = on.offsetTop + on.offsetHeight - list.clientHeight;
+  }
+}
+function jumpOn() {
+  if (hints) hintsOff();
+  const back = editable(document.activeElement) && !document.activeElement.closest("#jump") ? document.activeElement : null;
+  jump = { q: "", i: 0, rows: [], back };
+  const q = $("[data-jump-q]");
+  q.value = "";
+  renderJump();
+  keyFocus(q);
+}
+// 閉じる。back なら開く前の欄へ戻す（Esc で閉じたとき）
+function jumpOff(back) {
+  const to = jump?.back;
+  jump = null;
+  renderJump();
+  if (back && to?.isConnected) keyFocus(to);
+  else if (document.activeElement?.closest?.("#jump")) document.activeElement.blur();
+}
+function jumpGo(n) {
+  const r = jump?.rows[n];
+  if (!r) return;
+  jumpOff(false);
+  if (vimOn()) sel = r.x.id;
+  open(r.x.id);
+  if (r.f == null) return;
+  // 当たった発言までスクロールして、少し光らせる
+  const t = $(`#peek .turns [data-f="${r.f}"]`), m = $("main");
+  if (!t) return;
+  m.scrollTop += t.getBoundingClientRect().top - m.getBoundingClientRect().top - 48;
+  t.classList.remove("found");
+  void t.offsetWidth;
+  t.classList.add("found");
+}
+document.addEventListener("keydown", (e) => {
+  // ⌘K（Ctrl+K）：どこからでも開く・閉じる
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    e.stopPropagation();
+    return jump ? jumpOff(true) : jumpOn();
+  }
+  if (!jump || e.isComposing) return;
+  const move = { ArrowDown: 1, ArrowUp: -1 }[e.key] ?? (e.ctrlKey ? { n: 1, p: -1 }[e.key] : null);
+  if (move) { jump.i += move; renderJump(); }
+  else if (e.key === "Enter") jumpGo(jump.i);
+  else if (e.key === "Escape") jumpOff(true);
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+document.addEventListener("input", (e) => {
+  if (!jump || !e.target.matches?.("[data-jump-q]")) return;
+  jump.q = e.target.value;
+  jump.i = 0;
+  renderJump();
+});
+document.addEventListener("mousedown", (e) => {
+  if (!jump) return;
+  const r = e.target.closest?.("[data-jump-row]");
+  if (r) { e.preventDefault(); return jumpGo(Number(r.dataset.jumpRow)); }
+  if (!e.target.closest?.("#jump")) jumpOff(false);
+}, true);
+
 function open(id) {
+  if (peek != null && peek !== id) lastPeek = peek;
   peek = id;
   render();
   $("main").scrollTop = peek == null ? 0 : $("main").scrollHeight;
@@ -2329,7 +2701,7 @@ document.addEventListener("click", (e) => {
   }
   if (t("[data-drop]")) return void post("/api/answer", { session: Number(t("[data-drop]").dataset.drop), answers: [] });
   if (t("[data-low]")) { const x = ses(Number(t("[data-low]").dataset.low)); return void (x && post("/api/low", { session: x.id, on: !x.low })); }
-  if (t("[data-fold]")) return void post("/api/fold", { session: Number(t("[data-fold]").dataset.fold), on: true });
+  if (t("[data-fold]")) return foldIt(Number(t("[data-fold]").dataset.fold));
   if (t("[data-unfold]")) return void post("/api/fold", { session: Number(t("[data-unfold]").dataset.unfold), on: false });
   if (t("[data-cancel]")) return void post("/api/cancel", { say: Number(t("[data-cancel]").dataset.cancel) });
   if (t("[data-to]")) {
@@ -2358,6 +2730,8 @@ document.addEventListener("click", (e) => {
     moving = moving === id ? null : id;
     return renderChat();
   }
+  // 質問に書き添える欄を押したときは、カードを開かない
+  if (t("[data-qnote]")) return;
   const go = e.target.closest("[data-go]");
   if (go && picking != null && !hist) return pickToggle(Number(go.dataset.go));
   if (go) return open(Number(go.dataset.go));
@@ -2484,7 +2858,7 @@ function connect() {
     state = JSON.parse(e.data);
     CALL = state.call || L.callDefault;
     // リンクの決まりを作り直す（読めないものは飛ばす）
-    LINK_RULES = (state.links ?? []).flatMap((r) => { try { return [{ re: new RegExp(r.pattern, "g"), url: r.url }]; } catch { return []; } });
+    LINK_RULES = (state.links ?? []).flatMap((r) => { try { return [{ re: new RegExp(r.pattern, "g"), url: r.url, name: r.name ?? "" }]; } catch { return []; } });
     // 開いたときに終わっていたものには印を付けない
     if (first) for (const x of state.sessions) seen.set(x.id, x.endedAt);
     render();
@@ -2604,6 +2978,9 @@ const input = {
 $("#quota").addEventListener("mouseenter", renderQuota);
 
 $("[data-gear]").title = L.gear;
+$("[data-jump-icon]").innerHTML = ICON.search;
+$("[data-jump-q]").placeholder = L.jumpPlace;
+$("[data-jump-q]").setAttribute("aria-label", L.jumpPlace);
 $("[data-gear]").setAttribute("aria-label", L.gear);
 $("[data-reset]").title = L.resetTitle;
 $("[data-reset]").setAttribute("aria-label", L.reset);

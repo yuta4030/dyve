@@ -106,7 +106,7 @@ async function session() {
       // 「選ばせて」と頼まれたら、dyve の道具で質問と木を出す
       if (/選ばせて/.test(first)) {
         out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t2", name: "mcp__dyve__ask", input: {} }] }, parent_tool_use_id: null, session_id: id });
-        await callTool("ask", { questions: [{ title: "案", why: "値段が違う", options: [{ label: "甲", effect: "安い", recommended: true }, { label: "乙", effect: "速い" }] }, { title: "時期", options: [{ label: "今月" }, { label: "来月" }] }] });
+        await callTool("ask", { questions: [{ title: "案", why: "値段が違う", options: [{ label: "甲", effect: "安い", recommended: true }, { label: "乙", effect: "速い" }] }, { title: "時期", multi: true, options: [{ label: "今月" }, { label: "来月" }] }] });
         await callTool("plan", { items: [{ text: "人数を決める", status: "done", note: "8 人にした（会話で決めた）" }, { text: "案を選ぶ", status: "plan", ask: 1 }] });
       }
       let answer = /選ばせて/.test(first) ? "候補は甲と乙です。どちらにしますか？" : `「${first.slice(0, 30)}」の答えは 42 です。${turns ? "（続き）" : ""}`;
@@ -132,9 +132,10 @@ async function session() {
       buf = buf.slice(i + 1);
       try {
         const j = JSON.parse(line);
-        // 制御の頼み：interrupt だけを受け、答える（ほかは読み流す）
+        // 制御の頼み：interrupt と mcp_status（つながっている MCP はない）を受け、答える（ほかは読み流す）
         if (j.type === "control_request") {
           if (j.request?.subtype === "interrupt") { abort = working; out({ type: "control_response", response: { subtype: "success", request_id: j.request_id } }); }
+          if (j.request?.subtype === "mcp_status") out({ type: "control_response", response: { subtype: "success", request_id: j.request_id, response: { mcpServers: [] } } });
           continue;
         }
         // 画像を添えた発言は、文のあとに枚数を書いたことにする

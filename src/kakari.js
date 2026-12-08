@@ -55,9 +55,10 @@ export const SCHEMA = {
 };
 
 // 係が答えるときの形
+// to：答えを書いてみて、ほかのセッションの受け持ちだとわかったら、その記号（人の発言をそこへ回す）
 export const ANSWER_SCHEMA = {
   type: "object",
-  properties: { answer: { type: "string" } },
+  properties: { answer: { type: "string" }, to: { type: "string" } },
   required: ["answer"],
 };
 
@@ -353,6 +354,14 @@ export class Kakari {
       const r = await this.answer(boardPrompt(this.log.state, p));
       if (!this.off || this.log.state.said.find((q) => q.id === say)?.canceled) return;
       const text = r.ok ? String(r.json.answer ?? "").trim() : "";
+      // 受け持つセッションがあると答えたら、人の発言をそこへ回す（人が送り直さずに済むように）
+      const sym = r.ok ? String(r.json.to ?? "").normalize("NFKC").trim().toUpperCase() : "";
+      const to = sym ? shown(this.log.state).find((x) => x.sym === sym) : null;
+      if (to) {
+        this.log.add("kreply", { say, text: text || `${to.sym}「${to.name}」に回した` });
+        this.sessions.move(say, to.id);
+        return;
+      }
       this.log.add("kreply", text ? { say, text } : { say, error: r.ok ? "答えが空だった" : r.error });
     })();
     this.replying.add(job);

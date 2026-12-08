@@ -68,3 +68,24 @@ test("振り返り：閉じたセッションの段は、あとから始まっ�
   assert.equal(era.lanes.length, 1);
   assert.deepEqual(era.lanes[0].map((x) => x.id), [1, 2]);
 });
+
+test("振り返り：前のリセットより前から続くセッションは、始まりで切って before を付ける（軸はリセットの時刻から）", () => {
+  const log = new Log();
+  at(log, 0, "open", { session: 1, name: "長い" });
+  const s = at(log, 0, "say", { text: "やって" });
+  at(log, 0, "route", { say: s.seq, session: 1 });
+  at(log, 0, "turn", { session: 1, says: [s.seq] });
+  // 動いているあいだにリセットした（動いているものは外れない）
+  const reset = at(log, 700, "reset", {});
+  at(log, 710, "end", { session: 1, result: "答え" });
+  log.state.history.at(-1).at = reset.at;
+  const s2 = at(log, 720, "say", { text: "続き" });
+  at(log, 720, "route", { say: s2.seq, session: 1 });
+  at(log, 720, "turn", { session: 1, says: [s2.seq] });
+  at(log, 730, "end", { session: 1, result: "答え" });
+  const [now] = review(log.records(), log.state, M(740));
+  const x = now.lanes.flat().find((y) => y.id === 1);
+  assert.equal(x.before, true);
+  assert.equal(now.from, M(700));
+  assert.deepEqual(x.runs, [[M(700), M(710)], [M(720), M(730)]]);
+});
