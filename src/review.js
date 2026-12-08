@@ -7,20 +7,23 @@
 //   says：人の発言の時刻。conc：同時に動いていた数が変わった時刻と数 [[時刻, 数]…]
 //   lanes：段の並び。段ごとにセッションが並ぶ { id, sym, name, room, lives, runs, acts }
 //     lives：生きていたあいだ（最初に動いてから人が畳むまで。また動くか広げれば、次の一続き）[[始め, 終わり]…]
+//     before：ボードを始める（前のリセットの）前から続いていた（lives・runs は始まりで切ってある）
 //     runs：答えていたあいだ。acts：10 分ごとの出来事（道具を使った・答えを書いた）の数 { 区切りの始まりの時刻: 数 }
 //   時刻はすべてミリ秒
 export const BUCKET = 10 * 60 * 1000;
 const ZERO = () => ({ in: 0, out: 0, cr: 0, cw: 0 });
 
 export function review(records, state, now = Date.now()) {
-  const boards = [{ era: null, sessions: state.sessions.filter((x) => !x.hidden).map((x) => x.id), says: chatSays(state.chat), to: now }];
-  for (const h of state.history ?? []) boards.push({ era: h.seq, sessions: h.sessions, says: chatSays(h.chat), to: Date.parse(h.at) });
+  // 一枚の始まりは、その前のリセットの時刻（いちばん古い一枚は始まりを決めない）
+  const hs = state.history ?? [], resetAt = (i) => (i >= 0 ? Date.parse(hs[i].at) : null);
+  const boards = [{ era: null, sessions: state.sessions.filter((x) => !x.hidden).map((x) => x.id), says: chatSays(state.chat), start: resetAt(hs.length - 1), to: now }];
+  hs.forEach((h, i) => boards.push({ era: h.seq, sessions: h.sessions, says: chatSays(h.chat), start: resetAt(i - 1), to: Date.parse(h.at) }));
   return boards.map((b) => board(records, state, b));
 }
 
 const chatSays = (chat) => (chat ?? []).filter((c) => c.say != null).map((c) => c.say);
 
-function board(records, state, { era, sessions, says, to }) {
+function board(records, state, { era, sessions, says, start, to }) {
   const ids = new Set(sessions), sayIds = new Set(says);
   const per = new Map(sessions.map((id) => [id, { id, lives: [], runs: [], acts: {}, live: null, run: null, plan: null }]));
   const stats = { asks: 0, done: 0, plan: 0, max: 0, avg: 0, says: 0, tok: ZERO() };
@@ -70,6 +73,13 @@ function board(records, state, { era, sessions, says, to }) {
     if (x.run != null) x.runs.push([x.run, to]);
     if (x.live != null) x.lives.push([x.live, to]);
     stats.plan += x.plan ?? 0;
+    // ボードを始める前から続いていたものは、始まりで切って印を付ける（軸が前の日に引きずられないように）
+    if (start != null && x.lives.some(([a]) => a < start)) {
+      x.before = true;
+      const cut = (ps) => ps.filter(([, b]) => b > start).map(([a, b]) => [Math.max(a, start), b]);
+      x.lives = cut(x.lives);
+      x.runs = cut(x.runs);
+    }
   }
   // 同時に動いていた数
   const edges = xs.flatMap((x) => x.runs.flatMap(([a, b]) => [[a, 1], [b, -1]])).sort((p, q) => p[0] - q[0] || p[1] - q[1]);
@@ -92,7 +102,7 @@ function board(records, state, { era, sessions, says, to }) {
     let k = lanes.findIndex((l) => l.at(-1).lives.at(-1)[1] < a);
     if (k < 0) { lanes.push([]); k = lanes.length - 1; }
     const m = meta.get(x.id);
-    lanes[k].push({ id: x.id, sym: m?.sym ?? "", name: m?.name ?? "", room: m?.room ?? null, lives: x.lives, runs: x.runs, acts: x.acts });
+    lanes[k].push({ id: x.id, sym: m?.sym ?? "", name: m?.name ?? "", room: m?.room ?? null, lives: x.lives, runs: x.runs, acts: x.acts, ...(x.before ? { before: true } : {}) });
   }
   const times = [...xs.flatMap((x) => x.lives.flat()), ...sayAt];
   return { era, from: times.length ? Math.min(...times) : null, to: times.length ? Math.max(...times) : null, stats, says: sayAt, conc, lanes };

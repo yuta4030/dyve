@@ -101,9 +101,11 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 @media (prefers-color-scheme: dark) { #history { --g1: #1d4a2c; --g2: #2a6b3f; --g3: #3f9a5e; --g4: #6cc48a; --g5: #a8e6bb; } }
 .rv { display: flex; flex-direction: column; gap: 10px; }
 .rv-stats { display: flex; flex-wrap: wrap; gap: 4px 22px; }
-.rv-stats span { display: inline-flex; align-items: center; gap: 6px; color: var(--sub); }
+.rv-stats > span { display: inline-flex; flex-direction: column; align-items: flex-start; color: var(--sub); }
+.rv-stats .v { display: inline-flex; align-items: center; gap: 6px; }
+.rv-stats small { font-size: 10px; line-height: 1.2; }
 .rv-stats b { font-size: 20px; line-height: 1.1; color: var(--ink); font-variant-numeric: tabular-nums; }
-.rv-tl { display: grid; grid-template-columns: 18px 1fr; gap: 3px 8px; align-items: center; }
+.rv-tl { display: grid; grid-template-columns: 22px 1fr; gap: 3px 8px; align-items: center; }
 .rv-tl .lab { display: flex; justify-content: flex-end; color: var(--sub); font-size: 10px; font-variant-numeric: tabular-nums; }
 .rv-tl .lane { position: relative; height: 12px; background: var(--soft); border-radius: 3px; }
 .rv-tl .lane.you { height: 12px; background: none; border-bottom: 1px solid var(--line); border-radius: 0; }
@@ -120,6 +122,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .rv-tl.hl [data-rx].on { opacity: 1; }
 .rv-tl .axis { position: relative; height: 14px; color: var(--sub); font-size: 10px; font-variant-numeric: tabular-nums; }
 .rv-tl .axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.rv-tl .axis span.day { font-weight: 600; color: var(--ink); }
+.rv-tl .lab.one { font-weight: 600; font-size: 11px; color: var(--ink); }
+.rv-tl .before { position: absolute; top: 50%; transform: translate(-100%, -50%); display: inline-flex; color: var(--sub); z-index: 2; }
+.rv-tl .before svg { width: 10px; height: 10px; }
 .rv-key { display: flex; align-items: center; gap: 3px; justify-content: flex-end; color: var(--sub); }
 .rv-key i { width: 12px; height: 7px; border-radius: 2px; }
 #top .brand { margin-right: 0; }
@@ -802,6 +808,13 @@ const L = {
   rvNow: "いまのボード",
   rvNone: "まだ動いたセッションがない",
   rvAsks: "人が答えた問い",
+  rvAsksName: "質問",
+  rvDoneName: "終わり",
+  rvPlanName: "計画の項目",
+  rvMaxName: "同時最大",
+  rvAvgName: "同時平均",
+  rvTokName: "トークン",
+  rvBefore: (x) => `${x}　前のボードから続いている`,
   rvDone: "セッションが done と言った回数",
   rvPlan: "計画の済んだ項目",
   rvMax: "同時に動いていた数の最大",
@@ -2334,16 +2347,19 @@ function reviewOf(era) {
   if (b.from == null) return era == null ? "" : `<div class="rv"><span class="empty">${esc(L.rvNone)}</span></div>`;
   const span = Math.max(b.to - b.from, 60000), at = (t) => ((t - b.from) / span) * 100, w = (a, z) => Math.max(((z - a) / span) * 100, 0.15);
   const s = b.stats, tok = s.tok.in + s.tok.out + s.tok.cr + s.tok.cw;
-  const stat = (icon, v, title) => `<span title="${esc(title)}">${icon}<b>${esc(v)}</b></span>`;
-  const stats = [stat(ICON.rvAsk, s.asks, L.rvAsks), stat(ICON.st.done, s.done, L.rvDone), stat(ICON.rvPlan, s.plan, L.rvPlan),
-    stat(ICON.rvMax, s.max, L.rvMax), stat(ICON.rvAvg, s.avg, L.rvAvg), stat(ICON.rvTok, kilo(tok), L.rvTok(s.tok, kilo))].join("");
+  // 数字の下に小さく名前（何の数かを当てずに読めるように）
+  const stat = (icon, v, name, title) => `<span title="${esc(title)}"><span class="v">${icon}<b>${esc(v)}</b></span><small>${esc(name)}</small></span>`;
+  const stats = [stat(ICON.rvAsk, s.asks, L.rvAsksName, L.rvAsks), stat(ICON.st.done, s.done, L.rvDoneName, L.rvDone), stat(ICON.rvPlan, s.plan, L.rvPlanName, L.rvPlan),
+    stat(ICON.rvMax, s.max, L.rvMaxName, L.rvMax), stat(ICON.rvAvg, s.avg, L.rvAvgName, L.rvAvg), stat(ICON.rvTok, kilo(tok), L.rvTokName, L.rvTok(s.tok, kilo))].join("");
   const you = b.says.map((t) => `<i class="tick" style="left:${at(t)}%"></i>`).join("");
   const par = b.conc.map(([t, n], i) => (n && b.conc[i + 1] ? `<i style="left:${at(t)}%;width:${w(t, b.conc[i + 1][0])}%;opacity:${n / s.max}" title="${esc(L.rvConc(hm(t), n))}"></i>` : "")).join("");
   const lane = (xs) => xs.map((x) => {
     const who = `${x.sym} ${x.name}`.trim(), room = x.room && manyRooms() ? ` roomed" style="--rh:${roomHue(x.room)};` : `" style="`;
     const a0 = x.lives[0]?.[0], z0 = x.lives.at(-1)?.[1];
     const frame = a0 == null ? "" : `<span class="sess" data-rx="${x.id}" style="left:${at(a0)}%;width:${w(a0, z0)}%"></span>`;
-    return frame + x.lives.map(([a, z], j) => {
+    // ボードを始める前から続いていたものは、左端に矢印
+    const before = x.before ? `<span class="before" data-rx="${x.id}" style="left:${at(a0)}%" title="${esc(L.rvBefore(who))}">${ICON.back}</span>` : "";
+    return frame + before + x.lives.map(([a, z], j) => {
       const gap = j ? `<span class="gap" data-rx="${x.id}" style="left:${at(x.lives[j - 1][1])}%;width:${w(x.lives[j - 1][1], a)}%" title="${esc(L.rvGap(who, hm(x.lives[j - 1][1]), hm(a)))}"></span>` : "";
       // 答えていたあいだを、10 分の区切りごとに、そのセッションの出来事の数で塗る
       const segs = x.runs.filter(([p, q]) => q > a && p < z).flatMap(([p, q]) => {
@@ -2357,18 +2373,22 @@ function reviewOf(era) {
       return `${gap}<span class="life${room}left:${at(a)}%;width:${w(a, z)}%" data-rx="${x.id}" title="${esc(L.rvWait(who))}">${segs}</span>`;
     }).join("");
   }).join("");
-  // 時刻の目盛り：一時間ごと（長ければ二時間ごと）
-  const step = span > 8 * 3600e3 ? 2 : 1, ticks = [];
+  // 時刻の目盛り：1・2・3・6・12・24 時間から、目盛りが 9 本までに収まるいちばん細かいもの。0:00 には日付を出す
+  const step = [1, 2, 3, 6, 12, 24].find((h) => span / (h * 3600e3) <= 9) ?? 24, ticks = [];
   for (let d = new Date(b.from); ; ) {
-    d.setMinutes(0, 0, 0); d.setHours(d.getHours() + (ticks.length ? step : 1));
+    d.setMinutes(0, 0, 0); d.setHours(d.getHours() + 1);
+    while (d.getHours() % step) d.setHours(d.getHours() + 1);
     if (d.getTime() > b.to) break;
     ticks.push(d.getTime());
+    d = new Date(d.getTime() + (step - 1) * 3600e3);
   }
+  const tickOf = (t) => { const d = new Date(t); return d.getHours() ? hm(t) : `${d.getMonth() + 1}/${d.getDate()}`; };
   return `<div class="rv"><div class="rv-stats">${stats}</div><div class="rv-tl">` +
     `<span class="lab" title="${esc(L.rvSays(b.says.length))}">${ICON.human}</span><div class="lane you">${you}</div>` +
     `<span class="lab" title="${esc(L.rvConcLab)}">${ICON.rvMax}</span><div class="lane par">${par}</div>` +
-    b.lanes.map((xs, i) => `<span class="lab">${i + 1}</span><div class="lane">${lane(xs)}</div>`).join("") +
-    `<span></span><div class="axis">${ticks.map((t) => `<span style="left:${at(t)}%">${hm(t)}</span>`).join("")}</div>` +
+    // 段の頭：一本だけの段はその記号、何本か並ぶ段は番号
+    b.lanes.map((xs, i) => `<span class="lab${xs.length === 1 ? " one" : ""}"${xs.length === 1 ? ` title="${esc(`${xs[0].sym} ${xs[0].name}`)}"` : ""}>${esc(xs.length === 1 ? xs[0].sym : i + 1)}</span><div class="lane">${lane(xs)}</div>`).join("") +
+    `<span></span><div class="axis">${ticks.map((t) => `<span class="${new Date(t).getHours() ? "" : "day"}" style="left:${at(t)}%">${tickOf(t)}</span>`).join("")}</div>` +
     `<span></span><div class="rv-key" title="${esc(L.rvKey)}">${ICON.rvBolt}${[1, 2, 3, 4, 5].map((k) => `<i style="background:var(--g${k})"></i>`).join("")}</div>` +
     `</div></div>`;
 }
