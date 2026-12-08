@@ -86,7 +86,7 @@ export const SETTINGS = { send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [f
   diff: [true, false], out: [true, false], think: [true, false], subtext: [true, false] };
 const defaults = () => Object.fromEntries(Object.entries(SETTINGS).map(([k, v]) => [k, v[0]]));
 
-// リンクの決まりを確かめる：pattern は正規表現（空の文字に当たらないもの）、url は http か https で、$0（当たった言葉全体）や $1… を差し込める
+// リンクの決まりを確かめる：pattern は正規表現（空の文字に当たらないもの）、url は http か https で、$0（当たった言葉全体）や $1… を差し込める。name は任意の種類の名前
 export function linkRules(rules) {
   if (!Array.isArray(rules) || rules.length > 20) throw new Error("リンクの決まりは 20 個まで");
   return rules.map((r) => {
@@ -95,7 +95,9 @@ export function linkRules(rules) {
     try { re = new RegExp(pattern); } catch (e) { throw new Error(`正規表現として読めない：${pattern}`); }
     if (!pattern || re.test("")) throw new Error(`空の文字に当たる決まりは使えない：${pattern}`);
     if (!/^https?:\/\/[^\s"<>]+$/.test(url)) throw new Error(`URL は http か https で、空白や " < > を含まない：${url}`);
-    return { pattern, url };
+    // name：札をまとめたときに出す種類の名前（「PR」「commit」など。任意）
+    const name = String(r?.name ?? "").trim().slice(0, 20);
+    return { pattern, url, ...(name ? { name } : {}) };
   });
 }
 

@@ -507,7 +507,8 @@ main.dim > * { filter: blur(1.5px); opacity: .35; pointer-events: none; }
 #prefs .lr .grip { color: var(--sub); cursor: grab; display: inline-grid; place-items: center; width: 18px; }
 #prefs .lr input { flex: 1; min-width: 0; font: 12px ui-monospace, Menlo, monospace; color: inherit; background: var(--soft); border: 1px solid transparent; border-radius: 6px; padding: 4px 7px; }
 #prefs .lr input:focus { border-color: var(--line); background: var(--panel); outline: none; }
-#prefs .lr input:first-of-type { flex: .55; }
+#prefs .lr input[data-part="pattern"] { flex: .55; }
+#prefs .lr input[data-part="name"] { flex: .25; font-family: inherit; }
 #prefs .lr .to { color: var(--sub); display: inline-flex; }
 #prefs .lr button { color: var(--sub); }
 #prefs .lr .mv { opacity: 0; }
@@ -734,6 +735,8 @@ const L = {
   links: "リンク",
   linkPattern: "当てはまる言葉（正規表現）",
   linkUrl: "開く URL（$0 が言葉）",
+  linkName: "名前",
+  linkNameTitle: "種類の名前（PR・commit など。任意）。覗いた画面の帯で、まとめた札に「名前 数」と出る。なければ、いちばん新しい言葉と残りの数",
   linkAdd: "決まりを足す",
   linkDel: "この決まりを消す",
   linkUp: "上へ（上の決まりから当てる）",
@@ -1677,7 +1680,11 @@ function infoOf(x) {
         seenRef.add(m[0]);
         let host = r.url;
         try { host = new URL(r.url.replace(/\$\d/g, "x")).host.replace(/^www\./, ""); } catch {}
-        group(`link${n}`, ICON.link, L.infoKinds.link(host)).items.push(`<a href="${esc(r.url.replace(/\$(\d)/g, (_, k) => m[Number(k)] ?? ""))}" target="_blank" rel="noopener" title="${esc(m[0])}">${ICON.link}<span>${esc(m[0])}</span></a>`);
+        const g = group(`link${n}`, ICON.link, r.name ? `${r.name}\u3000${L.infoKinds.link(host)}` : L.infoKinds.link(host));
+        g.label = r.name;
+        // 名前のない決まりは、いちばん新しい一件の言葉で見分ける
+        g.newest ??= m[0];
+        g.items.push(`<a href="${esc(r.url.replace(/\$(\d)/g, (_, k) => m[Number(k)] ?? ""))}" target="_blank" rel="noopener" title="${esc(m[0])}">${ICON.link}<span>${esc(m[0])}</span></a>`);
       }
     });
   }
@@ -1692,7 +1699,7 @@ function infoOf(x) {
   }
   if (!groups.some((g) => g.key === infoOpen && g.items.length > 1)) infoOpen = null;
   const chips = groups.map((g) => (g.items.length === 1 ? g.items[0]
-    : chipBtn(`data-info-group="${esc(g.key)}" aria-expanded="${infoOpen === g.key}"`, g.ic, String(g.items.length), `${g.name}（${g.items.length}）`, infoOpen === g.key ? "on" : "")));
+    : chipBtn(`data-info-group="${esc(g.key)}" aria-expanded="${infoOpen === g.key}"`, g.ic, g.label ? `${g.label} ${g.items.length}` : g.newest ? `${g.newest} +${g.items.length - 1}` : String(g.items.length), `${g.name}（${g.items.length}）`, infoOpen === g.key ? "on" : "")));
   const open = groups.find((g) => g.key === infoOpen);
   return `<nav class="info merged" aria-label="${esc(L.infoNav)}">${chips.join("")}${toggle}</nav>` +
     (open ? `<div class="infopop" aria-label="${esc(open.name)}">${open.items.join("")}</div>` : "");
@@ -1915,6 +1922,7 @@ function rulesBlock(d) {
 // リンクの面：決まりを一行ずつ（引いて並べ替える）。下の欄に文を書くと、どこがリンクになるかが出る
 function linksPane() {
   const rows = linkRows.map((r, i) => `<div class="lr" data-link-row="${i}"><span class="grip" draggable="true" data-link-grip="${i}" title="${esc(L.linkDrag)}">${ICON.grip}</span>` +
+    `<input data-link="${i}" data-part="name" value="${esc(r.name ?? "")}" placeholder="${esc(L.linkName)}" title="${esc(L.linkNameTitle)}" spellcheck="false">` +
     `<input data-link="${i}" data-part="pattern" value="${esc(r.pattern)}" placeholder="${esc(L.linkPattern)}" spellcheck="false"><span class="to">${ICON.arrow}</span><input data-link="${i}" data-part="url" value="${esc(r.url)}" placeholder="${esc(L.linkUrl)}" spellcheck="false">` +
     (i > 0 ? iconBtn(`data-link-move="${i}" data-by="-1"`, ICON.up, L.linkUp, "mv") : `<span class="icon mv"></span>`) +
     (i < linkRows.length - 1 ? iconBtn(`data-link-move="${i}" data-by="1"`, ICON.down, L.linkDown, "mv") : `<span class="icon mv"></span>`) +
@@ -2850,7 +2858,7 @@ function connect() {
     state = JSON.parse(e.data);
     CALL = state.call || L.callDefault;
     // リンクの決まりを作り直す（読めないものは飛ばす）
-    LINK_RULES = (state.links ?? []).flatMap((r) => { try { return [{ re: new RegExp(r.pattern, "g"), url: r.url }]; } catch { return []; } });
+    LINK_RULES = (state.links ?? []).flatMap((r) => { try { return [{ re: new RegExp(r.pattern, "g"), url: r.url, name: r.name ?? "" }]; } catch { return []; } });
     // 開いたときに終わっていたものには印を付けない
     if (first) for (const x of state.sessions) seen.set(x.id, x.endedAt);
     render();

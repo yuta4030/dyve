@@ -258,6 +258,9 @@ test("リンクの決まり：読めない正規表現・空に当たるもの�
   const log = new Log();
   log.add("links", { rules: [{ pattern: "[A-Z]+-\\d+", url: "https://x.atlassian.net/browse/$0" }] });
   assert.equal(log.state.links.length, 1);
+  // 名前は任意。空なら置かない
+  log.add("links", { rules: [{ pattern: "PR-\\d+", url: "https://a/$0", name: " PR " }, { pattern: "c\\w+", url: "https://a/$0", name: "" }] });
+  assert.deepEqual(log.state.links.map((r) => r.name), ["PR", undefined]);
   assert.throws(() => log.add("links", { rules: [{ pattern: "(", url: "https://a" }] }));
   assert.throws(() => log.add("links", { rules: [{ pattern: "a*", url: "https://a" }] }));
   assert.throws(() => log.add("links", { rules: [{ pattern: "a", url: "javascript:alert(1)" }] }));

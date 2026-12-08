@@ -367,3 +367,8 @@ test("質問：いくつも選べる問いは選ぶ・外すを切り替え、�
   assert.match(script, /if \(q\?\.multi\) \{/);
   assert.match(script, /<textarea class="qn" rows="1" data-qnote=/);
 });
+
+test("リンクの札：まとめた札は、決まりの名前があれば「名前 数」、なければいちばん新しい言葉と残りの数", () => {
+  assert.match(script, /g\.label \? `\$\{g\.label\} \$\{g\.items\.length\}` : g\.newest \? `\$\{g\.newest\} \+\$\{g\.items\.length - 1\}`/);
+  assert.match(script, /data-part="name"/);
+});
