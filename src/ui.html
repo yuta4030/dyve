@@ -46,6 +46,23 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 /* 答えのモード（v）：そのカードの質問を、キーで選んでいる */
 .card.answering .asks { border-color: var(--run); box-shadow: 0 0 0 1px var(--run); }
 #mode.answer { color: var(--run); }
+/* 移る手（⌘K・/）：画面の上に浮く探す欄と並び。開いているあいだだけ出る */
+#jump { position: fixed; top: 12vh; left: 50%; transform: translateX(-50%); width: min(600px, 92vw); max-height: 70vh; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 40px rgba(0, 0, 0, .25); z-index: 900; overflow: hidden; }
+#jump .jq { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); color: var(--sub); }
+#jump input { flex: 1; min-width: 0; font: inherit; font-size: 15px; color: var(--ink); background: none; border: 0; outline: none; }
+#jump .jl { overflow-y: auto; padding: 4px 0; }
+#jump .jr { display: flex; align-items: center; gap: 8px; padding: 5px 12px; cursor: pointer; min-width: 0; }
+#jump .jr.on { background: var(--soft); box-shadow: inset 2px 0 0 var(--run); }
+#jump .jr .sym { font-weight: 600; flex: none; }
+#jump .jr .name { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#jump .jr .gl, #jump .jr .snip { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); font-size: 12px; }
+#jump .jr .snip { color: var(--ink); }
+#jump .jr .who { flex: none; color: var(--sub); display: inline-flex; }
+#jump .jr mark { background: color-mix(in srgb, var(--mark) 40%, transparent); color: inherit; border-radius: 2px; }
+#jump .jr.folded { opacity: .6; }
+#jump .none { padding: 8px 12px; color: var(--sub); font-size: 12px; }
+.found { animation: found 1.6s ease-out; }
+@keyframes found { from { background: color-mix(in srgb, var(--mark) 35%, transparent); } to { background: transparent; } }
 #hints { position: fixed; inset: 0; pointer-events: none; z-index: 1000; }
 #hints span { position: absolute; padding: 0 3px; border-radius: 3px; font: 600 11px/16px ui-monospace, Menlo, monospace; text-transform: uppercase; background: var(--mark); color: #1d1d1b; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); }
 #hints span b { font-weight: 600; opacity: .4; }
@@ -553,6 +570,7 @@ main.dim > * { filter: blur(1.5px); opacity: .35; pointer-events: none; }
 </main>
 <div id="prefs" hidden></div>
 <div id="hints" hidden></div>
+<div id="jump" hidden><div class="jq"><span data-jump-icon></span><input data-jump-q type="text" spellcheck="false" autocomplete="off"></div><div class="jl"></div></div>
 <script type="module">
 const L = {
   emptyChat: "話すか書くと、ここに流れる。マイクを押して話すと、間があいたところでまとめて置かれる（歯車で変えられる）。打ったものは Enter で置かれる（改行は Shift+Enter）",
@@ -754,7 +772,12 @@ const L = {
   lost: "つながりが切れた。つなぎ直している",
   room: "作業する場所",
   modes: { insert: "入力", screen: "画面", answer: "答え" },
-  modeTitle: "vim のキー（入力欄で Esc を押すと画面へ。一覧では j/k でチャットを動かし、h/l でカードを選んで Enter で開く、Esc で一覧に戻る。質問は h/l で選び Enter で決め、もう一度 Enter で送る。f で押せるものに札が出て打つとそれを押す、x で畳む、覗いた画面では r で名前・R で頼みを直す、i か / で入力欄へ）",
+  jumpPlace: "パネルか言葉を探す（↑↓ で選び Enter で移る、Esc で閉じる）",
+  jumpNone: "当たるものがない",
+  jumpBefore: "前に覗いていたパネル",
+  jumpHuman: "人の発言",
+  jumpAi: "答え",
+  modeTitle: "vim のキー（入力欄で Esc を押すと画面へ。一覧では j/k でチャットを動かし、h/l でカードを選んで Enter で開く、Esc で一覧に戻る。質問は h/l で選び Enter で決め、もう一度 Enter で送る。f で押せるものに札が出て打つとそれを押す、x で畳む、覗いた画面では r で名前・R で頼みを直す、/ か ⌘K で移る欄（パネルを選ぶ・本文を探す）、i か a で入力欄へ）",
   roomTitle: (p) => `既定の場所：${p}（${CALL}が場所を決めなかったときに起こす場所。最後に話しかけたセッションの場所になる。押すと変える）`,
   roomHint: "フォルダの場所を書いて Enter。動いているセッションは元の場所のまま",
   roomBad: (m) => `場所を変えられなかった：${m}`,
@@ -1004,9 +1027,9 @@ function turnsOf(x, opened, label) {
     const f = x.flow[i];
     if (f.who !== "tool") {
       out.push(f.who === "ai"
-        ? `<div class="ai md"><button class="copy icon" data-copy-flow="${x.id}:${i}" title="${esc(L.copy)}" aria-label="${esc(L.copy)}">${ICON.copy}</button>${withSid(x.id, () => md(f.text))}</div>`
+        ? `<div class="ai md" data-f="${i}"><button class="copy icon" data-copy-flow="${x.id}:${i}" title="${esc(L.copy)}" aria-label="${esc(L.copy)}">${ICON.copy}</button>${withSid(x.id, () => md(f.text))}</div>`
         : f.who === "human"
-          ? `<div class="human${f.by != null ? " relay" : ""}">${f.by != null ? `<span class="rs" title="${esc(L.relayFrom(ses(f.by)?.sym ?? "?", ses(f.by)?.name ?? ""))}">${esc(ses(f.by)?.sym ?? "?")}</span>` : ""}${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}${imgsOf(state.said.find((s) => s.id === f.say))}</div>` +
+          ? `<div class="human${f.by != null ? " relay" : ""}" data-f="${i}">${f.by != null ? `<span class="rs" title="${esc(L.relayFrom(ses(f.by)?.sym ?? "?", ses(f.by)?.name ?? ""))}">${esc(ses(f.by)?.sym ?? "?")}</span>` : ""}${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}${imgsOf(state.said.find((s) => s.id === f.say))}</div>` +
             (rewinding === `${x.id}:${f.say}` ? rewindAsk(x, f.say) : "")
           : f.who === "think"
             // 考え：頭の一行だけ。開くと中身を読む（設定で出さないこともできる）
@@ -1081,6 +1104,8 @@ const whenOf = (at) => { const d = new Date(at); return `${d.getMonth() + 1}/${d
 
 const svg = (d) => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
+  // 探す：虫めがね
+  search: svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>'),
   // 右のパネル：右に縦の仕切りがある枠
   side: svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>'),
   // 送り先を変える：行き先を入れ替える矢印
@@ -2010,13 +2035,14 @@ function keyFocus(el) {
   el.focus();
 }
 const editable = (el) => el?.matches?.("input, textarea, select, [contenteditable]");
-// 画面のモード：入力欄の外で j/k・Enter・gg/G・i か /
+// 画面のモード：入力欄の外で j/k・Enter・gg/G・i か a・/ で移る手
 let screenPend = "";
 function screenKey(e) {
   if (!vimOn() || editable(e.target) || e.metaKey || e.ctrlKey || e.altKey) return false;
   const main = $("main"), k = screenPend + e.key;
   screenPend = "";
-  if (k === "i" || k === "/" || k === "a") {
+  if (k === "/") { jumpOn(); return true; }
+  if (k === "i" || k === "a") {
     answering = null;
     // 入力欄へ戻ったら、続きを打てるように文の終わりから（ノーマルの一文字の選択は外す）
     keyFocus(input.m);
@@ -2329,6 +2355,7 @@ function render() {
   $("#history").hidden = peek != null || !hist;
   $("#peek").hidden = peek == null;
   if (hints) placeHints();
+  if (jump) renderJump();
 }
 
 // 畳む：サーバーが、すぐ畳むか、仕上げてもらってから畳むかを決める。覗いている画面から畳んだら一覧に戻る
@@ -2337,7 +2364,130 @@ function foldIt(id) {
   if (peek === id) open(null);
 }
 
+// 移る手（⌘K・/）：探す欄に打つとパネルと発言を並べ、選ぶとそこへ移る（開いているあいだだけ。画面の中だけ）
+let jump = null; // { q, i, rows, back }（back：開く前にフォーカスがあった欄。閉じたらそこへ戻す）
+let lastPeek = null; // 前に覗いていたパネル
+// 人の番の順：質問 → 新しい答え → 人がやる項目 → 動いている → ほか → 畳んだもの
+function jumpRank(x) {
+  if (x.folded) return 5;
+  if (x.asks && !x.low) return 0;
+  if (marked(x)) return 1;
+  if ((x.plan ?? []).some((it) => it.who === "human" && it.status !== "done")) return 2;
+  if (x.status === "run") return 3;
+  return 4;
+}
+function jumpRows() {
+  const all = state.sessions.filter((x) => !x.hidden).reverse();
+  const q = jump.q.trim().toLowerCase();
+  if (!q) {
+    const before = all.find((x) => x.id === lastPeek && x.id !== peek);
+    const rest = all.filter((x) => x !== before).map((x, n) => [x, jumpRank(x) + (x.low ? 0.5 : 0), n]).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(([x]) => x);
+    return [...(before ? [before] : []), ...rest].map((x) => ({ x, before: x === before }));
+  }
+  // パネル：記号が同じ → 記号で始まる → 名前 → 頼み → 計画 の順
+  const has = (t) => String(t ?? "").toLowerCase().includes(q);
+  const score = (x) => (x.sym.toLowerCase() === q ? 0 : x.sym.toLowerCase().startsWith(q) ? 1 : has(x.name) ? 2 : has(goalOf(x)) ? 3 : (x.plan ?? []).some((it) => has(it.text)) ? 4 : null);
+  const panels = all.map((x, n) => [x, score(x), n]).filter((r) => r[1] != null).sort((a, b) => a[1] - b[1] || a[2] - b[2]).map(([x]) => ({ x }));
+  // 発言：新しいものから。人の発言と答えの本文だけ
+  const hits = [];
+  for (const x of all) {
+    for (let i = x.flow.length - 1; i >= 0 && hits.length < 50; i--) {
+      const f = x.flow[i];
+      if ((f.who === "human" || f.who === "ai") && has(f.text)) hits.push({ x, f: i, who: f.who, text: f.text });
+    }
+  }
+  return [...panels, ...hits].slice(0, 80);
+}
+// 当たったところの前後を一行で、当たった言葉に印を付けて
+function jumpSnip(text, q) {
+  const t = oneLine(String(text).replace(/```\w*/g, " ")), at = t.toLowerCase().indexOf(q);
+  if (at < 0) return esc(t.slice(0, 120));
+  const from = Math.max(0, at - 30);
+  return `${from ? "…" : ""}${esc(t.slice(from, at))}<mark>${esc(t.slice(at, at + q.length))}</mark>${esc(t.slice(at + q.length, at + q.length + 100))}`;
+}
+function renderJump() {
+  const el = $("#jump");
+  el.hidden = !jump;
+  if (!jump) return;
+  jump.rows = jumpRows();
+  jump.i = Math.max(0, Math.min(jump.i, jump.rows.length - 1));
+  const q = jump.q.trim().toLowerCase();
+  const row = (r, n) => `<div class="jr${n === jump.i ? " on" : ""}${r.x.folded ? " folded" : ""}" data-jump-row="${n}"${r.before ? ` title="${esc(L.jumpBefore)}"` : ""}>${statusOf(r.x)}<span class="sym">${esc(r.x.sym)}</span>${r.f != null
+    ? `<span class="who" title="${esc(r.who === "human" ? L.jumpHuman : L.jumpAi)}">${r.who === "human" ? ICON.send : ICON.brain}</span><span class="snip">${jumpSnip(r.text, q)}</span>`
+    : `<span class="name">${esc(r.x.name)}</span><span class="gl">${esc(goalOf(r.x))}</span>`}${r.before ? `<span class="who">${ICON.back}</span>` : ""}</div>`;
+  const list = el.querySelector(".jl");
+  const html = jump.rows.length ? jump.rows.map(row).join("") : `<div class="none">${esc(L.jumpNone)}</div>`;
+  if (list.innerHTML !== html) list.innerHTML = html;
+  // 選んでいる行が見えるように並びを送る
+  const on = list.querySelector(".jr.on");
+  if (on) {
+    if (on.offsetTop < list.scrollTop) list.scrollTop = on.offsetTop;
+    else if (on.offsetTop + on.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = on.offsetTop + on.offsetHeight - list.clientHeight;
+  }
+}
+function jumpOn() {
+  if (hints) hintsOff();
+  const back = editable(document.activeElement) && !document.activeElement.closest("#jump") ? document.activeElement : null;
+  jump = { q: "", i: 0, rows: [], back };
+  const q = $("[data-jump-q]");
+  q.value = "";
+  renderJump();
+  keyFocus(q);
+}
+// 閉じる。back なら開く前の欄へ戻す（Esc で閉じたとき）
+function jumpOff(back) {
+  const to = jump?.back;
+  jump = null;
+  renderJump();
+  if (back && to?.isConnected) keyFocus(to);
+  else if (document.activeElement?.closest?.("#jump")) document.activeElement.blur();
+}
+function jumpGo(n) {
+  const r = jump?.rows[n];
+  if (!r) return;
+  jumpOff(false);
+  if (vimOn()) sel = r.x.id;
+  open(r.x.id);
+  if (r.f == null) return;
+  // 当たった発言までスクロールして、少し光らせる
+  const t = $(`#peek .turns [data-f="${r.f}"]`), m = $("main");
+  if (!t) return;
+  m.scrollTop += t.getBoundingClientRect().top - m.getBoundingClientRect().top - 48;
+  t.classList.remove("found");
+  void t.offsetWidth;
+  t.classList.add("found");
+}
+document.addEventListener("keydown", (e) => {
+  // ⌘K（Ctrl+K）：どこからでも開く・閉じる
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    e.stopPropagation();
+    return jump ? jumpOff(true) : jumpOn();
+  }
+  if (!jump || e.isComposing) return;
+  const move = { ArrowDown: 1, ArrowUp: -1 }[e.key] ?? (e.ctrlKey ? { n: 1, p: -1 }[e.key] : null);
+  if (move) { jump.i += move; renderJump(); }
+  else if (e.key === "Enter") jumpGo(jump.i);
+  else if (e.key === "Escape") jumpOff(true);
+  else return;
+  e.preventDefault();
+  e.stopPropagation();
+}, true);
+document.addEventListener("input", (e) => {
+  if (!jump || !e.target.matches?.("[data-jump-q]")) return;
+  jump.q = e.target.value;
+  jump.i = 0;
+  renderJump();
+});
+document.addEventListener("mousedown", (e) => {
+  if (!jump) return;
+  const r = e.target.closest?.("[data-jump-row]");
+  if (r) { e.preventDefault(); return jumpGo(Number(r.dataset.jumpRow)); }
+  if (!e.target.closest?.("#jump")) jumpOff(false);
+}, true);
+
 function open(id) {
+  if (peek != null && peek !== id) lastPeek = peek;
   peek = id;
   render();
   $("main").scrollTop = peek == null ? 0 : $("main").scrollHeight;
@@ -2748,6 +2898,9 @@ const input = {
 $("#quota").addEventListener("mouseenter", renderQuota);
 
 $("[data-gear]").title = L.gear;
+$("[data-jump-icon]").innerHTML = ICON.search;
+$("[data-jump-q]").placeholder = L.jumpPlace;
+$("[data-jump-q]").setAttribute("aria-label", L.jumpPlace);
 $("[data-gear]").setAttribute("aria-label", L.gear);
 $("[data-reset]").title = L.resetTitle;
 $("[data-reset]").setAttribute("aria-label", L.reset);

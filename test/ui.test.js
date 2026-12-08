@@ -23,10 +23,10 @@ test("画面の言葉は L にまとめる", () => {
 
 test("ダイアログを出さない・フォーカスを奪わない・音を鳴らさない", () => {
   assert.doesNotMatch(script, /\b(alert|confirm|prompt)\s*\(/);
-  // フォーカスを動かすのは keyFocus の中だけで、それを呼ぶのは画面のモードで人が i か / を押したとき、r・R で名前・頼みを直すとき、ジャンプで欄を選んだときだけ
+  // フォーカスを動かすのは keyFocus の中だけで、それを呼ぶのは画面のモードで人が i か / を押したとき、r・R で名前・頼みを直すとき、ジャンプで欄を選んだとき、移る手（⌘K・/）を開いて探す欄へ移り Esc で元の欄へ戻るときだけ
   assert.deepEqual(script.match(/\.focus\s*\(/g), [".focus("]);
   assert.match(script, /^function keyFocus\(el\) \{\n  el\.focus\(\);\n\}$/m);
-  assert.equal(script.match(/keyFocus\(/g).length, 4);
+  assert.equal(script.match(/keyFocus\(/g).length, 6);
   assert.doesNotMatch(script, /autofocus/);
   assert.doesNotMatch(html, /autofocus/);
   assert.doesNotMatch(script, /new Audio|AudioContext|\.play\s*\(|speechSynthesis/);
@@ -343,4 +343,17 @@ test("画面のスクリプトは、読み込めば通る（名前のぶつか�
   const scripts = [...html.matchAll(/<script(?: type="module")?>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
   assert.ok(scripts.length);
   for (const s of scripts) assert.doesNotThrow(() => new Script(s));
+});
+
+test("移る手：⌘K（Ctrl+K）でどこからでも、vim の画面では / で開く。i・a は入力欄へ。ダイアログではなく浮く欄", () => {
+  assert.match(script, /\(e\.metaKey \|\| e\.ctrlKey\) && !e\.altKey && !e\.shiftKey && e\.key\.toLowerCase\(\) === "k"/);
+  assert.match(script, /if \(k === "\/"\) \{ jumpOn\(\); return true; \}/);
+  assert.match(script, /if \(k === "i" \|\| k === "a"\) \{/);
+  assert.match(html, /<div id="jump" hidden>/);
+  // 空のままは人の番の順。前に覗いていたパネルが先頭
+  assert.match(script, /if \(x\.asks && !x\.low\) return 0;\n  if \(marked\(x\)\) return 1;/);
+  assert.match(script, /const before = all\.find\(\(x\) => x\.id === lastPeek && x\.id !== peek\);/);
+  // 発言に当たった行は、選ぶとその発言までスクロールする（発言には番号を付けておく）
+  assert.match(script, /<div class="ai md" data-f="\$\{i\}">/);
+  assert.match(script, /\$\(`#peek \.turns \[data-f="\$\{r\.f\}"\]`\)/);
 });
