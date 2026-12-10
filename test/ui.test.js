@@ -393,7 +393,7 @@ test("質問：いくつも選べる問いは選ぶ・外すを切り替え、�
   assert.equal(ansOf({ picked: {}, notes: { 0: "どちらでもない" } }, 0), "どちらでもない");
   assert.equal(ansOf({ picked: {}, notes: {} }, 0), "");
   assert.match(script, /if \(q\?\.multi\) \{/);
-  assert.match(script, /<textarea class="qn\$\{[^}]*\}" rows="1" data-qnote=/);
+  assert.match(script, /<textarea class="qn\$\{[^}]*\}\$\{[^}]*\}" rows="1" data-qnote=/);
 });
 
 test("質問のキー：h/l は選択肢と書き添える欄を回り、H/L は質問と最後の送る面を回る。Space で選ぶ・外す、Enter で次へ・送る面で送る。書き添える欄の Enter も次へ", () => {

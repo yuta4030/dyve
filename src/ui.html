@@ -402,15 +402,16 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .card .cmds .cbar { opacity: 1; }
 /* 下：答えを待っている質問（会話の下に留まる） */
 .asks { position: sticky; bottom: 0; margin-top: 12px; background: var(--panel); border: 1px solid color-mix(in srgb, var(--run) 40%, var(--line)); border-radius: 12px; box-shadow: 0 -6px 16px rgba(0, 0, 0, .06); }
-.asks .tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.asks .tabs { display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.asks .tabs .tl { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.asks .tabs .tr { flex: none; display: flex; align-items: center; gap: 2px; }
 .asks .tab { display: inline-flex; align-items: center; gap: 5px; padding: 1px 9px; border: 1px solid transparent; border-radius: 999px; font-size: 12px; color: var(--sub); }
 .asks .tab.got { color: var(--ink); }
 .asks .opt.cur { outline: 2px solid var(--run); outline-offset: 1px; }
 .asks .tab.on { border-color: var(--run); background: color-mix(in srgb, var(--run) 8%, var(--panel)); color: var(--ink); font-weight: 600; }
 .asks .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; border: 1.5px solid var(--sub); }
 .asks .dot.got { background: var(--wait); border-color: var(--wait); }
-.asks .n { margin-left: auto; font-size: 11.5px; color: var(--sub); font-variant-numeric: tabular-nums; }
-.asks .send { margin-left: 6px; display: inline-grid; place-items: center; width: 26px; height: 22px; border-radius: 6px; border: 1px solid var(--line); color: var(--sub); font-size: 12px; }
+.asks .send { display: inline-grid; place-items: center; width: 26px; height: 22px; border-radius: 6px; border: 1px solid var(--line); color: var(--sub); font-size: 12px; }
 .asks .send.all { border-color: var(--run); color: var(--run); }
 .asks .x, .asks .mini { color: var(--sub); padding: 0 4px; }
 .asks .mini svg { display: block; }
@@ -428,6 +429,9 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .asks .qt .multi { margin-left: 8px; font-size: 11px; font-weight: 400; color: var(--sub); }
 .asks .qn { display: block; width: 100%; margin-top: 6px; padding: 4px 8px; font: inherit; font-size: 12.5px; color: var(--ink); background: var(--panel); border: 1px dashed var(--line); border-radius: 8px; resize: vertical; field-sizing: content; max-height: 8em; }
 .asks .qn:focus { outline: none; border: 1px solid var(--run); }
+/* 書き添える欄：ふだんは「＋ 書き添える」の小さなチップの形。押す（vim で来る）・書いてあるときだけ広がる */
+.asks .qn:not(:focus):not(.has):not(.cur) { width: 9.5em; border-radius: 999px; border-style: solid; padding: 1px 10px; resize: none; color: var(--sub); cursor: pointer; }
+.asks .qn:not(:focus):not(.has):not(.cur)::placeholder { color: var(--sub); }
 .asks .opt span { font-size: 11.5px; color: var(--sub); }
 .asks .qn.cur { outline: 2px solid var(--run); outline-offset: 1px; }
 .asks .send.on { outline: 2px solid var(--run); outline-offset: 1px; }
@@ -441,7 +445,9 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .asks .pill.go { border-color: var(--run); color: var(--run); }
 .asks .pill.go.all { background: var(--run); color: #fff; }
 .asks .pill.drop { color: var(--sub); }
-.asks.lost { position: static; margin-bottom: 8px; border-color: var(--line); }
+.asks.lost { position: static; margin-bottom: 8px; border-color: var(--line); background: transparent; box-shadow: none; }
+.asks.lost .tabs { border-bottom: 0; }
+.asks.lost .q { padding-top: 0; }
 .asks.lost .tab { color: var(--sub); }
 .icon { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; vertical-align: middle; }
 .icon:hover { background: var(--soft); text-decoration: none; }
@@ -860,6 +866,7 @@ const L = {
   askLostDrop: "捨てる",
   askLostSay: "下げられた質問への答え（選びかけていたもの）",
   askMini: "小さくする",
+  askNoteShort: "＋ 書き添える",
   askNote: "書き添える（選んだものの但し書き。書くだけでも答えになる）",
   askMulti: "いくつでも",
   askOpen: "広げる",
@@ -2043,12 +2050,14 @@ function asksOf(x, keys = true) {
   if (!x.asks) return "";
   const qs = x.asks.questions, a = answerOf(x), end = a.at >= qs.length, q = qs[Math.min(a.at, qs.length - 1)];
   const got = gotOf(x, a);
-  const tabs = qs.map((it, i) => `<button class="tab${i === a.at ? " on" : ""}${ansOf(a, i) ? " got" : ""}" data-qtab="${i}" data-session="${x.id}"><span class="dot${ansOf(a, i) ? " got" : ""}"></span>${i + 1} ${esc(ansOf(a, i) || it.title)}</button>`).join("");
+  // タブは点・番号・題（答えは見直す面とマウスを当てたときに。答えを出すと長くなって、何の問いかつかみにくい）
+  const tabs = qs.map((it, i) => `<button class="tab${i === a.at ? " on" : ""}${ansOf(a, i) ? " got" : ""}" data-qtab="${i}" data-session="${x.id}"${ansOf(a, i) ? ` title="${esc(`${it.title}：${ansOf(a, i)}`)}"` : ""}><span class="dot${ansOf(a, i) ? " got" : ""}"></span>${i + 1} ${esc(it.title)}</button>`).join("");
   // 小さくしているときは上の一行だけ（番号を押すか、もう一度押すと広がる）
   const mini = `<button class="mini" data-mini="${x.id}" title="${esc(a.small ? L.askOpen : L.askMini)}" aria-label="${esc(a.small ? L.askOpen : L.askMini)}" aria-expanded="${!a.small}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${a.small ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"}"/></svg></button>`;
   // 最後の面（見直す）：押すと答えを並べた面へ。アイコンは送るではなく見直す（送るのは面の中の「送る」だけ）。送る・下げるはその面で押す（上の一行に下げるを置かない。押し間違えないように）
   const endTab = `<button class="send${end ? " on" : ""}${got === qs.length ? " all" : ""}" data-qtab="${qs.length}" data-session="${x.id}" title="${esc(L.askEnd)}" aria-label="${esc(L.askEnd)}">${ICON.review}</button>`;
-  const head = `<div class="tabs">${qs.length > 1 || a.small ? tabs : ""}<span class="n">${got}/${qs.length}</span>${endTab}${mini}</div>`;
+  // 見直すと小さくするは右端に留める（タブが折れても動かない）。答えた数は点で見えるので数字は出さない
+  const head = `<div class="tabs"><span class="tl">${qs.length > 1 || a.small ? tabs : ""}</span><span class="tr">${endTab}${mini}</span></div>`;
   if (a.small) return `<section class="asks small" aria-label="${esc(q.title)}">${head}</section>`;
   if (end) return `<section class="asks" aria-label="${esc(L.askEnd)}">
     ${head}
@@ -2060,7 +2069,7 @@ function asksOf(x, keys = true) {
     ${head}
     <div class="q"><div class="qt">${inline(q.title)}${q.multi ? `<span class="multi">${esc(L.askMulti)}</span>` : ""}</div>${q.why ? `<div class="qw md">${withSid(x.id, () => md(q.why))}</div>` : ""}
       <div class="opts${q.multi ? " multi" : ""}">${q.options.map((o, i) => `<button class="opt${(a.picked[a.at] ?? []).includes(o.label) ? " on" : ""}${mark && i === cur ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${inline(o.label)}</b>${o.effect ? `<span>${effectOf(o.effect)}</span>` : ""}</button>`).join("")}</div>
-      <textarea class="qn${mark && cur === q.options.length ? " cur" : ""}" rows="1" data-qnote="${x.id}:${a.at}" placeholder="${esc(L.askNote)}" aria-label="${esc(L.askNote)}">${esc(a.notes[a.at] ?? "")}</textarea>
+      <textarea class="qn${mark && cur === q.options.length ? " cur" : ""}${a.notes[a.at] ? " has" : ""}" rows="1" data-qnote="${x.id}:${a.at}" placeholder="${esc(L.askNoteShort)}" title="${esc(L.askNote)}" aria-label="${esc(L.askNote)}">${esc(a.notes[a.at] ?? "")}</textarea>
     </div></section>`;
 }
 // 下げられた質問に選びかけていたもの：送る（文の答えとして）か、× で捨てる
@@ -2584,9 +2593,8 @@ document.addEventListener("input", (e) => {
   if (!x?.asks) return;
   const a = answerOf(x);
   a.notes[i] = f.value;
-  // 答えた数・番号の札だけはその場で直す（欄は描き直さない）
-  const box = f.closest(".asks");
-  box.querySelector(".n").textContent = `${gotOf(x, a)}/${x.asks.questions.length}`;
+  // 書いているあいだは欄を広げたまま（離れたら描き直して、点も合わせる）
+  f.classList.toggle("has", !!f.value);
 });
 document.addEventListener("keydown", (e) => {
   const f = e.target.closest?.("[data-qnote]");
