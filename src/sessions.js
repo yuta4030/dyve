@@ -5,7 +5,7 @@ import { readImage } from "./images.js";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { cancelable, rewindable, shown } from "./state.js";
+import { cancelable, rewindable, shown, unwatched } from "./state.js";
 import { withUser, userPart } from "./user.js";
 import { rulesPart, k2Of, k2Proposal } from "./k2down.js";
 import { callIn } from "./kakari.js";
@@ -18,6 +18,10 @@ const IDLE = 10 * 60 * 1000;
 // MCP_RETRY ごとに起きているセッションを読み直し、つなぎ直しを自分から頼むのは、同じものにこの間に一度まで
 const MCP_FRESH = 5 * 60 * 1000;
 const MCP_RETRY = 60 * 1000;
+// MCP の状態：つながっていても道具の一覧が空なら empty（認証の切れたプロキシなど、つながりはできても道具が読めない）。
+// 道具の一覧は mcp_status の返事にだけある（init にはない）。一覧がない（古い Claude Code）ときはそのまま
+export const mcpStatusOf = (m) => (m?.status === "connected" && Array.isArray(m.tools) && !m.tools.length ? "empty" : String(m?.status ?? ""));
+
 // 起こしてすぐの発言は、MCP がつながり終える（pending を抜ける）まで待ってから流す。その上限と、読み直す間（ミリ秒）
 // （つながる前に最初のターンが始まると、遅れてつながった MCP の道具がそのセッションの道具の一覧に入らない）
 export const MCP_WAIT = 8000;
@@ -159,13 +163,21 @@ export function dropNote(x, since = 0) {
   return `［dyve：人が画面で、あなたの質問${titles}を答えずに下げた。押し間違いのこともある。答えがないと進めないなら、次に答えるときに出し直す（ask）。要らなくなったのなら、そのまま進める］`;
 }
 
+// 待っている項目の見張りが裏で動いていない知らせ（なければ空）
+export function watchNote(x) {
+  const gone = unwatched(x);
+  if (!gone.length) return "";
+  return `［dyve：計画の待っている項目${gone.map((it) => `「${clip(oneLine(it.text), 40)}」（見張り：${clip(oneLine(it.watch), 40)}）`).join("")}の見張りが、裏で動いていない（終わった・止まった）。まだ待つなら見張りを張り直す。待つものが済んだ・要らなくなったなら plan を書き直す］`;
+}
+
 // 人が押した「人がやる」項目の知らせ（since より後のもの。なければ空）
 export function checkNote(x, since = 0) {
   const fresh = (x.checks ?? []).filter((c) => c.seq > since);
   if (!fresh.length) return "";
-  const last = new Map(fresh.map((c) => [c.text, c.done])); // 同じ項目を何度も押したら、最後のものだけ
-  const list = (done) => [...last].filter(([, d]) => d === done).map(([t]) => `「${clip(oneLine(t), 40)}」`).join("");
-  const parts = [list(true) && `${list(true)}を済みにした`, list(false) && `${list(false)}を済んでいないに戻した`].filter(Boolean).join("。");
+  const last = new Map(fresh.map((c) => [c.text, c])); // 同じ項目を何度も押したら、最後のものだけ
+  const list = (f) => [...last.values()].filter(f).map((c) => `「${clip(oneLine(c.text), 40)}」`).join("");
+  const human = (done) => list((c) => c.by !== "dyve" && c.done === done), ran = list((c) => c.by === "dyve" && c.done);
+  const parts = [human(true) && `${human(true)}を済みにした`, human(false) && `${human(false)}を済んでいないに戻した`, ran && `${ran}の run を押して終了コード 0 で終わったので、dyve が済みにした（結果が違えば戻してよい）`].filter(Boolean).join("。");
   return `［dyve：人が画面で、計画の「人がやる」項目を押した：${parts}。plan を書き直すときは、これに合わせる］`;
 }
 
@@ -299,6 +311,10 @@ export class Sessions {
     if (dropped) p.toldDrop = x.drops.at(-1).seq;
     // 掲示も、まだ伝えていないものを添える（新しいセッションには、いまの掲示を全部）
     const posted = noticeNote(this.log.state, session, Math.max(p.toldNotice ?? 0, x.turns?.at(-1)?.seq ?? 0));
+    // 見張りの止まった待ちの項目（同じものは、このプロセスで一度だけ）。turn の記録の前に読む（turn で状態が run になると数えないため）
+    const lapsed = watchNote(x), lapsedKey = unwatched(x).map((it) => it.watch).join("\n");
+    const watchedNote = lapsed && lapsedKey !== p.toldWatch ? `\n${lapsed}` : "";
+    p.toldWatch = lapsedKey;
     if (posted) p.toldNotice = this.log.state.notices.at(-1).seq;
     p.busy = true;
     p.says.push(...says);
@@ -329,7 +345,7 @@ export class Sessions {
     const finishNote = this.finishing?.get(session);
     this.finishing?.delete(session);
     const finish = finishNote ? `\n${finishNote}` : "";
-    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${sameRoom(this.log.state, session, this.room)}${cut}${asked}${checked ? `\n${checked}` : ""}${dropped ? `\n${dropped}` : ""}${temp}${posted}${renewed}${ruled}${finish}`;
+    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${sameRoom(this.log.state, session, this.room)}${cut}${asked}${checked ? `\n${checked}` : ""}${dropped ? `\n${dropped}` : ""}${watchedNote}${temp}${posted}${renewed}${ruled}${finish}`;
     // 貼った画像は、文のあとに画像として添える
     const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
     this.put(p, images.length
@@ -577,10 +593,10 @@ export class Sessions {
     p.timer.unref?.();
   }
 
-  // MCP のつながりを記録に置く。servers は Claude Code の形（{ name, status, error }）
+  // MCP のつながりを記録に置く。servers は Claude Code の形（{ name, status, error, tools }）
   // 変わったときと、前に置いてから MCP_FRESH より経ったときだけ置く（画面に「いつの状態か」を出すため。記録を増やしすぎないように）
   noteMcp(session, servers) {
-    const now = servers.map((m) => ({ name: String(m?.name ?? ""), status: String(m?.status ?? ""), ...(m?.error ? { error: String(m.error) } : {}) })).filter((m) => m.name);
+    const now = servers.map((m) => ({ name: String(m?.name ?? ""), status: mcpStatusOf(m), ...(m?.error ? { error: String(m.error) } : {}) })).filter((m) => m.name);
     const x = this.log.state.sessions.find((y) => y.id === session);
     const stale = !x?.mcpAt || Date.now() - Date.parse(x.mcpAt) > MCP_FRESH;
     if (stale || JSON.stringify(now) !== JSON.stringify(x?.mcp ?? null)) this.log.add("mcp", { session, servers: now });
@@ -612,7 +628,7 @@ export class Sessions {
     for (const session of this.procs.keys()) {
       const ok = this.mcpStatus(session, (servers) => {
         for (const m of servers) {
-          if (!["needs-auth", "failed"].includes(m?.status)) continue;
+          if (!["needs-auth", "failed", "empty"].includes(mcpStatusOf(m))) continue;
           const k = `${session}:${m.name}`;
           if (Date.now() - (tried.get(k) ?? 0) < MCP_RETRY) continue;
           tried.set(k, Date.now());

@@ -36,14 +36,17 @@
 //                                          人が空にしたら、名前はそのままでセッションに任せ直す）
 //   goal  { session, text, by }            この仕事の頼み（目的を一行で）。セッションが dyve の name で書いたか、人が画面で直した（by が human なら固定。空なら起こした発言に戻す）
 //   mcp   { session, servers }             セッションの MCP のつながり。起きたとき・ターンの終わり・人が一覧を開いたときに読む（{ name, status, error }。
-//                                          status は connected・failed・needs-auth・pending・disabled と、dyve が置く later（眠っているので、次に起きたときにつなぐ））。
+//                                          status は connected・failed・needs-auth・pending・disabled と、dyve が置く later（眠っているので、次に起きたときにつなぐ）・
+//                                          empty（つながったが道具の一覧が空。ログインの切れたプロキシなど））。
 //                                          変わったときと、前に置いてから 5 分より経ったときだけ（記録の時刻が、いつの状態かになる）
-//   plan  { session, items }               セッションが dyve の道具（plan）で書いた、計画・やっている・済んだの並び（{ text, status, note, ask }。status は plan・doing・done）
+//   plan  { session, items }               セッションが dyve の道具（plan）で書いた、計画・やっている・済んだの並び（{ text, status, note, ask, who, run, watch }。status は plan・doing・wait・done。
+//                                          run は人が押して動かすコマンド（who が human のとき）、watch は wait を待つ裏のコマンドの description）
 //   tree  { session, groups }              前の版の、決まったこと・まだのことの木。読むときに plan に直す（決まったもの→済んだ、まだのもの→計画）
 //   done  { session }                      セッションが dyve の道具（done）で、頼まれたことを終えたと言った。そのターンが終わると「終了」
 //   hush  { session }                      セッションが dyve の道具（quiet）で、このターンは見張りを張り直しただけと言った（人の発言なしで起きたターンだけ）。
 //                                          そのターンの答えはチャットに流さず、カードの答えも前のままにする
-//   check { session, index, text, done }  人が、計画の「人がやる」項目を押して済みにした（done が false なら戻した）。セッションには次に伝える
+//   check { session, index, text, done, by } 人が、計画の「人がやる」項目を押して済みにした（done が false なら戻した）。セッションには次に伝える。
+//                                          by が dyve なら、項目の run を人が押して終了コード 0 で終わったので dyve が済みにした
 //   open  { session, name, room, temp }    新しいセッション（room はそのセッションが起きる場所。temp は名前が仮：発言の頭から付けた）
 //   room  { path }                         人が、既定の場所を変えた（扱う場所にも足す）
 //   turn  { session, says }                セッションに発言を渡した（答えている途中なら差し込み）。says が空なら、差し込まれた発言でまた動きだした
@@ -134,6 +137,17 @@ export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: []
 export const AGENT_KINDS = ["agent", "bgagent", "shell"];
 export const shown = (state) => state.sessions.filter((x) => !x.hidden);
 // 保留：止まっていて、計画が外のものを待っている（待つ項目があり、やっている項目・人がやる項目・人に聞いていることがない。画面の held と同じ決まり）
+// 計画の wait の項目の watch（見張りのコマンドの description）が、いま裏で動いているものに当たるか。
+// 裏のものの名前は description を一行にして 30 字で切ったもの（切ったら「…」）、watch は 80 字で切ったもの
+export function watched(x, it) {
+  const cut = (s) => { s = String(s ?? "").replace(/\s+/g, " ").trim(); return s.endsWith("…") ? [s.slice(0, -1), true] : [s, false]; };
+  const [w, wc] = cut(it?.watch);
+  if (!w) return false;
+  return (x?.agents ?? []).some((name) => { const [n, nc] = cut(name); return n === w || (nc && w.startsWith(n)) || (wc && n.startsWith(w)); });
+}
+// 見張りが止まっている待ちの項目：wait で watch があり、裏に当たるものがない（セッションが動いているあいだは張り直しの途中かもしれないので数えない）
+export const unwatched = (x) => (x?.status === "run" ? [] : (x?.plan ?? []).filter((it) => it.status === "wait" && it.watch && !watched(x, it)));
+
 export const held = (x) => (x.status === "wait" || x.status === "done") && !x.asks && (x.plan ?? []).some((it) => it.status === "wait")
   && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done"));
 // 一覧に出ているセッションが使っていない、いちばん若い記号
@@ -238,7 +252,7 @@ export const KINDS = {
   done: (b) => ({ session: need(b.session, "セッション") }),
   hush: (b) => ({ session: need(b.session, "セッション") }),
   // 人が、計画の「人がやる」項目を済みにした（done が false なら戻した）
-  check: (b) => ({ session: need(b.session, "セッション"), index: need(Number.isInteger(b.index) && b.index >= 0 ? b.index : null, "項目"), text: String(b.text ?? ""), done: !!b.done }),
+  check: (b) => ({ session: need(b.session, "セッション"), index: need(Number.isInteger(b.index) && b.index >= 0 ? b.index : null, "項目"), text: String(b.text ?? ""), done: !!b.done, ...(b.by === "dyve" ? { by: "dyve" } : {}) }),
   reset: (b) => (Array.isArray(b.sessions) ? { sessions: b.sessions.filter(Number.isInteger) } : {}),
   restore: (b) => ({ era: need(b.era, "区切り"), ...(Number.isInteger(b.session) ? { session: b.session } : {}) }),
   undo: () => ({}),
@@ -465,7 +479,7 @@ export function step(state, r) {
       x.plan = x.plan.map((y, i) => (i === r.index ? { ...y, status: r.done ? "done" : "plan" } : y));
       if (x.plans?.length) x.plans.at(-1).items = x.plan;
       // セッションに伝えるまで残す（次の発言の頭か、動いていればすぐに）
-      (x.checks ??= []).push({ seq: r.seq, at: r.at, text: r.text, done: r.done });
+      (x.checks ??= []).push({ seq: r.seq, at: r.at, text: r.text, done: r.done, ...(r.by ? { by: r.by } : {}) });
       break;
     }
     case "plan":

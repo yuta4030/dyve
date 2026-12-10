@@ -165,6 +165,9 @@ test("plan：計画の並びを記録に置く。長すぎるものや形の崩�
   assert.equal(questionsOf({ questions: [{ title: "t", multi: true, options: [{ label: "a" }] }] })[0].multi, true);
   assert.equal("multi" in questionsOf({ questions: [{ title: "t", multi: "yes", options: [{ label: "a" }] }] })[0], false);
   assert.deepEqual(planOf({}), []);
+  // run は人がやる項目だけに残す。watch はどの項目にも（80 字まで）
+  assert.deepEqual(planOf({ items: [{ text: "鍵を置く", status: "plan", who: "human", run: "  security add x  " }, { text: "自分で", status: "plan", run: "ls" }, { text: "CI", status: "wait", watch: "CI を待つ" }] }),
+    [{ text: "鍵を置く", status: "plan", who: "human", run: "security add x" }, { text: "自分で", status: "plan" }, { text: "CI", status: "wait", watch: "CI を待つ" }]);
 });
 
 test("plan：items が JSON の文字列なら読み、読めない・一つも残らないときは空にせずエラーで直し方を返す", () => {

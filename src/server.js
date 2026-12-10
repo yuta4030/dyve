@@ -181,6 +181,13 @@ export function createServer({ log, sessions = null, room = null, shell = proces
             watching.delete(stop);
             const sent = !!(x && sessions && log.state.sessions.some((y) => y.id === x.id && !y.hidden));
             emit("run", { cmd, session: at, code, out, sent });
+            // 計画の「人がやる」項目の run が終了コード 0 で終わったら、dyve が済みにする（結果より先に置き、同じターンの頭で伝わるように）
+            const plan = x ? log.state.sessions.find((y) => y.id === x.id)?.plan ?? [] : [];
+            const i = code === 0 ? plan.findIndex((it) => it.who === "human" && it.status !== "done" && it.run === cmd) : -1;
+            if (i >= 0) {
+              log.add("check", { session: x.id, index: i, text: plan[i].text, done: true, by: "dyve" });
+              sessions?.checked?.(x.id);
+            }
             if (sent) {
               const record = log.add("say", { text: runReport(cmd, code, out), to: x.id });
               sessions.send(x.id, record.seq);

@@ -98,16 +98,22 @@ test("返ってきた文の最初の一行", () => {
 // 画面の関数を取り出して、まとめて動かす（esc と inline と md）
 const grab = (name) => html.match(new RegExp(`^function ${name}\\([\\s\\S]*?^}$`, "m"))[0];
 const mdOf = (rules = []) => new Function(`const esc = ${html.match(/^const esc = (.*);$/m)[1]};
-const L = { copyCode: "c", run: "r", running: "…", exit: (c) => "exit " + c, to: (s, n) => "→ " + s + " " + n };
+const L = { copyCode: "c", run: "r", running: "…", exit: (c) => "exit " + c, to: (s, n) => "→ " + s + " " + n, ran: (c) => "ran " + c, runNext: "next" };
 let state = { sessions: [] }, symMap = null, symOf = null;
+const ses = (id) => state.sessions.find((x) => x.id === id);
 const runs = new Map();
 const runKey = ${html.match(/^const runKey = (.*);$/m)[1]};
 let runSid = null;
 const withSid = ${html.match(/^const withSid = (.*);$/m)[1]};
+const ranMemo = new Map();
+const RAN = ${html.match(/^const RAN = (.*);$/m)[1]};
+const pressed = ${html.match(/^const pressed = (.*);$/m)[1]};
+let runNext = null;
+const withNext = ${html.match(/^const withNext = (.*);$/m)[1]};
 const SHELL = ${html.match(/^const SHELL = (.*);$/m)[1]};
 const FILE = ${html.match(/^const FILE = (.*);$/m)[1]};
 let LINK_RULES = [];
-${["symChips", "linkify", "fileLink", "inline", "inlineText", "codeBlock", "md", "excerptOf"].map(grab).join("\n")};
+${["symChips", "linkify", "fileLink", "inline", "inlineText", "ranOf", "nextOf", "shellsOf", "codeBlock", "md", "excerptOf"].map(grab).join("\n")};
 return (rules) => { LINK_RULES = rules; return { inline, md, linkify, runs, runKey, withSid, excerptOf, setState: (s) => { state = s; } }; };`)()(rules);
 
 test("文の中の「p:X」「X「名前」」は、いま一覧にある記号だけを、そのパネルを覗く札にする。コードとリンクの中には当てない", () => {
@@ -178,6 +184,24 @@ test("シェルのコードの塊には実行のボタンを付け、押した�
   assert.doesNotMatch(md("```sh\nls\n```"), /run-out/);
 });
 
+test("押したシェルの塊には済の印（記録に残った結果から。読み直しても消えない）、塊が二つ以上なら次に押すものに矢印", () => {
+  const { md, runs, runKey, withSid, setState } = mdOf();
+  const steps = "```sh\na\n```\n```sh\nb\n```\n```sh\nc\n```";
+  const marks = (h) => [...h.matchAll(/<div class="code( done| next)?">/g)].map((m) => (m[1] ?? "").trim() || "-");
+  setState({ sessions: [{ id: 1, flow: [] }] });
+  // まだ一つも押していなければ最初が次
+  assert.deepEqual(marks(withSid(1, () => md(steps))), ["next", "-", "-"]);
+  // 押した結果はセッションへの発言として流れに残る（runReport の形）。そこから済を拾い、その次を次にする
+  setState({ sessions: [{ id: 1, flow: [{ who: "human", text: "ターミナルで実行した結果（終了コード 0）\n\n````sh\nb\n````\n\n````\nok\n````\n" }] }] });
+  const h = withSid(1, () => md(steps));
+  assert.deepEqual(marks(h), ["-", "done", "next"]);
+  assert.match(h, /title="ran 0"/);
+  // 画面で動いているものは済にしない（結果が下に出る）。一つだけの塊には次の印を出さない
+  runs.set(runKey(1, "c"), { busy: true });
+  assert.deepEqual(marks(withSid(1, () => md(steps))), ["-", "done", "-"]);
+  assert.deepEqual(marks(withSid(2, () => md("```sh\nz\n```"))), ["-"]);
+});
+
 test("リンク：URL と利用者の決まりに当てはまる言葉を押せるようにする。コードやリンクの中には当てない", () => {
   const { inline } = mdOf([{ re: /[A-Z][A-Z0-9]+-\d+/g, url: "https://x.atlassian.net/browse/$0" }]);
   assert.equal(inline("PROJ-12 を見て"), '<a href="https://x.atlassian.net/browse/PROJ-12" target="_blank" rel="noopener">PROJ-12</a> を見て');
@@ -232,6 +256,9 @@ test("カード：大きいカードは計画を全部並べ、人に打って�
   globalThis.stepRow = (it) => `<div>[${it.status}]${it.text}</div>`;
   globalThis.SHELL = /^(sh|bash|zsh|shell|console|terminal)$/i;
   globalThis.codeBlock = (lang, text) => `<code>${text}</code>`;
+  globalThis.shellsOf = fn("shellsOf");
+  globalThis.nextOf = () => null;
+  globalThis.withNext = (n, f) => f();
   const plan = [{ text: "済1", status: "done" }, { text: "中2", status: "doing" }, { text: "次3", status: "plan" }, { text: "後4", status: "plan" }];
   assert.doesNotMatch(stepsOf({ plan }), /済1|後4/);
   assert.match(stepsOf({ plan }), /中2[\s\S]*次3/);
@@ -366,7 +393,7 @@ test("質問：いくつも選べる問いは選ぶ・外すを切り替え、�
   assert.equal(ansOf({ picked: {}, notes: { 0: "どちらでもない" } }, 0), "どちらでもない");
   assert.equal(ansOf({ picked: {}, notes: {} }, 0), "");
   assert.match(script, /if \(q\?\.multi\) \{/);
-  assert.match(script, /<textarea class="qn\$\{[^}]*\}" rows="1" data-qnote=/);
+  assert.match(script, /<textarea class="qn\$\{[^}]*\}\$\{[^}]*\}" rows="1" data-qnote=/);
 });
 
 test("質問のキー：h/l は選択肢と書き添える欄を回り、H/L は質問と最後の送る面を回る。Space で選ぶ・外す、Enter で次へ・送る面で送る。書き添える欄の Enter も次へ", () => {
@@ -428,4 +455,40 @@ test("質問が人の手でなく下げられた・出し直された：選び�
 test("リンクの札：まとめた札は、決まりの名前があれば「名前 数」、なければいちばん新しい言葉と残りの数", () => {
   assert.match(script, /g\.label \? `\$\{g\.label\} \$\{g\.items\.length\}` : g\.newest \? `\$\{g\.newest\} \+\$\{g\.items\.length - 1\}`/);
   assert.match(script, /data-part="name"/);
+});
+
+test("計画の項目：人がやる項目の run に ▶（動いているあいだは回る・0 でなければ赤）、待っている項目の見張りは動いているかを目で", () => {
+  globalThis.watchedOf = fn("watchedOf");
+  const itemActs = fn("itemActs");
+  globalThis.esc = (s) => s;
+  globalThis.runs = new Map();
+  globalThis.runKey = (s, c) => `${s ?? ""}\n${String(c).trim()}`;
+  globalThis.svg = (d) => `<svg>${d}</svg>`;
+  globalThis.ICON = { eye: "<eye>" };
+  globalThis.iconBtn = (attrs, icon, label, cls) => `<button class="${cls}" ${attrs} title="${label}">`;
+  globalThis.L = { running: "…", planRun: (c) => `run ${c}`, planRunBad: (n, c) => `bad ${n} ${c}`, watchLive: (w) => `live ${w}`, watchGone: (w) => `gone ${w}` };
+  const x = { id: 1, status: "wait", agents: ["gh run watch で待つ…"] };
+  const run = { text: "鍵", status: "plan", who: "human", run: "make key" };
+  assert.match(itemActs(run, x, 0), /class="ia run" data-plan-run="1:0" title="run make key"/);
+  runs.set(runKey(1, "make key"), { busy: true });
+  assert.match(itemActs(run, x, 0), /ia busy/);
+  runs.set(runKey(1, "make key"), { code: 2 });
+  assert.match(itemActs(run, x, 0), /ia run bad/);
+  assert.equal(itemActs({ ...run, status: "done" }, x, 0), "");
+  // 見張り：名前は 30 字で切られている
+  const wait = { text: "CI", status: "wait", watch: "gh run watch で待つ見張りのコマンド" };
+  assert.match(itemActs(wait, x, 1), /ia watch live/);
+  assert.match(itemActs(wait, { ...x, agents: [] }, 1), /ia watch gone/);
+  // 動いているあいだは、止まっていても出さない（張り直しの途中かもしれない）
+  assert.equal(itemActs(wait, { ...x, status: "run", agents: [] }, 1), "");
+});
+
+test("計画の項目の名前：run の塊を書いたいちばん新しい答えへ飛べる（塊がなければ飛ばない）", () => {
+  globalThis.SHELL = /^(sh|bash|zsh|shell|console|terminal)$/i;
+  globalThis.shellsOf = fn("shellsOf");
+  const runSrc = fn("runSrc");
+  const x = { flow: [{ who: "ai", text: "```sh\nmake key\n```" }, { who: "human", text: "```sh\nmake key\n```" }, { who: "ai", text: "もう一度\n```bash\nmake key  \n```" }, { who: "ai", text: "済んだ" }] };
+  assert.equal(runSrc(x, { who: "human", run: "make key" }), 2);
+  assert.equal(runSrc(x, { who: "human", run: "other" }), null);
+  assert.equal(runSrc(x, { run: "make key" }), null);
 });
