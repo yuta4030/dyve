@@ -355,7 +355,8 @@ test("移る手：⌘K（Ctrl+K）でどこからでも、vim の画面では / 
   assert.match(script, /const before = all\.find\(\(x\) => x\.id === lastPeek && x\.id !== peek\);/);
   // 発言に当たった行は、選ぶとその発言までスクロールする（発言には番号を付けておく）
   assert.match(script, /<div class="ai md" data-f="\$\{i\}">/);
-  assert.match(script, /\$\(`#peek \.turns \[data-f="\$\{r\.f\}"\]`\)/);
+  assert.match(script, /\$\(`#peek \.turns \[data-f="\$\{f\}"\]`\)/);
+  assert.match(script, /toTurn\(r\.f\);/);
 });
 
 test("質問：いくつも選べる問いは選ぶ・外すを切り替え、答えは「A、C」。書き添えた文は括弧で（文だけでも答え）", () => {
@@ -377,6 +378,14 @@ test("質問のキー：h/l は選択肢と書き添える欄を回り、H/L は
   // リンクの面：最近の答えに決まりを画面と同じ当て方で当て直し、決まりごとの当たりを出す
   assert.match(script, /<div class="hits" aria-label="\$\{esc\(L\.linkHits\)\}">\$\{linkHits\(\)\}<\/div>/);
   assert.match(script, /linkify\(esc\(t\), rules\)\.matchAll\(/);
+  // 決まりのアイコンは本文の言葉の頭に付け（言葉は元のまま）、名前の型は札と右の欄だけ
+  assert.match(script, /`<a href="\$\{toUrl\(m\)\}" target="_blank" rel="noopener">\$\{pre\}\$\{m\[0\]\}<\/a>`/);
+  const linkLabel = new Function(`${script.match(/^const linkLabel = .*$/m)[0]}\nreturn linkLabel;`)();
+  assert.equal(linkLabel({ label: "PR $1" }, ["#12", "12"]), "PR 12");
+  assert.equal(linkLabel({ label: "" }, ["#12", "12"]), "#12");
+  // リンク集は右の欄のいちばん下。右の欄を隠しているときだけ帯に札を出す
+  assert.match(script, /\$\{goal\}\$\{lv\}\$\{planOf\(x\)\}\$\{infoSide\(x, info\)\}<\/aside>/);
+  assert.match(script, /\$\{side \? "" : infoOf\(x\)\}/);
   // 下げるは送る面にだけ置く（上の一行の送るの隣に置かない）
   assert.equal(script.match(/data-drop=/g).length, 1);
   assert.match(script, /chipBtn\(`data-drop="\$\{x\.id\}"`/);

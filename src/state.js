@@ -98,7 +98,10 @@ export function linkRules(rules) {
     if (!/^https?:\/\/[^\s"<>]+$/.test(url)) throw new Error(`URL は http か https で、空白や " < > を含まない：${url}`);
     // name：札をまとめたときに出す種類の名前（「PR」「commit」など。任意）
     const name = String(r?.name ?? "").trim().slice(0, 20);
-    return { pattern, url, ...(name ? { name } : {}) };
+    // icon：画面に入っているアイコンの名前（本文の言葉の頭と、札に出す）。label：札と右の欄に出す名前の型（$0・$1 で当たった言葉。本文は元の言葉のまま）
+    const icon = /^[a-z]{1,16}$/.test(String(r?.icon ?? "")) ? r.icon : "";
+    const label = String(r?.label ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return { pattern, url, ...(name ? { name } : {}), ...(icon ? { icon } : {}), ...(label ? { label } : {}) };
   });
 }
 
