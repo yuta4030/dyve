@@ -62,6 +62,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #jump .jr.folded { opacity: .6; }
 #jump .none { padding: 8px 12px; color: var(--sub); font-size: 12px; }
 .found { animation: found 1.6s ease-out; }
+.code.found { animation: foundcode 1.6s ease-out; border-radius: 6px; }
+@keyframes foundcode { from { box-shadow: 0 0 0 3px color-mix(in srgb, var(--mark) 70%, transparent); } to { box-shadow: 0 0 0 3px transparent; } }
 @keyframes found { from { background: color-mix(in srgb, var(--mark) 35%, transparent); } to { background: transparent; } }
 #hints { position: fixed; inset: 0; pointer-events: none; z-index: 1000; }
 #hints span { position: absolute; padding: 0 3px; border-radius: 3px; font: 600 11px/16px ui-monospace, Menlo, monospace; text-transform: uppercase; background: var(--mark); color: #1d1d1b; box-shadow: 0 1px 2px rgba(0, 0, 0, .3); }
@@ -382,6 +384,8 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .steps .step.who-human:not(.s-done) { color: var(--ink); }
 .steps .step .note { margin-left: 6px; color: var(--sub); font-size: 11.5px; }
 /* 計画の項目の後ろ：run の ▶、見張りの目 */
+.itx { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; text-decoration-color: var(--sub); }
+.itx:hover { color: var(--run); }
 .ia { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; margin-left: 4px; vertical-align: -3px; color: var(--sub); }
 .ia svg { width: 13px; height: 13px; }
 .ia.run { color: var(--wait); border: 1px solid currentColor; border-radius: 5px; }
@@ -864,6 +868,7 @@ const L = {
   planHuman: (st) => `人がやる・${st}`,
   planRun: (cmd) => `押して動かす（ターミナルの窓で。終了コード 0 なら済みになる）\n${cmd}`,
   planRunBad: (code, cmd) => `終了コード ${code} で終わった。もう一度押して動かす\n${cmd}`,
+  planSrc: "押すと、このコマンドを書いた答えへ飛ぶ",
   watchLive: (w) => `見張りが裏で動いている：${w}`,
   watchGone: (w) => `見張りが動いていない（終わった・止まった）：${w}。次に話しかけたとき、セッションに張り直すよう伝える`,
   checkDo: "済んだら押す（人がやる項目）",
@@ -1943,6 +1948,19 @@ function watchedOf(x, it) {
   if (!w) return false;
   return (x?.agents ?? []).some((name) => { const [n, nc] = cut(name); return n === w || (nc && w.startsWith(n)) || (wc && n.startsWith(w)); });
 }
+// 人がやる項目の run を、セッションが答えの中に塊で書いたところ（いちばん新しい答え。流れの番号。なければ null）
+function runSrc(x, it) {
+  if (!it?.run || it.who !== "human" || !x?.flow) return null;
+  const cmd = it.run.trim();
+  for (let i = x.flow.length - 1; i >= 0; i--) {
+    const f = x.flow[i];
+    if (f.who === "ai" && shellsOf(String(f.text ?? "").replace(/\r/g, "").split("\n")).some((c) => c.trim() === cmd)) return i;
+  }
+  return null;
+}
+// 項目の名前：run の塊が答えの中にあれば、押すとそこへ飛ぶ（カードからは覗いてから）
+const itemText = (it, x, html) => { const f = runSrc(x, it); return f == null ? html : `<span class="itx" role="link" data-plan-src="${x.id}:${x.plan.indexOf(it)}" title="${esc(L.planSrc)}">${html}</span>`; };
+
 // 項目の後ろに付けるもの：人がやる項目の run の ▶（動いているあいだは回る・0 でなければ赤）と、待っている項目の見張りの目（動いていなければ赤）
 function itemActs(it, x, i) {
   if (!x || i == null || i < 0) return "";
@@ -1966,7 +1984,7 @@ function planOf(x) {
   return `<div class="planlist"><ol>${x.plan.map((it, i) => {
     const asked = it.status !== "done" && it.ask && x.asks?.questions[it.ask - 1];
     const pick = asked && ansOf(a, it.ask - 1);
-    return `<li class="s-${it.status}">${markOf(it, x, i)}<div><div>${inline(it.text)}${itemActs(it, x, i)}${pick ? ` <span class="pick">→ ${esc(pick)}</span>` : ""}${asked ? ` <button class="qref" data-qtab="${it.ask - 1}" data-session="${x.id}">${esc(L.askRef(it.ask))}</button>` : ""}</div>${it.note ? `<div class="note">${inline(it.note)}</div>` : ""}</div></li>`;
+    return `<li class="s-${it.status}">${markOf(it, x, i)}<div><div>${itemText(it, x, inline(it.text))}${itemActs(it, x, i)}${pick ? ` <span class="pick">→ ${esc(pick)}</span>` : ""}${asked ? ` <button class="qref" data-qtab="${it.ask - 1}" data-session="${x.id}">${esc(L.askRef(it.ask))}</button>` : ""}</div>${it.note ? `<div class="note">${inline(it.note)}</div>` : ""}</div></li>`;
   }).join("")}</ol></div>`;
 }
 
@@ -1985,7 +2003,7 @@ function bodyOf(x, all = false) {
 }
 const JUST = 2600;
 
-const stepRow = (it, x, cls = "") => `<div class="step s-${it.status}${it.who === "human" ? " who-human" : ""}${cls ? ` ${cls}` : ""}">${markOf(it, x, x?.plan?.indexOf(it))}<span>${esc(it.text)}${it.status === "wait" && it.note ? `<span class="note">${esc(it.note)}</span>` : ""}</span>${itemActs(it, x, x?.plan?.indexOf(it))}</div>`;
+const stepRow = (it, x, cls = "") => `<div class="step s-${it.status}${it.who === "human" ? " who-human" : ""}${cls ? ` ${cls}` : ""}">${markOf(it, x, x?.plan?.indexOf(it))}<span>${itemText(it, x, esc(it.text))}${it.status === "wait" && it.note ? `<span class="note">${esc(it.note)}</span>` : ""}</span>${itemActs(it, x, x?.plan?.indexOf(it))}</div>`;
 
 // カードの計画（まだ残っているときだけ）。小さいカードは、やっている項目と次の項目。
 // all（大きいカード・二枚分の質問のカード）は、済んだ項目からこれからの項目まで全部を並べ、やっているところが見えるように送る
@@ -2857,10 +2875,14 @@ function jumpGo(n) {
   toTurn(r.f);
 }
 // 覗いた画面の f 番めの発言までスクロールして、少し光らせる
-function toTurn(f) {
-  const t = $(`#peek .turns [data-f="${f}"]`), m = $("main");
-  if (!t) return;
-  m.scrollTop += t.getBoundingClientRect().top - m.getBoundingClientRect().top - 48;
+// cmd を渡すと、その発言の中のそのコマンドの塊まで送って、塊を光らせる
+function toTurn(f, cmd = null) {
+  const turn = $(`#peek .turns [data-f="${f}"]`), m = $("main");
+  if (!turn) return;
+  const t = (cmd != null && [...turn.querySelectorAll(".code")].find((c) => c.querySelector("code")?.textContent.trim() === cmd.trim())) || turn;
+  // 塊は真ん中へ（上の帯に隠れないように）。発言は頭へ
+  const r = t.getBoundingClientRect();
+  m.scrollTop += r.top - m.getBoundingClientRect().top - (t !== turn ? Math.max(48, (m.clientHeight - r.height) / 2) : 48);
   t.classList.remove("found");
   void t.offsetWidth;
   t.classList.add("found");
@@ -3025,6 +3047,13 @@ document.addEventListener("click", (e) => {
     // 係の答えの中の塊はどのセッションのものでもない
     const session = t(".code").closest(".kret") ? null : Number(t(".code").closest("[data-go]")?.dataset.go ?? peek) || null;
     return runIt(session, t(".code").querySelector("code").textContent);
+  }
+  // 計画の項目の名前：run の塊を書いた答えへ飛ぶ（カードからなら覗いてから）
+  if (t("[data-plan-src]")) {
+    const [sid, i] = t("[data-plan-src]").dataset.planSrc.split(":").map(Number), x = ses(sid), it = x?.plan?.[i], f = runSrc(x, it);
+    if (f == null) return;
+    if (peek !== sid) open(sid);
+    return toTurn(f, it.run);
   }
   // 計画の「人がやる」項目の ▶：その項目の run を同じく動かす（終了コード 0 ならサーバーが済みにする）
   if (t("[data-plan-run]")) {

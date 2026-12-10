@@ -482,3 +482,13 @@ test("計画の項目：人がやる項目の run に ▶（動いているあ�
   // 動いているあいだは、止まっていても出さない（張り直しの途中かもしれない）
   assert.equal(itemActs(wait, { ...x, status: "run", agents: [] }, 1), "");
 });
+
+test("計画の項目の名前：run の塊を書いたいちばん新しい答えへ飛べる（塊がなければ飛ばない）", () => {
+  globalThis.SHELL = /^(sh|bash|zsh|shell|console|terminal)$/i;
+  globalThis.shellsOf = fn("shellsOf");
+  const runSrc = fn("runSrc");
+  const x = { flow: [{ who: "ai", text: "```sh\nmake key\n```" }, { who: "human", text: "```sh\nmake key\n```" }, { who: "ai", text: "もう一度\n```bash\nmake key  \n```" }, { who: "ai", text: "済んだ" }] };
+  assert.equal(runSrc(x, { who: "human", run: "make key" }), 2);
+  assert.equal(runSrc(x, { who: "human", run: "other" }), null);
+  assert.equal(runSrc(x, { run: "make key" }), null);
+});
