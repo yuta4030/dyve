@@ -769,6 +769,36 @@ test("人が計画の「人がやる」項目を押したら、答えている�
   assert.doesNotMatch(procs[0].writes.at(-1), /項目を押した/);
 });
 
+test("人が質問を答えずに下げたら、答えている途中ならすぐ、止まっていれば次の発言の頭で伝える（一度だけ。答えて空になったときは伝えない）", async () => {
+  const { log, sessions, say, procs, answer } = setup();
+  const a = sessions.open("出す日");
+  say("いつ出すか決めて", a);
+  const q = (title) => ({ title, options: [{ label: "今週" }, { label: "来週" }] });
+  log.add("asks", { session: a, questions: [q("時期")], by: "session" });
+  log.add("asks", { session: a, questions: [], by: "human" });
+  sessions.dropped(a);
+  assert.equal(procs[0].writes.at(-1), "［dyve：人が画面で、あなたの質問「時期」を答えずに下げた。押し間違いのこともある。答えがないと進めないなら、次に答えるときに出し直す（ask）。要らなくなったのなら、そのまま進める］");
+  await answer(0);
+  // 止まっているあいだに下げたもの：次の発言の頭に添える
+  log.add("asks", { session: a, questions: [q("場所")], by: "session" });
+  log.add("asks", { session: a, questions: [], by: "human" });
+  sessions.dropped(a);
+  const n = procs[0].writes.length;
+  // 答えて空になったものは、下げたことにしない
+  log.add("asks", { session: a, questions: [q("色")], by: "session" });
+  log.add("asks", { session: a, questions: [], by: "human", answers: [{ title: "色", answer: "青" }] });
+  // 流れの「質問を下げた」は、答えずに下げた二つだけ
+  assert.equal(log.state.sessions[0].flow.filter((f) => f.text === "質問を下げた").length, 2);
+  say("どう？", a);
+  assert.equal(procs[0].writes.length, n + 1);
+  const head = procs[0].writes.at(-1);
+  assert.match(head, /\n［dyve：人が画面で、あなたの質問「場所」を答えずに下げた。/);
+  assert.doesNotMatch(head, /「時期」|「色」/);
+  await answer(0);
+  say("ほかには", a);
+  assert.doesNotMatch(procs[0].writes.at(-1), /答えずに下げた/);
+});
+
 test("トークン：ターンの終わりに、プロセスの累計（modelUsage）から前のターンとの差を置く。--resume で前の累計から数え始めたときも差にする", async () => {
   const { log, sessions, say, procs, tick } = setup({ idle: 5 });
   const id = sessions.open("x");

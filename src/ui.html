@@ -400,6 +400,20 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .asks .qn { display: block; width: 100%; margin-top: 6px; padding: 4px 8px; font: inherit; font-size: 12.5px; color: var(--ink); background: var(--panel); border: 1px dashed var(--line); border-radius: 8px; resize: vertical; field-sizing: content; max-height: 8em; }
 .asks .qn:focus { outline: none; border: 1px solid var(--run); }
 .asks .opt span { font-size: 11.5px; color: var(--sub); }
+.asks .qn.cur { outline: 2px solid var(--run); outline-offset: 1px; }
+.asks .send.on { outline: 2px solid var(--run); outline-offset: 1px; }
+.asks .sum { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.asks .sum li { display: flex; align-items: baseline; gap: 8px; }
+.asks .sum .tab { min-width: 6em; padding-left: 0; }
+.asks .sum .ans { font-size: 12.5px; color: var(--sub); }
+.asks .sum li.got .ans { color: var(--ink); font-weight: 600; }
+.asks .acts { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.asks .acts .grow, .asks.lost .grow { flex: 1; }
+.asks .pill.go { border-color: var(--run); color: var(--run); }
+.asks .pill.go.all { background: var(--run); color: #fff; }
+.asks .pill.drop { color: var(--sub); }
+.asks.lost { position: static; margin-bottom: 8px; border-style: dashed; border-color: var(--line); }
+.asks.lost .tab { color: var(--sub); }
 .icon { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; vertical-align: middle; }
 .icon:hover { background: var(--soft); text-decoration: none; }
 .turns { display: flex; flex-direction: column; gap: 8px; max-width: 860px; }
@@ -517,6 +531,14 @@ main.dim > * { filter: blur(1.5px); opacity: .35; pointer-events: none; }
 #prefs .try label { display: flex; align-items: center; gap: 8px; color: var(--sub); }
 #prefs .try input { flex: 1; min-width: 0; font: inherit; color: inherit; background: none; border: 0; outline: none; }
 #prefs .try .out { min-height: 1.5em; overflow-wrap: anywhere; }
+#prefs .hits { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+#prefs .hits .hr { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#prefs .hits .hr.none { color: var(--sub); }
+#prefs .hits .hn { font-family: ui-monospace, monospace; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#prefs .hits .hc { min-width: 2.5em; font-variant-numeric: tabular-nums; font-weight: 600; }
+#prefs .hits .hw { display: flex; flex-wrap: wrap; gap: 3px; }
+#prefs .hits .hw b { margin-left: 4px; font-weight: 600; color: var(--sub); }
+#prefs .hits .more { color: var(--sub); }
 #prefs .srv { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; font-size: 12px; }
 #prefs .srv .r { display: flex; align-items: center; gap: 8px; }
 #prefs .srv .r b { font-size: 13px; }
@@ -712,6 +734,8 @@ const L = {
   pairPics: { side: "横", stack: "縦" },
   pauseLabel: "間",
   linkTry: "試す：文を書くと、リンクになるところが下に出る",
+  linkHits: "最近の答え・計画・質問での当たり（決まりは上から当て、先に当たった決まりが取る）",
+  linkHitsOf: (rule, n, kinds) => `${rule}：最近の答え・計画・質問で ${n} 回（${kinds} 種類の言葉）。上の決まりや URL・ファイルの場所が先に取ったものは数えない`,
   linkDrag: "引いて並べ替える（上の決まりから当てる）",
   mcpNone: "まだ MCP のつながりを読んでいない（セッションが起きると出る）",
   mcpLogin: (name) => `${name} にログインする（ログインのページが開く）`,
@@ -771,8 +795,14 @@ const L = {
   infoMerge: "種類ごとにまとめる",
   infoSpread: "一つずつ並べる",
   askSend: "送る",
-  askSendTitle: "選んだ答えを、まとめてこのセッションに送る",
-  askDrop: "質問を下げる",
+  askSendTitle: "選んだ答えを、まとめてこのセッションに送る（答えていない問いは画面に残る）",
+  askEnd: "送る面（答えを見直して送る・下げる）",
+  askDrop: "答えずに質問を下げる（セッションにも伝わる）",
+  askDropShort: "下げる",
+  askLost: "下げられた質問の選びかけ",
+  askLostSend: "選びかけていた答えを、このセッションに送る",
+  askLostDrop: "捨てる",
+  askLostSay: "下げられた質問への答え（選びかけていたもの）",
   askMini: "小さくする",
   askNote: "書き添える（選んだものの但し書き。書くだけでも答えになる）",
   askMulti: "いくつでも",
@@ -1391,13 +1421,15 @@ const restartBtn = (x) => (busy(x) ? ""
     ? chipBtn(`data-restart="${x.id}" data-force="1"`, ICON.restart, L.restartAlso(restarting.agents.length), L.restartAlsoTitle(restarting.agents), "small warn") + iconBtn("data-restart-quit", ICON.close, L.restartQuit, "act")
     : iconBtn(`data-restart="${x.id}"`, ICON.restart, L.restart, "act"));
 // コンテキストの埋まり具合（窓がわかってから）。輪の埋まった分が使った割合。要約しているあいだは回る
+// 道具を使うたびに文脈を丸ごと読み直すので、重さは割合ではなく大きさで決まる。窓が大きくても CTX_HOT を超えたら色を変える
+const CTX_HOT = 200000;
 const ctxOf = (x) => {
   if (x.compacting) return `<span class="cx busy" role="img" title="${esc(L.compacting)}" aria-label="${esc(L.compacting)}">${svg('<path d="M21 12a9 9 0 1 1-9-9"/>')}</span>`;
   const c = x.ctx;
   if (!c?.window || c.used == null) return "";
   const r = Math.min(1, c.used / c.window), p = Math.round(r * 100), C = 2 * Math.PI * 8;
   const title = L.ctx(p, (c.used / 10000).toFixed(1), Math.round(c.window / 10000));
-  return `<span class="cx${p >= 80 ? " hot" : ""}" role="img" title="${esc(title)}" aria-label="${esc(title)}">${svg(`<circle cx="12" cy="12" r="8" opacity=".3"/><circle cx="12" cy="12" r="8" stroke-dasharray="${(C * r).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 12 12)"/>`)}</span>`;
+  return `<span class="cx${p >= 80 || c.used >= CTX_HOT ? " hot" : ""}" role="img" title="${esc(title)}" aria-label="${esc(title)}">${svg(`<circle cx="12" cy="12" r="8" opacity=".3"/><circle cx="12" cy="12" r="8" stroke-dasharray="${(C * r).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 12 12)"/>`)}</span>`;
 };
 let moving = null; // 送り先を選び直している発言（画面の中だけ）
 
@@ -1579,7 +1611,7 @@ function renderCards() {
       <div class="head">${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${goneOf(x)}${closingOf(x)}${roomTag(x)}${lowBtn(x)}${btn(x)}</div>
       ${cmdsOf(x)}
       ${bodyOf(x, bigCard() || (asking(x) && wide > 1))}
-      ${asking(x) ? asksOf(x, answering === x.id) : ""}
+      ${asking(x) ? asksOf(x, answering === x.id) : lostOf(x)}
       <div class="split" data-split="card" title="${esc(L.split)}"></div>
     </div>`).join("") +
       // 畳んだものは、一覧の下に小さな札で並べる
@@ -1598,18 +1630,46 @@ function renderCards() {
   }
 }
 
-// 質問への答え（送るまでは画面の中だけ）：セッション -> { seq（どの質問の束か）, at（いま見ている質問）, picked（質問 -> 選んだ名前の並び）, notes（質問 -> 書き添えた文）, small（小さくしているか） }
+// 質問への答え（送るまでは画面の中だけ）：セッション -> { seq（どの質問の束か）, qs（その質問）, at（いま見ている質問。質問の数と同じなら最後の送る面）,
+// picked（質問 -> 選んだ名前の並び）, notes（質問 -> 書き添えた文）, small（小さくしているか）, cur（キーで選んでいる選択肢。選択肢の数と同じなら書き添える欄）, done（人が送った・下げた） }
 const answers = new Map();
 const answerOf = (x) => {
   let a = answers.get(x.id);
-  // 新しい質問が来たら、選んだものも小さくしていたのも忘れる
-  if (!a || a.seq !== x.asks?.seq) answers.set(x.id, (a = { seq: x.asks?.seq, at: 0, picked: {}, notes: {}, small: false, cur: null }));
+  // 新しい質問が来たら、選んだものも小さくしていたのも忘れる（選びかけていたものは keepPicks が先に拾う）
+  if (!a || a.seq !== x.asks?.seq) answers.set(x.id, (a = { seq: x.asks?.seq, qs: x.asks?.questions ?? [], at: 0, picked: {}, notes: {}, small: false, cur: null }));
   return a;
 };
-// キーで選んでいる選択肢：動かしていなければ、選んだもの・勧めるもの・先頭の順
+// 下げられた質問に人が選びかけていたもの：セッション -> [{ title, answer }]（画面の中だけ。送るか × で消える）
+const lost = new Map();
+// 質問が、人の手でなく下げられた・出し直された：選びかけていたものを捨てない。同じ題の問いが出し直されたらそこへ移し、移せないものは残して見せる
+function keepPicks() {
+  for (const [id, was] of answers) {
+    const x = ses(id);
+    if (x?.asks?.seq === was.seq) continue;
+    answers.delete(id);
+    if (was.done || !x) continue;
+    const a = x.asks ? answerOf(x) : null, left = [];
+    was.qs.forEach((q, i) => {
+      const ans = ansOf(was, i);
+      if (!ans) return;
+      const j = a ? a.qs.findIndex((n) => n.title === q.title) : -1;
+      if (j >= 0) {
+        const labels = new Set(a.qs[j].options.map((o) => o.label)), picks = was.picked[i] ?? [];
+        if (picks.every((l) => labels.has(l))) {
+          if (picks.length) a.picked[j] = picks;
+          if (was.notes[i]) a.notes[j] = was.notes[i];
+          return;
+        }
+      }
+      left.push({ title: q.title, answer: ans });
+    });
+    if (left.length) lost.set(id, [...(lost.get(id) ?? []).filter((l) => !left.some((n) => n.title === l.title)), ...left]);
+  }
+}
+// キーで選んでいる選択肢：動かしていなければ、選んだもの・勧めるもの・先頭の順（選択肢の数と同じなら書き添える欄）
 const curOf = (a, q) => {
   const opts = q?.options ?? [];
-  if (a.cur != null && a.cur < opts.length) return a.cur;
+  if (a.cur != null && a.cur <= opts.length) return a.cur;
   const picked = opts.findIndex((o) => (a.picked[a.at] ?? []).includes(o.label)), best = opts.findIndex((o) => o.recommended);
   return picked >= 0 ? picked : best >= 0 ? best : 0;
 };
@@ -1619,20 +1679,33 @@ function ansOf(a, i) {
   return picks && note ? `${picks}\uff08${note}\uff09` : picks || note;
 }
 const gotOf = (x, a) => x.asks.questions.filter((_, i) => ansOf(a, i)).length;
-// 選択肢を選ぶ：一つを選ぶ問いは、選んでまだ答えていない次の質問へ進む。いくつも選べる問いは、選ぶ・外すを切り替えてそこに留まる
+// 次へ：まだ答えていない後ろの質問へ。なければ最後の送る面へ
+function nextAsk(x) {
+  const a = answerOf(x), qs = x.asks.questions;
+  a.at = [...qs.keys()].find((i) => i > a.at && !ansOf(a, i)) ?? qs.length;
+  a.cur = null;
+  render();
+}
+// 選択肢を選ぶ：一つを選ぶ問いは、選んで次へ進む。いくつも選べる問いは、選ぶ・外すを切り替えてそこに留まる
 function pickOpt(x, label) {
   const a = answerOf(x), qs = x.asks.questions, q = qs[a.at];
   const was = a.picked[a.at] ?? [];
   if (q?.multi) {
     a.picked[a.at] = was.includes(label) ? was.filter((l) => l !== label) : q.options.map((o) => o.label).filter((l) => l === label || was.includes(l));
-    return renderPeek();
+    return render();
   }
   a.picked[a.at] = [label];
-  const next = [...qs.keys()].find((i) => i > a.at && !ansOf(a, i));
-  if (next != null) { a.at = next; a.cur = null; }
-  renderPeek();
+  nextAsk(x);
 }
-const sendAnswers = (x) => { const a = answerOf(x); return post("/api/answer", { session: x.id, answers: x.asks.questions.map((_, q) => ({ q, a: ansOf(a, q) })).filter((r) => r.a) }); };
+const sendAnswers = (x) => { const a = answerOf(x); a.done = true; return post("/api/answer", { session: x.id, answers: x.asks.questions.map((_, q) => ({ q, a: ansOf(a, q) })).filter((r) => r.a) }); };
+const dropAsks = (x) => { answerOf(x).done = true; return post("/api/answer", { session: x.id, answers: [] }); };
+// 下げられた質問に選びかけていたものを、文の答えとしてそのセッションへ送る
+const sendLost = (x) => {
+  const l = lost.get(x.id) ?? [];
+  lost.delete(x.id);
+  render();
+  return l.length ? post("/api/say", { text: `${L.askLostSay}\n${l.map((r, i) => `${i + 1}. ${r.title}：${r.answer}`).join("\n")}`, to: x.id }) : false;
+};
 
 // 見出しの帯の右の情報：見たページ・書いたファイル（道具から）と、返事に出てきたリンクの決まりの言葉（課題の番号など）
 // その MCP の道具を、そのセッションで使った回数（道具の一行が mcp__<名前>__ で始まるもの）
@@ -1783,19 +1856,34 @@ function planChip(x) {
 const effectOf = (t) => String(t).replace(/\r/g, "").split("\n").filter((l) => l.trim()).map((l) => inline(l.replace(/^\s*[-*+]\s+/, "\u30fb"))).join("<br>");
 function asksOf(x, keys = true) {
   if (!x.asks) return "";
-  const qs = x.asks.questions, a = answerOf(x), q = qs[Math.min(a.at, qs.length - 1)];
+  const qs = x.asks.questions, a = answerOf(x), end = a.at >= qs.length, q = qs[Math.min(a.at, qs.length - 1)];
   const got = gotOf(x, a);
   const tabs = qs.map((it, i) => `<button class="tab${i === a.at ? " on" : ""}${ansOf(a, i) ? " got" : ""}" data-qtab="${i}" data-session="${x.id}"><span class="dot${ansOf(a, i) ? " got" : ""}"></span>${i + 1} ${esc(ansOf(a, i) || it.title)}</button>`).join("");
   // 小さくしているときは上の一行だけ（番号を押すか、もう一度押すと広がる）
   const mini = `<button class="mini" data-mini="${x.id}" title="${esc(a.small ? L.askOpen : L.askMini)}" aria-label="${esc(a.small ? L.askOpen : L.askMini)}" aria-expanded="${!a.small}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${a.small ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"}"/></svg></button>`;
-  const head = `<div class="tabs">${qs.length > 1 || a.small ? tabs : ""}<span class="n">${got}/${qs.length}</span><button class="send${got === qs.length ? " all" : ""}" data-send="${x.id}" title="${esc(L.askSendTitle)}" aria-label="${esc(L.askSend)}">${ICON.send}</button>${mini}<button class="x" data-drop="${x.id}" title="${esc(L.askDrop)}" aria-label="${esc(L.askDrop)}">${ICON.close}</button></div>`;
+  // 最後の面（送る）：押すと答えを並べた面へ。送る・下げるはその面で押す（上の一行に下げるを置かない。押し間違えないように）
+  const endTab = `<button class="send${end ? " on" : ""}${got === qs.length ? " all" : ""}" data-qtab="${qs.length}" data-session="${x.id}" title="${esc(L.askEnd)}" aria-label="${esc(L.askEnd)}">${ICON.send}</button>`;
+  const head = `<div class="tabs">${qs.length > 1 || a.small ? tabs : ""}<span class="n">${got}/${qs.length}</span>${endTab}${mini}</div>`;
   if (a.small) return `<section class="asks small" aria-label="${esc(q.title)}">${head}</section>`;
+  if (end) return `<section class="asks" aria-label="${esc(L.askEnd)}">
+    ${head}
+    <div class="q"><ol class="sum">${qs.map((it, i) => `<li class="${ansOf(a, i) ? "got" : ""}"><button class="tab" data-qtab="${i}" data-session="${x.id}"><span class="dot${ansOf(a, i) ? " got" : ""}"></span>${inline(it.title)}</button><span class="ans">${esc(ansOf(a, i)) || "\u2014"}</span></li>`).join("")}</ol>
+      <div class="acts">${chipBtn(`data-send="${x.id}"${got ? "" : " disabled"}`, ICON.send, L.askSend, L.askSendTitle, `go${got === qs.length ? " all" : ""}`)}<span class="grow"></span>${chipBtn(`data-drop="${x.id}"`, ICON.close, L.askDropShort, L.askDrop, "drop")}</div>
+    </div></section>`;
+  const cur = curOf(a, q), mark = vimOn() && keys;
   return `<section class="asks" aria-label="${esc(q.title)}">
     ${head}
     <div class="q"><div class="qt">${inline(q.title)}${q.multi ? `<span class="multi">${esc(L.askMulti)}</span>` : ""}</div>${q.why ? `<div class="qw md">${withSid(x.id, () => md(q.why))}</div>` : ""}
-      <div class="opts${q.multi ? " multi" : ""}">${q.options.map((o, i) => `<button class="opt${(a.picked[a.at] ?? []).includes(o.label) ? " on" : ""}${vimOn() && keys && i === curOf(a, q) ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${inline(o.label)}</b>${o.effect ? `<span>${effectOf(o.effect)}</span>` : ""}</button>`).join("")}</div>
-      <textarea class="qn" rows="1" data-qnote="${x.id}:${a.at}" placeholder="${esc(L.askNote)}" aria-label="${esc(L.askNote)}">${esc(a.notes[a.at] ?? "")}</textarea>
+      <div class="opts${q.multi ? " multi" : ""}">${q.options.map((o, i) => `<button class="opt${(a.picked[a.at] ?? []).includes(o.label) ? " on" : ""}${mark && i === cur ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${inline(o.label)}</b>${o.effect ? `<span>${effectOf(o.effect)}</span>` : ""}</button>`).join("")}</div>
+      <textarea class="qn${mark && cur === q.options.length ? " cur" : ""}" rows="1" data-qnote="${x.id}:${a.at}" placeholder="${esc(L.askNote)}" aria-label="${esc(L.askNote)}">${esc(a.notes[a.at] ?? "")}</textarea>
     </div></section>`;
+}
+// 下げられた質問に選びかけていたもの：送る（文の答えとして）か、× で捨てる
+function lostOf(x) {
+  const l = lost.get(x.id);
+  if (!l?.length) return "";
+  return `<section class="asks lost" aria-label="${esc(L.askLost)}"><div class="tabs"><span class="tab">${ICON.close}${esc(L.askLost)}</span><span class="grow"></span>${chipBtn(`data-lost-send="${x.id}"`, ICON.send, L.askSend, L.askLostSend, "go")}${iconBtn(`data-lost-drop="${x.id}"`, ICON.close, L.askLostDrop)}</div>
+    <div class="q"><ol class="sum">${l.map((r) => `<li class="got"><span>${inline(r.title)}</span><span class="ans">${esc(r.answer)}</span></li>`).join("")}</ol></div></section>`;
 }
 
 function renderPeek() {
@@ -1808,7 +1896,7 @@ function renderPeek() {
   const main = $("main"), keep = atBottom(main), side = aside && !layout.sideOff;
   const html = `
     <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${peekNameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${closingOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${x.status !== "idle" ? iconBtn(`data-fold="${x.id}"`, ICON.fold, L.foldFinish) : ""}${infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
-    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${goal}${lv}${planOf(x)}</aside>` : ""}</div>`;
+    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${lostOf(x)}${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${goal}${lv}${planOf(x)}</aside>` : ""}</div>`;
   if (!paint(el, html, x.id)) return;
   if (keep) main.scrollTop = main.scrollHeight;
 }
@@ -1928,7 +2016,34 @@ function linksPane() {
     (i < linkRows.length - 1 ? iconBtn(`data-link-move="${i}" data-by="1"`, ICON.down, L.linkDown, "mv") : `<span class="icon mv"></span>`) +
     iconBtn(`data-link-del="${i}"`, ICON.cancel, L.linkDel) + `</div>`).join("");
   return `<div class="lrows">${rows}<div class="lr">${iconBtn("data-link-add", ICON.plus, L.linkAdd)}<span class="to" title="${esc(L.linkHint)}">${esc(L.linkHint)}</span></div></div>` +
-    `<div class="try"><label title="${esc(L.linkTry)}">${ICON.pen}<input data-link-try value="${esc(linkTry)}" placeholder="${esc(L.linkTry)}" spellcheck="false"></label><div class="out">${tryLinks()}</div></div>`;
+    `<div class="try"><label title="${esc(L.linkTry)}">${ICON.pen}<input data-link-try value="${esc(linkTry)}" placeholder="${esc(L.linkTry)}" spellcheck="false"></label><div class="out">${tryLinks()}</div></div>` +
+    `<div class="hits" aria-label="${esc(L.linkHits)}">${linkHits()}</div>`;
+}
+// 最近の答え・計画・質問に、いま書いている決まり（書きかけも）を当て直し、決まりごとに当たった言葉の多いものから並べる。
+// 当て方は画面と同じ（URL・ファイルの場所が先、決まりは上から。先に当たった決まりが取る）なので、当たりすぎと取り合いが見える
+const HIT_TOP = 8;
+function linkHits() {
+  const rows = linkRows.map((r, i) => ({ r, i })).filter(({ r }) => r.pattern.trim() && r.url.trim());
+  const rules = rows.flatMap(({ i, r }) => { try { return [{ re: new RegExp(r.pattern, "g"), url: `dyve-hit:${i}` }]; } catch { return []; } });
+  if (!rules.length) return "";
+  const texts = state.sessions.flatMap((x) => [
+    ...x.flow.filter((f) => f.who === "ai").map((f) => f.text),
+    ...(x.plan ?? []).flatMap((it) => [it.text, it.note]),
+    ...(x.asks?.questions ?? []).flatMap((q) => [q.title, q.why]),
+  ]).filter(Boolean).slice(-2000);
+  const hits = new Map(rows.map(({ i }) => [i, new Map()]));
+  for (const t of texts) {
+    for (const m of linkify(esc(t), rules).matchAll(/<a href="dyve-hit:(\d+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+      const words = hits.get(Number(m[1]));
+      words.set(m[2], (words.get(m[2]) ?? 0) + 1);
+    }
+  }
+  return rows.map(({ r, i }) => {
+    const words = [...hits.get(i)].sort((a, b) => b[1] - a[1]);
+    const n = words.reduce((k, [, c]) => k + c, 0);
+    return `<div class="hr${n ? "" : " none"}" title="${esc(L.linkHitsOf(r.name || r.pattern, n, words.length))}">${ICON.link}<span class="hn">${esc(r.name || r.pattern)}</span><span class="hc">${n}</span>` +
+      `<span class="hw">${words.slice(0, HIT_TOP).map(([w, c]) => `<span class="pill small">${w}<b>${c}</b></span>`).join("")}${words.length > HIT_TOP ? `<span class="more">+${words.length - HIT_TOP}</span>` : ""}</span></div>`;
+  }).join("");
 }
 // 試す欄の文に、いま書いている決まり（書きかけも）を当てたもの
 function tryLinks() {
@@ -2108,7 +2223,7 @@ function screenKey(e) {
     if (k === "G") { main.scrollTop = main.scrollHeight; return true; }
     return false;
   }
-  // 答えのモード（v で入る）：h/l で選択肢、H/L で質問、Enter で選ぶ・送る。Esc で抜ける（j/k などはそのまま効く）
+  // 答えのモード（v で入る）：h/l で選択肢と書き添える欄、H/L で質問と送る面、Enter で選んで次へ・送る、Space で選ぶ・外す（いくつも選べる問い）。Esc で抜ける（j/k などはそのまま効く）
   if (answering != null) {
     const x = ses(answering);
     if (k === "Escape" || !x?.asks) { answering = null; renderCards(); renderMode(); if (k === "Escape") return true; }
@@ -2141,21 +2256,36 @@ function screenKey(e) {
 }
 
 // 覗いた画面の質問：h/l で選択肢、H/L で質問を動き、Enter で選ぶ。選んであるものでもう一度 Enter なら、全部答えていれば送る
+// 質問のキー：h/l で選択肢と最後の書き添える欄を回り、H/L で質問と最後の送る面を回る。
+// 一つを選ぶ問いは Enter で選んで次へ。いくつも選べる問いは Space で選ぶ・外す、Enter で次へ。送る面では Enter で送る（s はどこでも送る）
 function askKey(x, k) {
-  const a = answerOf(x), qs = x.asks.questions, q = qs[Math.min(a.at, qs.length - 1)], opts = q?.options ?? [];
-  if (!opts.length) return false;
-  const cur = curOf(a, q);
-  if (k === "h" || k === "l") { a.cur = (cur + (k === "l" ? 1 : opts.length - 1)) % opts.length; renderPeek(); return true; }
-  if ((k === "H" || k === "L") && qs.length > 1) { a.at = (a.at + (k === "L" ? 1 : qs.length - 1)) % qs.length; a.cur = null; renderPeek(); return true; }
-  // いくつも選べる問いは、Enter で選ぶ・外すを切り替える（送るのは s）
-  if (k === "Enter" && q.multi) { pickOpt(x, opts[cur].label); return true; }
-  if (k === "Enter") {
-    if (!(a.picked[a.at] ?? []).includes(opts[cur].label)) { a.cur = null; pickOpt(x, opts[cur].label); }
-    else if (gotOf(x, a) === qs.length) sendAnswers(x);
+  const a = answerOf(x), qs = x.asks.questions;
+  if (k === "H" || k === "L") { a.at = (a.at + (k === "L" ? 1 : qs.length)) % (qs.length + 1); a.cur = null; render(); return true; }
+  if (k === "s" && gotOf(x, a)) { sendAnswers(x); return true; }
+  if (a.at >= qs.length) {
+    if (k === "Enter" && gotOf(x, a)) { sendAnswers(x); return true; }
+    return false;
+  }
+  const q = qs[a.at], opts = q.options ?? [], cur = curOf(a, q);
+  if (k === "h" || k === "l") {
+    a.cur = (cur + (k === "l" ? 1 : opts.length)) % (opts.length + 1);
+    render();
+    if (a.cur === opts.length) noteFocus(x);
     return true;
   }
-  if (k === "s" && gotOf(x, a)) { sendAnswers(x); return true; }
+  if (k === " " && q.multi && cur < opts.length) { pickOpt(x, opts[cur].label); return true; }
+  if (k === "Enter") {
+    if (cur === opts.length) noteFocus(x);
+    else if (q.multi || (a.picked[a.at] ?? []).includes(opts[cur].label)) nextAsk(x);
+    else { a.cur = null; pickOpt(x, opts[cur].label); }
+    return true;
+  }
   return false;
+}
+// 書き添える欄へ移る（キーで欄まで来たとき）
+function noteFocus(x) {
+  const f = $(`${peek != null ? "#peek" : "#cards"} [data-qnote^="${x.id}:"]`);
+  if (f) keyFocus(f);
 }
 
 // ジャンプ（vimium のように）：見えている押せるものに文字の札を付け、打った札のものを押す。
@@ -2251,7 +2381,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); f.blur(); }
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); f.dataset.quit = "1"; f.blur(); }
 }, true);
-// 質問に書き添える欄：打ったものは送るまで画面の中に残す。Enter（Shift なし）か Esc で欄を離れる
+// 質問に書き添える欄：打ったものは送るまで画面の中に残す。Enter（Shift なし）で次へ、Esc で欄を離れる
 document.addEventListener("input", (e) => {
   const f = e.target.closest?.("[data-qnote]");
   if (!f) return;
@@ -2266,7 +2396,14 @@ document.addEventListener("input", (e) => {
 document.addEventListener("keydown", (e) => {
   const f = e.target.closest?.("[data-qnote]");
   if (!f || e.isComposing || e.keyCode === 229) return;
-  if ((e.key === "Enter" && !e.shiftKey) || e.key === "Escape") { e.preventDefault(); e.stopPropagation(); f.blur(); }
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); f.blur(); }
+  // Enter（Shift なし）は書いたものを決めて次の質問へ（なければ送る面へ）。改行は Shift+Enter
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault(); e.stopPropagation();
+    const x = ses(Number(f.dataset.qnote.split(":")[0]));
+    f.blur();
+    if (x?.asks) nextAsk(x);
+  }
 }, true);
 // 欄を離れたら描き直す。押して離れたときは、押し終えてから描く（先に描くと、押したボタンが入れ替わって押せない）
 let pressing = false;
@@ -2677,7 +2814,7 @@ document.addEventListener("click", (e) => {
       .then((r) => { if (!r.ok) { runs.set(key, { code: -1, out: r.message ?? "" }); render(); } });
     return;
   }
-  // 質問：番号を押したら切り替え、選択肢を押したら選んでまだの次へ、送るでまとめて送る、× で下げる
+  // 質問：番号を押したら切り替え（最後は送る面）、選択肢を押したら選んで次へ、送る面で送る・下げる
   if (t("[data-qtab]")) {
     const b = t("[data-qtab]"), x = ses(Number(b.dataset.session));
     if (x?.asks) { const a = answerOf(x); a.at = Number(b.dataset.qtab); a.small = false; a.cur = null; }
@@ -2699,7 +2836,9 @@ document.addEventListener("click", (e) => {
     if (x?.asks) { const a = answerOf(x); a.small = !a.small; }
     return renderPeek();
   }
-  if (t("[data-drop]")) return void post("/api/answer", { session: Number(t("[data-drop]").dataset.drop), answers: [] });
+  if (t("[data-drop]")) { const x = ses(Number(t("[data-drop]").dataset.drop)); return void (x?.asks && dropAsks(x)); }
+  if (t("[data-lost-send]")) { const x = ses(Number(t("[data-lost-send]").dataset.lostSend)); return void (x && sendLost(x)); }
+  if (t("[data-lost-drop]")) { lost.delete(Number(t("[data-lost-drop]").dataset.lostDrop)); return render(); }
   if (t("[data-low]")) { const x = ses(Number(t("[data-low]").dataset.low)); return void (x && post("/api/low", { session: x.id, on: !x.low })); }
   if (t("[data-fold]")) return foldIt(Number(t("[data-fold]").dataset.fold));
   if (t("[data-unfold]")) return void post("/api/fold", { session: Number(t("[data-unfold]").dataset.unfold), on: false });
@@ -2798,6 +2937,9 @@ document.addEventListener("input", (e) => {
   // 試す欄は、決まりを書き換えても文を書いても、その場で当て直す（欄は描き直さない）
   const out = (el || e.target.matches?.("[data-link-try]")) && $("#prefs .try .out");
   if (out) out.innerHTML = tryLinks();
+  // 決まりを書き換えたら、最近の答えへの当たりも当て直す
+  const hits = el && $("#prefs .hits");
+  if (hits) hits.innerHTML = linkHits();
 });
 // 決まりを引いて並べ替える：つまみを引いて、落とした行の場所へ（決まりは上から当てる）
 document.addEventListener("dragstart", (e) => {
@@ -2861,6 +3003,7 @@ function connect() {
     LINK_RULES = (state.links ?? []).flatMap((r) => { try { return [{ re: new RegExp(r.pattern, "g"), url: r.url, name: r.name ?? "" }]; } catch { return []; } });
     // 開いたときに終わっていたものには印を付けない
     if (first) for (const x of state.sessions) seen.set(x.id, x.endedAt);
+    keepPicks();
     render();
     if (opening != null) openBack();
     first = false;

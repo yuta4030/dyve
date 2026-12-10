@@ -120,6 +120,8 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const got = (Array.isArray(b.answers) ? b.answers : []).filter((a) => Number.isInteger(a?.q) && qs[a.q] && String(a.a ?? "").trim());
         if (!got.length) {
           log.add("asks", { session: x.id, questions: [], by: "human" });
+          // 下げたことをセッションに伝える（伝えないと、答えを待ち続ける）
+          sessions.dropped?.(x.id);
           return json(200, { ok: true });
         }
         // 決断ルールを使うときは、答えに決断 ID を添える（セッションが、その答えからルールを提案するときに結ぶ）

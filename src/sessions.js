@@ -148,6 +148,14 @@ export function quotaOf(info) {
   return { five: pct(w.five_hour?.utilization), fiveAt: w.five_hour?.resetsAt ?? null, week: pct(w.seven_day?.utilization), weekAt: w.seven_day?.resetsAt ?? null, status: info?.status ?? "allowed" };
 }
 
+// 人が答えずに下げた質問の知らせ（since より後のもの。なければ空）
+export function dropNote(x, since = 0) {
+  const fresh = (x.drops ?? []).filter((d) => d.seq > since);
+  if (!fresh.length) return "";
+  const titles = [...new Set(fresh.flatMap((d) => d.titles))].map((t) => `「${clip(oneLine(t), 40)}」`).join("");
+  return `［dyve：人が画面で、あなたの質問${titles}を答えずに下げた。押し間違いのこともある。答えがないと進めないなら、次に答えるときに出し直す（ask）。要らなくなったのなら、そのまま進める］`;
+}
+
 // 人が押した「人がやる」項目の知らせ（since より後のもの。なければ空）
 export function checkNote(x, since = 0) {
   const fresh = (x.checks ?? []).filter((c) => c.seq > since);
@@ -284,6 +292,8 @@ export class Sessions {
     const told = Math.max(p.toldCheck ?? 0, x.turns?.at(-1)?.seq ?? 0);
     const checked = checkNote(x, told);
     if (checked) p.toldCheck = x.checks.at(-1).seq;
+    const dropped = dropNote(x, Math.max(p.toldDrop ?? 0, x.turns?.at(-1)?.seq ?? 0));
+    if (dropped) p.toldDrop = x.drops.at(-1).seq;
     // 掲示も、まだ伝えていないものを添える（新しいセッションには、いまの掲示を全部）
     const posted = noticeNote(this.log.state, session, Math.max(p.toldNotice ?? 0, x.turns?.at(-1)?.seq ?? 0));
     if (posted) p.toldNotice = this.log.state.notices.at(-1).seq;
@@ -314,7 +324,7 @@ export class Sessions {
       : `\n［dyve：dyve（この道具）を起動し直した。${cutWhat || "このセッションのプロセス"}は止まった。会話はそのまま。止まったところの続きが要るなら進め、裏で待っていたもの（CI の待ち・見張りなど）はやり直す。要らなければ何もせず、短く答えて終える］`;
     // 人が畳もうとしている：仕上げを頼む（このターンで一度だけ）
     const finish = this.finishing?.delete(session) ? `\n${FINISH_NOTE}` : "";
-    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${sameRoom(this.log.state, session, this.room)}${cut}${asked}${checked ? `\n${checked}` : ""}${temp}${posted}${renewed}${ruled}${finish}`;
+    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${sameRoom(this.log.state, session, this.room)}${cut}${asked}${checked ? `\n${checked}` : ""}${dropped ? `\n${dropped}` : ""}${temp}${posted}${renewed}${ruled}${finish}`;
     // 貼った画像は、文のあとに画像として添える
     const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
     this.put(p, images.length
@@ -827,6 +837,17 @@ export class Sessions {
     const note = checkNote(x, p.toldCheck ?? 0);
     if (!note) return;
     p.toldCheck = x.checks.at(-1).seq;
+    this.put(p, note);
+  }
+
+  // 人が質問を答えずに下げた。答えている途中なら、すぐに知らせる（同じ質問を待ち続けないように）。止まっていれば次の発言に添える
+  dropped(session) {
+    const x = this.log.state.sessions.find((y) => y.id === session);
+    const p = this.procs.get(session);
+    if (!x?.drops?.length || !p?.busy) return;
+    const note = dropNote(x, p.toldDrop ?? 0);
+    if (!note) return;
+    p.toldDrop = x.drops.at(-1).seq;
     this.put(p, note);
   }
 

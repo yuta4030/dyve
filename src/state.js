@@ -432,8 +432,10 @@ export function step(state, r) {
       const x = ses(r.session);
       if (!x) break;
       // 質問がだれの手で消えたか、流れに残す（人が答えていないのに消えたとき、あとでわかるように）
-      if (x.asks && !r.questions.length) x.flow.push({ who: "note", text: r.by === "session" ? "セッションが質問を下げた" : r.by === "dyve" ? "質問を元に戻した" : "質問を下げた" });
+      if (x.asks && !r.questions.length && !r.answers?.length) x.flow.push({ who: "note", text: r.by === "session" ? "セッションが質問を下げた" : r.by === "dyve" ? "質問を元に戻した" : "質問を下げた" });
       if (r.by === "dyve" && r.questions.length) x.flow.push({ who: "note", text: "質問を元に戻した" });
+      // 人が答えずに下げた質問は、セッションに伝えるまで残す（次の発言の頭か、動いていればすぐに）。答えて空になったときは除く
+      if (r.by === "human" && x.asks && !r.questions.length && !r.answers?.length) (x.drops ??= []).push({ seq: r.seq, titles: x.asks.questions.map((q) => String(q.title ?? "")) });
       x.asks = r.questions.length ? { questions: r.questions, at: r.at, seq: r.seq } : null;
       // 計画の ask の番号は、新しい並びに合わせる（残した問いは付け直し、ほかは外す）
       if (x.plan) {
