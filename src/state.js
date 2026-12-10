@@ -10,6 +10,7 @@
 //                                          ref・from・quote は発言の「それ」が指すもの（前の発言の id、セッションとそのときの最後の答え）
 //   fold  { session, on, finish }          人がカードを畳んだ（on）・広げた。finish は、畳む前にセッションに仕上げてもらう（畳み待ち。
 //                                          そのターンを done で終えたら畳み、done なしで終えたら開いたまま。畳み待ちでもう一度畳めば、止まりしだい畳む）
+//                                          handoff は、畳む前に引き継ぎを書いて open で新しいセッションを起こしてもらう（引き継いで起こし直す）
 //   low   { session, on }                  人がカードを後回しにした（on）・戻した。開いたまま一覧の後ろで薄く出る。動きだしても戻さない
 //   cancel { say }                         人が発言を取り消した
 //   rewind { session, say, files }         人がセッションを、その発言の手前まで巻き戻した（say はターンの最初の発言。files ならファイルも戻した）
@@ -224,7 +225,7 @@ export const KINDS = {
   rewind: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), ...(b.files ? { files: true } : {}) }),
   prompt: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), uuid: String(need(b.uuid, "ID")) }),
   cancel: (b) => ({ say: need(b.say, "発言") }),
-  fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on, ...(b.on && b.finish ? { finish: true } : {}) }),
+  fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on, ...(b.on && b.finish ? { finish: true } : {}), ...(b.on && b.finish && b.handoff ? { handoff: true } : {}) }),
   low: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
   asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(Array.isArray(b.keep) ? { keep: b.keep.filter(Number.isInteger) } : {}),
     ...(["session", "human", "dyve"].includes(b.by) ? { by: b.by } : {}),
@@ -480,7 +481,12 @@ export function step(state, r) {
       const x = ses(r.session);
       if (!x) break;
       // 仕上げてから畳む：畳み待ちにして、そのターンの終わりで決める（前の「終えた」は数えない）
-      if (r.finish) { x.closing = true; x.finished = false; break; }
+      if (r.finish) {
+        x.closing = true;
+        x.finished = false;
+        if (r.handoff) x.flow.push({ who: "note", text: "新しいセッションに引き継ぐよう頼んだ" });
+        break;
+      }
       // 畳み待ちで動いているものをもう一度畳んだ：止まりしだい畳む
       if (r.on && x.closing && x.status === "run") { x.closing = "now"; break; }
       // 畳めるのは止まっているものだけ

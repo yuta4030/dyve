@@ -691,6 +691,7 @@ const L = {
   moveQuit: "送り先を変えるのをやめる",
   stop: "止める",
   fold: "畳む",
+  handoff: "引き継いで起こし直す（セッションが引き継ぎを書いて、同じ名前の新しいセッションを起こし、このパネルは畳む。文脈が大きくなったときや、区切りのいいときに）",
   get foldFinish() { return state.settings?.close === "now" ? "畳む" : "畳む（やり残しがありそうなら、セッションに仕上げてもらってから。もう一度押すとすぐ畳む）"; },
   closing: "畳み待ち：セッションが仕上げている（done で終えたら畳む。閉じない理由を答えたら開いたまま）。もう一度畳むと、すぐ畳む",
   low: "後回しにする（開いたまま、一覧の後ろで薄く出す）",
@@ -1165,6 +1166,8 @@ const ICON = {
   move: svg('<path d="M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4"/>'),
   // 畳む：内側へ寄せる矢印。広げる：外へ開く矢印
   fold: svg('<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>'),
+  // 引き継ぐ：左の小さな枠から、右の新しい枠へ矢印
+  handoff: svg('<rect x="3" y="7" width="7" height="10" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M8 12h9M14.5 9.5L17 12l-2.5 2.5"/>'),
   low: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
   unfold: svg('<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>'),
   // コピー：重なった紙
@@ -1895,7 +1898,7 @@ function renderPeek() {
   const lv = liveList(x), goal = goalBox(x), aside = !!(x.plan?.length || lv || goal);
   const main = $("main"), keep = atBottom(main), side = aside && !layout.sideOff;
   const html = `
-    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${peekNameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${closingOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${x.status !== "idle" ? iconBtn(`data-fold="${x.id}"`, ICON.fold, L.foldFinish) : ""}${infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
+    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${peekNameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${closingOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${x.status !== "idle" && !x.closing ? iconBtn(`data-handoff="${x.id}"`, ICON.handoff, L.handoff) : ""}${x.status !== "idle" ? iconBtn(`data-fold="${x.id}"`, ICON.fold, L.foldFinish) : ""}${infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
     <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${lostOf(x)}${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${goal}${lv}${planOf(x)}</aside>` : ""}</div>`;
   if (!paint(el, html, x.id)) return;
   if (keep) main.scrollTop = main.scrollHeight;
@@ -2841,6 +2844,7 @@ document.addEventListener("click", (e) => {
   if (t("[data-lost-drop]")) { lost.delete(Number(t("[data-lost-drop]").dataset.lostDrop)); return render(); }
   if (t("[data-low]")) { const x = ses(Number(t("[data-low]").dataset.low)); return void (x && post("/api/low", { session: x.id, on: !x.low })); }
   if (t("[data-fold]")) return foldIt(Number(t("[data-fold]").dataset.fold));
+  if (t("[data-handoff]")) return void post("/api/handoff", { session: Number(t("[data-handoff]").dataset.handoff) });
   if (t("[data-unfold]")) return void post("/api/fold", { session: Number(t("[data-unfold]").dataset.unfold), on: false });
   if (t("[data-cancel]")) return void post("/api/cancel", { say: Number(t("[data-cancel]").dataset.cancel) });
   if (t("[data-to]")) {

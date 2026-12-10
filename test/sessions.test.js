@@ -4,7 +4,7 @@ import { Log } from "../src/log.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Sessions, claudeArgs, toolLine, tempName, rosterOf } from "../src/sessions.js";
+import { Sessions, claudeArgs, toolLine, tempName, rosterOf, HANDOFF_NOTE } from "../src/sessions.js";
 
 // 偽の起こし方：起こしたプロセスを覚える。writes は流し込んだ発言。answer(i) で i 番目のプロセスが一ターン答え、exit(i) で落ちる
 function fakeSpawn() {
@@ -994,4 +994,18 @@ test("畳む前の仕上げ：止まっていれば次のターンの頭で、�
   await answer(0);
   assert.equal(log.state.sessions[0].folded, true);
   assert.equal(procs[0].ended, true);
+});
+
+test("引き継ぎの頼み：仕上げと同じ道で、止まっていれば次のターンの頭に、引き継ぎの知らせを添える（一度だけ）", async () => {
+  const { log, sessions, say, procs, answer } = setup();
+  const a = sessions.open("a");
+  say("調べて", a);
+  await answer(0);
+  log.add("fold", { session: a, on: true, finish: true, handoff: true });
+  sessions.finish(a, HANDOFF_NOTE);
+  assert.match(procs[0].writes.at(-1), /このセッションは A「a」[\s\S]*新しいセッションに引き継いで起こし直したい/);
+  assert.doesNotMatch(procs[0].writes.at(-1), /閉じようとしている/);
+  await answer(0);
+  say("続き", a);
+  assert.doesNotMatch(procs[0].writes.at(-1), /引き継いで/);
 });
