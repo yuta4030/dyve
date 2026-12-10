@@ -25,6 +25,9 @@ const MCP_POLL = 500;
 
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 // 人が畳もうとしたときに、セッションに頼む仕上げ
+// 人が新しいセッションに引き継いで起こし直したい（文脈が大きくなった・区切りがいい）：引き継ぎを書いて open で起こし、done で畳む
+export const HANDOFF_NOTE = "［dyve：人が、このパネルを新しいセッションに引き継いで起こし直したい（文脈が大きくなった・区切りがいいなど）。次の順でやる。1. 答えている途中のことは、区切りのいいところまで進めるか、やり残しにする。裏で回している見張りやサブエージェントは、止めてから引き継ぐ（新しいセッションで張り直せるように、何を待っていたかを書く）。2. 引き継ぎの頼み文を書く：この仕事の頼み（何を達成するか）・決めたことと理由・いまどこまで来たか・次にやること（plan の残り）・触っているファイルやブランチ・人に聞いて答えを待っていること・人の好みや言われた注意。新しいセッションはこの会話を読めないので、それだけで続きから進められるように書く。ただし調べた中身を写し直さず、ファイルや URL の場所で指す。3. dyve の open で、その頼み文と今と同じ名前の新しいセッションを一つ起こす。4. dyve の done を呼び、起こした記号を一言で答える（このパネルは畳まれる。話しかけなければ起きない）。いま止めると壊れる作業の途中など、引き継ぐべきでない理由があれば、open も done も呼ばずにその理由を一言で答える（パネルは開いたまま残る）］";
+
 export const FINISH_NOTE = "［dyve：人がこのパネルを閉じようとしている（一覧で畳む）。閉じる前に仕上げる：計画に残っているあなたの項目・書きかけのファイル・裏で回している見張りやサブエージェントがあれば片付け、plan を今に合わせる。外に届くこと（push・投稿・デプロイ・送る）は頼まれていなければやらず、やり残しとして答えに書く。仕上げて閉じてよければ dyve の done を呼び、何を片付けたかを一言で答える（パネルは畳まれ、また話しかければ続きから動く）。閉じるべきでない理由（外のものを待っている・人に決めてもらうことがある・頼まれたことが終わっていない）があれば、done を呼ばずにその理由を一言で答える（パネルは開いたまま残る）］";
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
@@ -146,6 +149,14 @@ export function quotaOf(info) {
   const w = info?.unifiedWindows ?? {};
   const pct = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
   return { five: pct(w.five_hour?.utilization), fiveAt: w.five_hour?.resetsAt ?? null, week: pct(w.seven_day?.utilization), weekAt: w.seven_day?.resetsAt ?? null, status: info?.status ?? "allowed" };
+}
+
+// 人が答えずに下げた質問の知らせ（since より後のもの。なければ空）
+export function dropNote(x, since = 0) {
+  const fresh = (x.drops ?? []).filter((d) => d.seq > since);
+  if (!fresh.length) return "";
+  const titles = [...new Set(fresh.flatMap((d) => d.titles))].map((t) => `「${clip(oneLine(t), 40)}」`).join("");
+  return `［dyve：人が画面で、あなたの質問${titles}を答えずに下げた。押し間違いのこともある。答えがないと進めないなら、次に答えるときに出し直す（ask）。要らなくなったのなら、そのまま進める］`;
 }
 
 // 人が押した「人がやる」項目の知らせ（since より後のもの。なければ空）
@@ -284,6 +295,8 @@ export class Sessions {
     const told = Math.max(p.toldCheck ?? 0, x.turns?.at(-1)?.seq ?? 0);
     const checked = checkNote(x, told);
     if (checked) p.toldCheck = x.checks.at(-1).seq;
+    const dropped = dropNote(x, Math.max(p.toldDrop ?? 0, x.turns?.at(-1)?.seq ?? 0));
+    if (dropped) p.toldDrop = x.drops.at(-1).seq;
     // 掲示も、まだ伝えていないものを添える（新しいセッションには、いまの掲示を全部）
     const posted = noticeNote(this.log.state, session, Math.max(p.toldNotice ?? 0, x.turns?.at(-1)?.seq ?? 0));
     if (posted) p.toldNotice = this.log.state.notices.at(-1).seq;
@@ -313,8 +326,10 @@ export class Sessions {
       : wasCut.by === "human" ? `\n［dyve：人がこのセッションを起動し直した（MCP と Claude Code の設定を読み直した）。${cutWhat ? `${cutWhat}は止まった。` : ""}会話はそのまま。裏で待っていたもの（CI の待ち・見張りなど）があればやり直す。ほかに要ることがなければ、何もせず短く答えて終える］`
       : `\n［dyve：dyve（この道具）を起動し直した。${cutWhat || "このセッションのプロセス"}は止まった。会話はそのまま。止まったところの続きが要るなら進め、裏で待っていたもの（CI の待ち・見張りなど）はやり直す。要らなければ何もせず、短く答えて終える］`;
     // 人が畳もうとしている：仕上げを頼む（このターンで一度だけ）
-    const finish = this.finishing?.delete(session) ? `\n${FINISH_NOTE}` : "";
-    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${sameRoom(this.log.state, session, this.room)}${cut}${asked}${checked ? `\n${checked}` : ""}${temp}${posted}${renewed}${ruled}${finish}`;
+    const finishNote = this.finishing?.get(session);
+    this.finishing?.delete(session);
+    const finish = finishNote ? `\n${finishNote}` : "";
+    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${sameRoom(this.log.state, session, this.room)}${cut}${asked}${checked ? `\n${checked}` : ""}${dropped ? `\n${dropped}` : ""}${temp}${posted}${renewed}${ruled}${finish}`;
     // 貼った画像は、文のあとに画像として添える
     const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
     this.put(p, images.length
@@ -644,12 +659,13 @@ export class Sessions {
   }
 
   // 人が畳もうとした：仕上げのターンを頼む。答えている途中ならそのまま差し込み、止まっていれば次のターンで（空きがなければ待たせる）
-  finish(session) {
+  // note：頼む中身（引き継いで起こし直すときは HANDOFF_NOTE）
+  finish(session, note = FINISH_NOTE) {
     const x = this.log.state.sessions.find((y) => y.id === session);
     if (!x) return false;
     const p = this.procs.get(session);
-    if (p?.busy && !p.stopping) { this.put(p, FINISH_NOTE); return true; }
-    (this.finishing ??= new Set()).add(session);
+    if (p?.busy && !p.stopping) { this.put(p, note); return true; }
+    (this.finishing ??= new Map()).set(session, note);
     if (this.pending.has(session) || p?.stopping) return true;
     if (this.busy() < this.slots) this.deliver(session, []);
     else this.pending.set(session, []);
@@ -827,6 +843,17 @@ export class Sessions {
     const note = checkNote(x, p.toldCheck ?? 0);
     if (!note) return;
     p.toldCheck = x.checks.at(-1).seq;
+    this.put(p, note);
+  }
+
+  // 人が質問を答えずに下げた。答えている途中なら、すぐに知らせる（同じ質問を待ち続けないように）。止まっていれば次の発言に添える
+  dropped(session) {
+    const x = this.log.state.sessions.find((y) => y.id === session);
+    const p = this.procs.get(session);
+    if (!x?.drops?.length || !p?.busy) return;
+    const note = dropNote(x, p.toldDrop ?? 0);
+    if (!note) return;
+    p.toldDrop = x.drops.at(-1).seq;
     this.put(p, note);
   }
 

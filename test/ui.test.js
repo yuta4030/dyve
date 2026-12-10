@@ -23,10 +23,10 @@ test("画面の言葉は L にまとめる", () => {
 
 test("ダイアログを出さない・フォーカスを奪わない・音を鳴らさない", () => {
   assert.doesNotMatch(script, /\b(alert|confirm|prompt)\s*\(/);
-  // フォーカスを動かすのは keyFocus の中だけで、それを呼ぶのは画面のモードで人が i か / を押したとき、r・R で名前・頼みを直すとき、ジャンプで欄を選んだとき、移る手（⌘K・/）を開いて探す欄へ移り Esc で元の欄へ戻るときだけ
+  // フォーカスを動かすのは keyFocus の中だけで、それを呼ぶのは画面のモードで人が i か / を押したとき、r・R で名前・頼みを直すとき、質問の h/l・Enter で書き添える欄まで来たとき、ジャンプで欄を選んだとき、移る手（⌘K・/）を開いて探す欄へ移り Esc で元の欄へ戻るときだけ
   assert.deepEqual(script.match(/\.focus\s*\(/g), [".focus("]);
   assert.match(script, /^function keyFocus\(el\) \{\n  el\.focus\(\);\n\}$/m);
-  assert.equal(script.match(/keyFocus\(/g).length, 6);
+  assert.equal(script.match(/keyFocus\(/g).length, 7);
   assert.doesNotMatch(script, /autofocus/);
   assert.doesNotMatch(html, /autofocus/);
   assert.doesNotMatch(script, /new Audio|AudioContext|\.play\s*\(|speechSynthesis/);
@@ -355,7 +355,8 @@ test("移る手：⌘K（Ctrl+K）でどこからでも、vim の画面では / 
   assert.match(script, /const before = all\.find\(\(x\) => x\.id === lastPeek && x\.id !== peek\);/);
   // 発言に当たった行は、選ぶとその発言までスクロールする（発言には番号を付けておく）
   assert.match(script, /<div class="ai md" data-f="\$\{i\}">/);
-  assert.match(script, /\$\(`#peek \.turns \[data-f="\$\{r\.f\}"\]`\)/);
+  assert.match(script, /\$\(`#peek \.turns \[data-f="\$\{f\}"\]`\)/);
+  assert.match(script, /toTurn\(r\.f\);/);
 });
 
 test("質問：いくつも選べる問いは選ぶ・外すを切り替え、答えは「A、C」。書き添えた文は括弧で（文だけでも答え）", () => {
@@ -365,7 +366,63 @@ test("質問：いくつも選べる問いは選ぶ・外すを切り替え、�
   assert.equal(ansOf({ picked: {}, notes: { 0: "どちらでもない" } }, 0), "どちらでもない");
   assert.equal(ansOf({ picked: {}, notes: {} }, 0), "");
   assert.match(script, /if \(q\?\.multi\) \{/);
-  assert.match(script, /<textarea class="qn" rows="1" data-qnote=/);
+  assert.match(script, /<textarea class="qn\$\{[^}]*\}" rows="1" data-qnote=/);
+});
+
+test("質問のキー：h/l は選択肢と書き添える欄を回り、H/L は質問と最後の送る面を回る。Space で選ぶ・外す、Enter で次へ・送る面で送る。書き添える欄の Enter も次へ", () => {
+  assert.match(script, /a\.cur = \(cur \+ \(k === "l" \? 1 : opts\.length\)\) % \(opts\.length \+ 1\);/);
+  assert.match(script, /a\.at = \(a\.at \+ \(k === "L" \? 1 : qs\.length\)\) % \(qs\.length \+ 1\);/);
+  assert.match(script, /if \(k === " " && q\.multi && cur < opts\.length\)/);
+  assert.match(script, /if \(a\.at >= qs\.length\) \{\n    if \(k === "Enter" && gotOf\(x, a\)\) \{ sendAnswers\(x\); return true; \}/);
+  assert.match(script, /if \(x\?\.asks\) nextAsk\(x\);/);
+  // リンクの面：最近の答えに決まりを画面と同じ当て方で当て直し、決まりごとの当たりを出す
+  assert.match(script, /<div class="hits" aria-label="\$\{esc\(L\.linkHits\)\}">\$\{linkHits\(\)\}<\/div>/);
+  assert.match(script, /linkify\(esc\(t\), rules\)\.matchAll\(/);
+  // 決まりのアイコンは本文の言葉の頭に付け（言葉は元のまま）、名前の型は札と右の欄だけ
+  assert.match(script, /`<a href="\$\{toUrl\(m\)\}" target="_blank" rel="noopener">\$\{pre\}\$\{m\[0\]\}<\/a>`/);
+  const linkLabel = new Function(`${script.match(/^const linkLabel = .*$/m)[0]}\nreturn linkLabel;`)();
+  assert.equal(linkLabel({ label: "PR $1" }, ["#12", "12"]), "PR 12");
+  assert.equal(linkLabel({ label: "" }, ["#12", "12"]), "#12");
+  // リンク集は右の欄のいちばん下。右の欄を隠しているときだけ帯に札を出す
+  assert.match(script, /\$\{goal\}\$\{lv\}\$\{planOf\(x\)\}\$\{infoSide\(x, info\)\}<\/aside>/);
+  assert.match(script, /\$\{side \? "" : infoOf\(x\)\}/);
+  // 下げるは送る面にだけ置く（上の一行の送るの隣に置かない）
+  assert.equal(script.match(/data-drop=/g).length, 1);
+  assert.match(script, /chipBtn\(`data-drop="\$\{x\.id\}"`/);
+});
+
+test("質問が人の手でなく下げられた・出し直された：選びかけは同じ題の問いへ移し、移せないものは残して送れる", () => {
+  const ses = (id) => world.sessions.find((x) => x.id === id);
+  const world = { sessions: [] };
+  const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
+  const pick = (name) => script.match(new RegExp(`^(?:const ${name} = [\\s\\S]*?^\\};|function ${name}\\([\\s\\S]*?^\\})$`, "m"))[0];
+  const make = new Function("ses", "oneLine", `const answers = new Map();\n${pick("answerOf")}\nconst lost = new Map();\n${pick("keepPicks")}\n${pick("ansOf")}\nreturn { answers, answerOf, lost, keepPicks };`);
+  const ui = make(ses, oneLine);
+  const q = (title, ...labels) => ({ title, options: labels.map((label) => ({ label })) });
+  const x = { id: 1, asks: { seq: 10, questions: [q("時期", "今週", "来週"), q("場所", "東京", "大阪")] } };
+  world.sessions.push(x);
+  const a = ui.answerOf(x);
+  a.picked[0] = ["来週"];
+  a.picked[1] = ["大阪"];
+  a.notes[1] = "午後";
+  // 出し直し：時期は同じ選択肢で残り、場所は選択肢が変わった
+  x.asks = { seq: 11, questions: [q("時期", "今週", "来週"), q("場所", "名古屋")] };
+  ui.keepPicks();
+  assert.deepEqual(ui.answerOf(x).picked, { 0: ["来週"] });
+  assert.deepEqual(ui.lost.get(1), [{ title: "場所", answer: "大阪（午後）" }]);
+  // セッションが下げた：選びかけは残る
+  x.asks = null;
+  ui.keepPicks();
+  assert.deepEqual(ui.lost.get(1).map((l) => l.title), ["場所", "時期"]);
+  // 人が送った・下げたもの（done）は残さない
+  ui.lost.clear();
+  x.asks = { seq: 12, questions: [q("色", "青")] };
+  const b = ui.answerOf(x);
+  b.picked[0] = ["青"];
+  b.done = true;
+  x.asks = null;
+  ui.keepPicks();
+  assert.equal(ui.lost.size, 0);
 });
 
 test("リンクの札：まとめた札は、決まりの名前があれば「名前 数」、なければいちばん新しい言葉と残りの数", () => {

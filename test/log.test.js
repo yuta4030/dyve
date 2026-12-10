@@ -261,6 +261,9 @@ test("リンクの決まり：読めない正規表現・空に当たるもの�
   // 名前は任意。空なら置かない
   log.add("links", { rules: [{ pattern: "PR-\\d+", url: "https://a/$0", name: " PR " }, { pattern: "c\\w+", url: "https://a/$0", name: "" }] });
   assert.deepEqual(log.state.links.map((r) => r.name), ["PR", undefined]);
+  // アイコン（名前だけ。読めないものは外す）と、札に出す名前の型
+  log.add("links", { rules: [{ pattern: "R-(\\w+)", url: "https://a/$0", icon: "rule", label: "  決断  $1 " }, { pattern: "x\\d", url: "https://a/$0", icon: "<svg>", label: "" }] });
+  assert.deepEqual(log.state.links.map((r) => [r.icon, r.label]), [["rule", "決断 $1"], [undefined, undefined]]);
   assert.throws(() => log.add("links", { rules: [{ pattern: "(", url: "https://a" }] }));
   assert.throws(() => log.add("links", { rules: [{ pattern: "a*", url: "https://a" }] }));
   assert.throws(() => log.add("links", { rules: [{ pattern: "a", url: "javascript:alert(1)" }] }));

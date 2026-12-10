@@ -10,6 +10,7 @@
 //                                          ref・from・quote は発言の「それ」が指すもの（前の発言の id、セッションとそのときの最後の答え）
 //   fold  { session, on, finish }          人がカードを畳んだ（on）・広げた。finish は、畳む前にセッションに仕上げてもらう（畳み待ち。
 //                                          そのターンを done で終えたら畳み、done なしで終えたら開いたまま。畳み待ちでもう一度畳めば、止まりしだい畳む）
+//                                          handoff は、畳む前に引き継ぎを書いて open で新しいセッションを起こしてもらう（引き継いで起こし直す）
 //   low   { session, on }                  人がカードを後回しにした（on）・戻した。開いたまま一覧の後ろで薄く出る。動きだしても戻さない
 //   cancel { say }                         人が発言を取り消した
 //   rewind { session, say, files }         人がセッションを、その発言の手前まで巻き戻した（say はターンの最初の発言。files ならファイルも戻した）
@@ -97,7 +98,10 @@ export function linkRules(rules) {
     if (!/^https?:\/\/[^\s"<>]+$/.test(url)) throw new Error(`URL は http か https で、空白や " < > を含まない：${url}`);
     // name：札をまとめたときに出す種類の名前（「PR」「commit」など。任意）
     const name = String(r?.name ?? "").trim().slice(0, 20);
-    return { pattern, url, ...(name ? { name } : {}) };
+    // icon：画面に入っているアイコンの名前（本文の言葉の頭と、札に出す）。label：札と右の欄に出す名前の型（$0・$1 で当たった言葉。本文は元の言葉のまま）
+    const icon = /^[a-z]{1,16}$/.test(String(r?.icon ?? "")) ? r.icon : "";
+    const label = String(r?.label ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return { pattern, url, ...(name ? { name } : {}), ...(icon ? { icon } : {}), ...(label ? { label } : {}) };
   });
 }
 
@@ -224,7 +228,7 @@ export const KINDS = {
   rewind: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), ...(b.files ? { files: true } : {}) }),
   prompt: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), uuid: String(need(b.uuid, "ID")) }),
   cancel: (b) => ({ say: need(b.say, "発言") }),
-  fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on, ...(b.on && b.finish ? { finish: true } : {}) }),
+  fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on, ...(b.on && b.finish ? { finish: true } : {}), ...(b.on && b.finish && b.handoff ? { handoff: true } : {}) }),
   low: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
   asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(Array.isArray(b.keep) ? { keep: b.keep.filter(Number.isInteger) } : {}),
     ...(["session", "human", "dyve"].includes(b.by) ? { by: b.by } : {}),
@@ -432,8 +436,10 @@ export function step(state, r) {
       const x = ses(r.session);
       if (!x) break;
       // 質問がだれの手で消えたか、流れに残す（人が答えていないのに消えたとき、あとでわかるように）
-      if (x.asks && !r.questions.length) x.flow.push({ who: "note", text: r.by === "session" ? "セッションが質問を下げた" : r.by === "dyve" ? "質問を元に戻した" : "質問を下げた" });
+      if (x.asks && !r.questions.length && !r.answers?.length) x.flow.push({ who: "note", text: r.by === "session" ? "セッションが質問を下げた" : r.by === "dyve" ? "質問を元に戻した" : "質問を下げた" });
       if (r.by === "dyve" && r.questions.length) x.flow.push({ who: "note", text: "質問を元に戻した" });
+      // 人が答えずに下げた質問は、セッションに伝えるまで残す（次の発言の頭か、動いていればすぐに）。答えて空になったときは除く
+      if (r.by === "human" && x.asks && !r.questions.length && !r.answers?.length) (x.drops ??= []).push({ seq: r.seq, titles: x.asks.questions.map((q) => String(q.title ?? "")) });
       x.asks = r.questions.length ? { questions: r.questions, at: r.at, seq: r.seq } : null;
       // 計画の ask の番号は、新しい並びに合わせる（残した問いは付け直し、ほかは外す）
       if (x.plan) {
@@ -478,7 +484,12 @@ export function step(state, r) {
       const x = ses(r.session);
       if (!x) break;
       // 仕上げてから畳む：畳み待ちにして、そのターンの終わりで決める（前の「終えた」は数えない）
-      if (r.finish) { x.closing = true; x.finished = false; break; }
+      if (r.finish) {
+        x.closing = true;
+        x.finished = false;
+        if (r.handoff) x.flow.push({ who: "note", text: "新しいセッションに引き継ぐよう頼んだ" });
+        break;
+      }
       // 畳み待ちで動いているものをもう一度畳んだ：止まりしだい畳む
       if (r.on && x.closing && x.status === "run") { x.closing = "now"; break; }
       // 畳めるのは止まっているものだけ

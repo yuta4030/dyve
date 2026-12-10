@@ -311,6 +311,21 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .info a:hover { border-color: var(--sub); }
 .info a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .info svg { flex: none; }
+/* 右の欄のいちばん下：この仕事で出てきたもの。種類ごとに見出しと縦の並び */
+.side { max-height: calc(100vh - 68px); overflow-y: auto; }
+.infolist { margin-top: 10px; display: flex; flex-direction: column; gap: 10px; font-size: 12.5px; }
+.infolist .ih { display: flex; align-items: center; gap: 5px; color: var(--sub); font-size: 11.5px; margin-bottom: 3px; }
+.infolist .ih b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.infolist ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 1px; }
+.infolist li { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.infolist li a { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--ink); text-decoration: none; padding: 1px 4px; border-radius: 5px; }
+.infolist li a:hover { background: var(--soft); }
+.infolist li a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.infolist li a svg { flex: none; width: 13px; height: 13px; color: var(--sub); }
+.infolist li a.no { color: var(--fail); }
+.infolist .ij { opacity: 0; color: var(--sub); }
+.infolist li:hover .ij, .infolist .ij:focus-visible { opacity: 1; }
+.infolist .ij svg { width: 12px; height: 12px; }
 /* MCP：見出しにプラグ一つ。みなつながっていれば目立たせず、つながっていないものがあれば色と数で出す。中身はマウスを載せた吹き出し */
 #mcp { position: relative; display: inline-flex; align-items: center; gap: 2px; color: var(--sub); cursor: pointer; }
 #mcp.failed { color: var(--fail); }
@@ -400,6 +415,20 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .asks .qn { display: block; width: 100%; margin-top: 6px; padding: 4px 8px; font: inherit; font-size: 12.5px; color: var(--ink); background: var(--panel); border: 1px dashed var(--line); border-radius: 8px; resize: vertical; field-sizing: content; max-height: 8em; }
 .asks .qn:focus { outline: none; border: 1px solid var(--run); }
 .asks .opt span { font-size: 11.5px; color: var(--sub); }
+.asks .qn.cur { outline: 2px solid var(--run); outline-offset: 1px; }
+.asks .send.on { outline: 2px solid var(--run); outline-offset: 1px; }
+.asks .sum { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.asks .sum li { display: flex; align-items: baseline; gap: 8px; }
+.asks .sum .tab { min-width: 6em; padding-left: 0; }
+.asks .sum .ans { font-size: 12.5px; color: var(--sub); }
+.asks .sum li.got .ans { color: var(--ink); font-weight: 600; }
+.asks .acts { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.asks .acts .grow, .asks.lost .grow { flex: 1; }
+.asks .pill.go { border-color: var(--run); color: var(--run); }
+.asks .pill.go.all { background: var(--run); color: #fff; }
+.asks .pill.drop { color: var(--sub); }
+.asks.lost { position: static; margin-bottom: 8px; border-style: dashed; border-color: var(--line); }
+.asks.lost .tab { color: var(--sub); }
 .icon { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 6px; vertical-align: middle; }
 .icon:hover { background: var(--soft); text-decoration: none; }
 .turns { display: flex; flex-direction: column; gap: 8px; max-width: 860px; }
@@ -512,11 +541,26 @@ main.dim > * { filter: blur(1.5px); opacity: .35; pointer-events: none; }
 #prefs .lr .to { color: var(--sub); display: inline-flex; }
 #prefs .lr button { color: var(--sub); }
 #prefs .lr .mv { opacity: 0; }
+#prefs .lr .ic { color: var(--sub); }
+#prefs .lr .ic.set { color: var(--ink); }
+#prefs .lr.icons { padding-left: 24px; flex-wrap: wrap; gap: 2px; }
+#prefs .lr.icons button[aria-pressed="true"] { color: var(--run); background: color-mix(in srgb, var(--run) 10%, transparent); border-radius: 6px; }
+#prefs .lr.icons input { flex: 1 1 160px; margin-left: 8px; font-family: inherit; }
+a .li { display: inline-flex; vertical-align: -2px; margin-right: 2px; }
+a .li svg { width: 12px; height: 12px; }
 #prefs .lr:hover .mv, #prefs .lr .mv:focus-visible { opacity: 1; }
 #prefs .try { margin-top: 14px; border: 1px dashed var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
 #prefs .try label { display: flex; align-items: center; gap: 8px; color: var(--sub); }
 #prefs .try input { flex: 1; min-width: 0; font: inherit; color: inherit; background: none; border: 0; outline: none; }
 #prefs .try .out { min-height: 1.5em; overflow-wrap: anywhere; }
+#prefs .hits { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+#prefs .hits .hr { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#prefs .hits .hr.none { color: var(--sub); }
+#prefs .hits .hn { font-family: ui-monospace, monospace; max-width: 16em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#prefs .hits .hc { min-width: 2.5em; font-variant-numeric: tabular-nums; font-weight: 600; }
+#prefs .hits .hw { display: flex; flex-wrap: wrap; gap: 3px; }
+#prefs .hits .hw b { margin-left: 4px; font-weight: 600; color: var(--sub); }
+#prefs .hits .more { color: var(--sub); }
 #prefs .srv { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-bottom: 10px; font-size: 12px; }
 #prefs .srv .r { display: flex; align-items: center; gap: 8px; }
 #prefs .srv .r b { font-size: 13px; }
@@ -669,6 +713,7 @@ const L = {
   moveQuit: "送り先を変えるのをやめる",
   stop: "止める",
   fold: "畳む",
+  handoff: "引き継いで起こし直す（セッションが引き継ぎを書いて、同じ名前の新しいセッションを起こし、このパネルは畳む。文脈が大きくなったときや、区切りのいいときに）",
   get foldFinish() { return state.settings?.close === "now" ? "畳む" : "畳む（やり残しがありそうなら、セッションに仕上げてもらってから。もう一度押すとすぐ畳む）"; },
   closing: "畳み待ち：セッションが仕上げている（done で終えたら畳む。閉じない理由を答えたら開いたまま）。もう一度畳むと、すぐ畳む",
   low: "後回しにする（開いたまま、一覧の後ろで薄く出す）",
@@ -711,7 +756,13 @@ const L = {
   prefIcons: { send: "声", fair: "清書", keys: "キー", opener: "ファイルを開く", pair: "質問のカード", close: "畳む", show: "覗いた画面に出すもの" },
   pairPics: { side: "横", stack: "縦" },
   pauseLabel: "間",
+  linkIcon: "アイコンと、札に出す名前",
+  linkIconName: { link: "鎖", pr: "プルリク", commit: "コミット", branch: "ブランチ", issue: "課題", ticket: "チケット", bug: "不具合", doc: "文書", chat: "会話", rule: "決まり", tag: "タグ", user: "人" },
+  linkLabel: "札の名前（$0 $1）",
+  linkLabelTitle: "右の欄と帯の札に出す名前の型。$0 は当たった言葉、$1 からは ( ) で囲んだところ。空なら当たった言葉のまま。本文は元の言葉のまま",
   linkTry: "試す：文を書くと、リンクになるところが下に出る",
+  linkHits: "最近の答え・計画・質問での当たり（決まりは上から当て、先に当たった決まりが取る）",
+  linkHitsOf: (rule, n, kinds) => `${rule}：最近の答え・計画・質問で ${n} 回（${kinds} 種類の言葉）。上の決まりや URL・ファイルの場所が先に取ったものは数えない`,
   linkDrag: "引いて並べ替える（上の決まりから当てる）",
   mcpNone: "まだ MCP のつながりを読んでいない（セッションが起きると出る）",
   mcpLogin: (name) => `${name} にログインする（ログインのページが開く）`,
@@ -767,12 +818,19 @@ const L = {
   },
   original: (t) => `元の文：${t}`,
   infoNav: "見たもの・書いたもの",
+  infoJump: "出てきた答えへ",
   infoKinds: { page: "見たページ", file: "書いたファイル", k2: "決断ルール", link: (host) => `リンク（${host}）` },
   infoMerge: "種類ごとにまとめる",
   infoSpread: "一つずつ並べる",
   askSend: "送る",
-  askSendTitle: "選んだ答えを、まとめてこのセッションに送る",
-  askDrop: "質問を下げる",
+  askSendTitle: "選んだ答えを、まとめてこのセッションに送る（答えていない問いは画面に残る）",
+  askEnd: "送る面（答えを見直して送る・下げる）",
+  askDrop: "答えずに質問を下げる（セッションにも伝わる）",
+  askDropShort: "下げる",
+  askLost: "下げられた質問の選びかけ",
+  askLostSend: "選びかけていた答えを、このセッションに送る",
+  askLostDrop: "捨てる",
+  askLostSay: "下げられた質問への答え（選びかけていたもの）",
   askMini: "小さくする",
   askNote: "書き添える（選んだものの但し書き。書くだけでも答えになる）",
   askMulti: "いくつでも",
@@ -886,11 +944,12 @@ let LINK_RULES = [];
 // まず http・https の URL、次に利用者の決まり。url の $0 は当たった言葉全体、$1… は括弧の中
 function linkify(html, rules) {
   const SKIP = /(<a\b[^>]*>[\s\S]*?<\/a>|<code>[\s\S]*?<\/code>|<[^>]+>)/;
-  const apply = (h, re, toUrl) => h.split(SKIP).map((part, i) => (i % 2 ? part : part.replace(re, (...m) => `<a href="${toUrl(m)}" target="_blank" rel="noopener">${m[0]}</a>`))).join("");
+  // pre：言葉の頭に付けるもの（決まりのアイコン）。本文の言葉は元のまま
+  const apply = (h, re, toUrl, pre = "") => h.split(SKIP).map((part, i) => (i % 2 ? part : part.replace(re, (...m) => `<a href="${toUrl(m)}" target="_blank" rel="noopener">${pre}${m[0]}</a>`))).join("");
   let out = apply(html, /https?:\/\/[^\s<>"]+[^\s<>".,、。)）]/g, (m) => m[0]);
   // 手元のファイルの場所（src/a.js:42 や ~/memo.md など）は、押すと手元のアプリで開く
   out = out.split(SKIP).map((part, i) => (i % 2 ? part : part.replace(FILE, (m) => fileLink(m, m)))).join("");
-  for (const r of rules) out = apply(out, r.re, (m) => r.url.replace(/\$(\d)/g, (_, n) => m[Number(n)] ?? ""));
+  for (const r of rules) out = apply(out, r.re, (m) => r.url.replace(/\$(\d)/g, (_, n) => m[Number(n)] ?? ""), r.icon && LINK_ICONS[r.icon] ? `<span class="li">${LINK_ICONS[r.icon]}</span>` : "");
   return out;
 }
 
@@ -1135,6 +1194,8 @@ const ICON = {
   move: svg('<path d="M7 7h13M16 3l4 4-4 4M17 17H4M8 13l-4 4 4 4"/>'),
   // 畳む：内側へ寄せる矢印。広げる：外へ開く矢印
   fold: svg('<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>'),
+  // 引き継ぐ：左の小さな枠から、右の新しい枠へ矢印
+  handoff: svg('<rect x="3" y="7" width="7" height="10" rx="1.5"/><rect x="14" y="4" width="7" height="16" rx="1.5"/><path d="M8 12h9M14.5 9.5L17 12l-2.5 2.5"/>'),
   low: svg('<path d="M12 5v14M6 13l6 6 6-6"/>'),
   unfold: svg('<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>'),
   // コピー：重なった紙
@@ -1166,6 +1227,8 @@ const ICON = {
   keyboard: svg('<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>'),
   file: svg('<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/>'),
   cards: svg('<rect x="3" y="4" width="8" height="7" rx="1.5"/><rect x="13" y="4" width="8" height="7" rx="1.5"/><rect x="3" y="13" width="8" height="7" rx="1.5"/><rect x="13" y="13" width="8" height="7" rx="1.5"/>'),
+  // 出てきたところへ：下向きの矢印と線
+  jump: svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
   link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
   clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   grip: svg('<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>'),
@@ -1391,13 +1454,15 @@ const restartBtn = (x) => (busy(x) ? ""
     ? chipBtn(`data-restart="${x.id}" data-force="1"`, ICON.restart, L.restartAlso(restarting.agents.length), L.restartAlsoTitle(restarting.agents), "small warn") + iconBtn("data-restart-quit", ICON.close, L.restartQuit, "act")
     : iconBtn(`data-restart="${x.id}"`, ICON.restart, L.restart, "act"));
 // コンテキストの埋まり具合（窓がわかってから）。輪の埋まった分が使った割合。要約しているあいだは回る
+// 道具を使うたびに文脈を丸ごと読み直すので、重さは割合ではなく大きさで決まる。窓が大きくても CTX_HOT を超えたら色を変える
+const CTX_HOT = 200000;
 const ctxOf = (x) => {
   if (x.compacting) return `<span class="cx busy" role="img" title="${esc(L.compacting)}" aria-label="${esc(L.compacting)}">${svg('<path d="M21 12a9 9 0 1 1-9-9"/>')}</span>`;
   const c = x.ctx;
   if (!c?.window || c.used == null) return "";
   const r = Math.min(1, c.used / c.window), p = Math.round(r * 100), C = 2 * Math.PI * 8;
   const title = L.ctx(p, (c.used / 10000).toFixed(1), Math.round(c.window / 10000));
-  return `<span class="cx${p >= 80 ? " hot" : ""}" role="img" title="${esc(title)}" aria-label="${esc(title)}">${svg(`<circle cx="12" cy="12" r="8" opacity=".3"/><circle cx="12" cy="12" r="8" stroke-dasharray="${(C * r).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 12 12)"/>`)}</span>`;
+  return `<span class="cx${p >= 80 || c.used >= CTX_HOT ? " hot" : ""}" role="img" title="${esc(title)}" aria-label="${esc(title)}">${svg(`<circle cx="12" cy="12" r="8" opacity=".3"/><circle cx="12" cy="12" r="8" stroke-dasharray="${(C * r).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 12 12)"/>`)}</span>`;
 };
 let moving = null; // 送り先を選び直している発言（画面の中だけ）
 
@@ -1579,7 +1644,7 @@ function renderCards() {
       <div class="head">${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${goneOf(x)}${closingOf(x)}${roomTag(x)}${lowBtn(x)}${btn(x)}</div>
       ${cmdsOf(x)}
       ${bodyOf(x, bigCard() || (asking(x) && wide > 1))}
-      ${asking(x) ? asksOf(x, answering === x.id) : ""}
+      ${asking(x) ? asksOf(x, answering === x.id) : lostOf(x)}
       <div class="split" data-split="card" title="${esc(L.split)}"></div>
     </div>`).join("") +
       // 畳んだものは、一覧の下に小さな札で並べる
@@ -1598,18 +1663,46 @@ function renderCards() {
   }
 }
 
-// 質問への答え（送るまでは画面の中だけ）：セッション -> { seq（どの質問の束か）, at（いま見ている質問）, picked（質問 -> 選んだ名前の並び）, notes（質問 -> 書き添えた文）, small（小さくしているか） }
+// 質問への答え（送るまでは画面の中だけ）：セッション -> { seq（どの質問の束か）, qs（その質問）, at（いま見ている質問。質問の数と同じなら最後の送る面）,
+// picked（質問 -> 選んだ名前の並び）, notes（質問 -> 書き添えた文）, small（小さくしているか）, cur（キーで選んでいる選択肢。選択肢の数と同じなら書き添える欄）, done（人が送った・下げた） }
 const answers = new Map();
 const answerOf = (x) => {
   let a = answers.get(x.id);
-  // 新しい質問が来たら、選んだものも小さくしていたのも忘れる
-  if (!a || a.seq !== x.asks?.seq) answers.set(x.id, (a = { seq: x.asks?.seq, at: 0, picked: {}, notes: {}, small: false, cur: null }));
+  // 新しい質問が来たら、選んだものも小さくしていたのも忘れる（選びかけていたものは keepPicks が先に拾う）
+  if (!a || a.seq !== x.asks?.seq) answers.set(x.id, (a = { seq: x.asks?.seq, qs: x.asks?.questions ?? [], at: 0, picked: {}, notes: {}, small: false, cur: null }));
   return a;
 };
-// キーで選んでいる選択肢：動かしていなければ、選んだもの・勧めるもの・先頭の順
+// 下げられた質問に人が選びかけていたもの：セッション -> [{ title, answer }]（画面の中だけ。送るか × で消える）
+const lost = new Map();
+// 質問が、人の手でなく下げられた・出し直された：選びかけていたものを捨てない。同じ題の問いが出し直されたらそこへ移し、移せないものは残して見せる
+function keepPicks() {
+  for (const [id, was] of answers) {
+    const x = ses(id);
+    if (x?.asks?.seq === was.seq) continue;
+    answers.delete(id);
+    if (was.done || !x) continue;
+    const a = x.asks ? answerOf(x) : null, left = [];
+    was.qs.forEach((q, i) => {
+      const ans = ansOf(was, i);
+      if (!ans) return;
+      const j = a ? a.qs.findIndex((n) => n.title === q.title) : -1;
+      if (j >= 0) {
+        const labels = new Set(a.qs[j].options.map((o) => o.label)), picks = was.picked[i] ?? [];
+        if (picks.every((l) => labels.has(l))) {
+          if (picks.length) a.picked[j] = picks;
+          if (was.notes[i]) a.notes[j] = was.notes[i];
+          return;
+        }
+      }
+      left.push({ title: q.title, answer: ans });
+    });
+    if (left.length) lost.set(id, [...(lost.get(id) ?? []).filter((l) => !left.some((n) => n.title === l.title)), ...left]);
+  }
+}
+// キーで選んでいる選択肢：動かしていなければ、選んだもの・勧めるもの・先頭の順（選択肢の数と同じなら書き添える欄）
 const curOf = (a, q) => {
   const opts = q?.options ?? [];
-  if (a.cur != null && a.cur < opts.length) return a.cur;
+  if (a.cur != null && a.cur <= opts.length) return a.cur;
   const picked = opts.findIndex((o) => (a.picked[a.at] ?? []).includes(o.label)), best = opts.findIndex((o) => o.recommended);
   return picked >= 0 ? picked : best >= 0 ? best : 0;
 };
@@ -1619,20 +1712,33 @@ function ansOf(a, i) {
   return picks && note ? `${picks}\uff08${note}\uff09` : picks || note;
 }
 const gotOf = (x, a) => x.asks.questions.filter((_, i) => ansOf(a, i)).length;
-// 選択肢を選ぶ：一つを選ぶ問いは、選んでまだ答えていない次の質問へ進む。いくつも選べる問いは、選ぶ・外すを切り替えてそこに留まる
+// 次へ：まだ答えていない後ろの質問へ。なければ最後の送る面へ
+function nextAsk(x) {
+  const a = answerOf(x), qs = x.asks.questions;
+  a.at = [...qs.keys()].find((i) => i > a.at && !ansOf(a, i)) ?? qs.length;
+  a.cur = null;
+  render();
+}
+// 選択肢を選ぶ：一つを選ぶ問いは、選んで次へ進む。いくつも選べる問いは、選ぶ・外すを切り替えてそこに留まる
 function pickOpt(x, label) {
   const a = answerOf(x), qs = x.asks.questions, q = qs[a.at];
   const was = a.picked[a.at] ?? [];
   if (q?.multi) {
     a.picked[a.at] = was.includes(label) ? was.filter((l) => l !== label) : q.options.map((o) => o.label).filter((l) => l === label || was.includes(l));
-    return renderPeek();
+    return render();
   }
   a.picked[a.at] = [label];
-  const next = [...qs.keys()].find((i) => i > a.at && !ansOf(a, i));
-  if (next != null) { a.at = next; a.cur = null; }
-  renderPeek();
+  nextAsk(x);
 }
-const sendAnswers = (x) => { const a = answerOf(x); return post("/api/answer", { session: x.id, answers: x.asks.questions.map((_, q) => ({ q, a: ansOf(a, q) })).filter((r) => r.a) }); };
+const sendAnswers = (x) => { const a = answerOf(x); a.done = true; return post("/api/answer", { session: x.id, answers: x.asks.questions.map((_, q) => ({ q, a: ansOf(a, q) })).filter((r) => r.a) }); };
+const dropAsks = (x) => { answerOf(x).done = true; return post("/api/answer", { session: x.id, answers: [] }); };
+// 下げられた質問に選びかけていたものを、文の答えとしてそのセッションへ送る
+const sendLost = (x) => {
+  const l = lost.get(x.id) ?? [];
+  lost.delete(x.id);
+  render();
+  return l.length ? post("/api/say", { text: `${L.askLostSay}\n${l.map((r, i) => `${i + 1}. ${r.title}：${r.answer}`).join("\n")}`, to: x.id }) : false;
+};
 
 // 見出しの帯の右の情報：見たページ・書いたファイル（道具から）と、返事に出てきたリンクの決まりの言葉（課題の番号など）
 // その MCP の道具を、そのセッションで使った回数（道具の一行が mcp__<名前>__ で始まるもの）
@@ -1641,10 +1747,30 @@ const mcpUses = (x, name) => {
   return x.flow.filter((f) => f.who === "tool" && f.text.startsWith(head)).length;
 };
 
+// リンクの決まりに選べるアイコン（名前 -> 絵）。外から読まず、ここにあるものだけ
+const LINK_ICONS = {
+  link: ICON.link,
+  pr: svg('<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M6 8.5v7M18 15.5V10a3 3 0 0 0-3-3h-4M13 5l-2 2 2 2"/>'),
+  commit: svg('<circle cx="12" cy="12" r="3.5"/><path d="M3 12h5.5M15.5 12H21"/>'),
+  branch: svg('<circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="7" r="2.5"/><path d="M6 7.5v9M18 9.5c0 5-12 3-12 7"/>'),
+  issue: svg('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.5"/>'),
+  ticket: svg('<path d="M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4z"/><path d="M14 7v10"/>'),
+  bug: svg('<rect x="7" y="8" width="10" height="12" rx="5"/><path d="M12 11v9M7 14H3M21 14h-4M9.5 5l1.5 3M14.5 5L13 8"/>'),
+  doc: svg('<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4M9 13h6M9 17h6"/>'),
+  chat: svg('<path d="M4 5h16v11H9l-5 4z"/>'),
+  rule: ICON.rule,
+  tag: svg('<path d="M3 12V3h9l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>'),
+  user: svg('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
+};
+const linkIcon = (r) => LINK_ICONS[r?.icon] ?? ICON.link;
+// 札と右の欄に出す名前：名前の型（$0・$1）があればそれで、なければ当たった言葉のまま
+const linkLabel = (r, m) => (r.label ? r.label.replace(/\$(\d)/g, (_, k) => m[Number(k)] ?? "") : m[0]);
+
 // 見出しの帯の札：見たページ・書いたファイル・決断ルール・リンクの決まりごと（種類）に分ける
 // まとめる（既定）：二つ以上ある種類は、アイコンと数の一つのチップにし、押すと帯の下にその種類を全部並べる。並べる：これまでどおり一つずつ
 let infoOpen = null; // 開いている種類（画面の中だけ）
-function infoOf(x) {
+// 種類ごとの並び：{ key, ic, name, label, newest, items: [{ html, f（出てきた答えの番号。リンクの決まりだけ） }] }
+function infoGroups(x) {
   const icon = { page: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>', file: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/>', rule: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/>' };
   const ico = (k) => `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icon[k]}</svg>`;
   const groups = [];
@@ -1658,8 +1784,8 @@ function infoOf(x) {
     if (i.kind === "page") {
       let host = i.ref;
       try { host = new URL(i.ref).host.replace(/^www\./, ""); } catch {}
-      group("page", ico("page"), L.infoKinds.page).items.push(`<a href="${esc(i.ref)}" target="_blank" rel="noopener" title="${esc(i.ref)}" style="color: var(--ink)">${ico("page")}<span>${esc(host)}</span></a>`);
-    } else group("file", ico("file"), L.infoKinds.file).items.push(`<a href="#" class="file" data-open="${esc(i.ref)}" title="${esc(i.ref)}" style="color: var(--ink); text-decoration: none">${ico("file")}<span>${esc(i.ref.split("/").pop())}</span></a>`);
+      group("page", ico("page"), L.infoKinds.page).items.push({ html: `<a href="${esc(i.ref)}" target="_blank" rel="noopener" title="${esc(i.ref)}" style="color: var(--ink)">${ico("page")}<span>${esc(host)}</span></a>` });
+    } else group("file", ico("file"), L.infoKinds.file).items.push({ html: `<a href="#" class="file" data-open="${esc(i.ref)}" title="${esc(i.ref)}" style="color: var(--ink); text-decoration: none">${ico("file")}<span>${esc(i.ref.split("/").pop())}</span></a>` });
   }
   // 決断ルール：このセッションがルールで決めた・言い直された・出した提案（押すと役の面）
   const seenRef = new Set();
@@ -1668,11 +1794,12 @@ function infoOf(x) {
     for (const id of e.act === "propose" ? [e.proposal].filter(Boolean) : e.rules) {
       if (seenRef.has(id)) continue;
       seenRef.add(id);
-      group("k2", ICON.rule, L.infoKinds.k2).items.push(`<a href="#" data-k2-open class="${e.act === "reject" ? "no" : ""}" title="${esc(`${L.k2Chip[e.act]}${e.decision ? ` · ${e.decision}` : ""}`)}">${e.act === "propose" ? ICON.pen : ICON.rule}<span>${esc(id)}</span></a>`);
+      group("k2", ICON.rule, L.infoKinds.k2).items.push({ html: `<a href="#" data-k2-open class="${e.act === "reject" ? "no" : ""}" title="${esc(`${L.k2Chip[e.act]}${e.decision ? ` · ${e.decision}` : ""}`)}">${e.act === "propose" ? ICON.pen : ICON.rule}<span>${esc(id)}</span></a>` });
     }
   }
   // リンクの決まりに当てはまる言葉（新しく出たものから。決まりごとに一つの種類。並べるときは 6 つまで）
-  for (const f of [...x.flow].reverse()) {
+  for (let fi = x.flow.length - 1; fi >= 0; fi--) {
+    const f = x.flow[fi];
     if (f.who !== "ai") continue;
     LINK_RULES.forEach((r, n) => {
       for (const m of f.text.matchAll(r.re)) {
@@ -1680,14 +1807,21 @@ function infoOf(x) {
         seenRef.add(m[0]);
         let host = r.url;
         try { host = new URL(r.url.replace(/\$\d/g, "x")).host.replace(/^www\./, ""); } catch {}
-        const g = group(`link${n}`, ICON.link, r.name ? `${r.name}\u3000${L.infoKinds.link(host)}` : L.infoKinds.link(host));
+        const g = group(`link${n}`, linkIcon(r), r.name ? `${r.name}\u3000${L.infoKinds.link(host)}` : L.infoKinds.link(host));
         g.label = r.name;
+        g.host = host;
         // 名前のない決まりは、いちばん新しい一件の言葉で見分ける
-        g.newest ??= m[0];
-        g.items.push(`<a href="${esc(r.url.replace(/\$(\d)/g, (_, k) => m[Number(k)] ?? ""))}" target="_blank" rel="noopener" title="${esc(m[0])}">${ICON.link}<span>${esc(m[0])}</span></a>`);
+        const label = linkLabel(r, m);
+        g.newest ??= label;
+        g.items.push({ f: fi, html: `<a href="${esc(r.url.replace(/\$(\d)/g, (_, k) => m[Number(k)] ?? ""))}" target="_blank" rel="noopener" title="${esc(label === m[0] ? m[0] : `${label}\n${m[0]}`)}">${linkIcon(r)}<span>${esc(label)}</span></a>` });
       }
     });
   }
+  return groups;
+}
+// 帯の札（右の欄を隠しているときだけ）
+function infoOf(x) {
+  const groups = infoGroups(x).map((g) => ({ ...g, items: g.items.map((i) => i.html) }));
   const count = groups.reduce((n, g) => n + g.items.length, 0);
   if (!count) return "";
   const all = !!layout.infoAll;
@@ -1703,6 +1837,13 @@ function infoOf(x) {
   const open = groups.find((g) => g.key === infoOpen);
   return `<nav class="info merged" aria-label="${esc(L.infoNav)}">${chips.join("")}${toggle}</nav>` +
     (open ? `<div class="infopop" aria-label="${esc(open.name)}">${open.items.join("")}</div>` : "");
+}
+// 右の欄のいちばん下：この仕事で出てきたもの（見たページ・書いたファイル・決断ルール・リンクの決まりごと）。種類ごとに見出し（アイコン・名前・数）と、新しいものから全部。
+// リンクの決まりの言葉は、出てきた答えへ飛べる
+function infoSide(x, groups = infoGroups(x)) {
+  if (!groups.length) return "";
+  return `<section class="infolist" aria-label="${esc(L.infoNav)}">${groups.map((g) => `<div class="ig"><div class="ih" title="${esc(g.name)}">${g.ic}<span>${esc(g.label || (g.host ? L.infoKinds.link(g.host) : g.name))}</span><b>${g.items.length}</b></div>` +
+    `<ul>${g.items.map((i) => `<li>${i.html}${i.f != null ? iconBtn(`data-info-f="${i.f}"`, ICON.jump, L.infoJump, "ij") : ""}</li>`).join("")}</ul></div>`).join("")}</section>`;
 }
 
 // 計画の項目の印（これから・やっている・済んだ）。名前は title
@@ -1783,19 +1924,34 @@ function planChip(x) {
 const effectOf = (t) => String(t).replace(/\r/g, "").split("\n").filter((l) => l.trim()).map((l) => inline(l.replace(/^\s*[-*+]\s+/, "\u30fb"))).join("<br>");
 function asksOf(x, keys = true) {
   if (!x.asks) return "";
-  const qs = x.asks.questions, a = answerOf(x), q = qs[Math.min(a.at, qs.length - 1)];
+  const qs = x.asks.questions, a = answerOf(x), end = a.at >= qs.length, q = qs[Math.min(a.at, qs.length - 1)];
   const got = gotOf(x, a);
   const tabs = qs.map((it, i) => `<button class="tab${i === a.at ? " on" : ""}${ansOf(a, i) ? " got" : ""}" data-qtab="${i}" data-session="${x.id}"><span class="dot${ansOf(a, i) ? " got" : ""}"></span>${i + 1} ${esc(ansOf(a, i) || it.title)}</button>`).join("");
   // 小さくしているときは上の一行だけ（番号を押すか、もう一度押すと広がる）
   const mini = `<button class="mini" data-mini="${x.id}" title="${esc(a.small ? L.askOpen : L.askMini)}" aria-label="${esc(a.small ? L.askOpen : L.askMini)}" aria-expanded="${!a.small}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${a.small ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"}"/></svg></button>`;
-  const head = `<div class="tabs">${qs.length > 1 || a.small ? tabs : ""}<span class="n">${got}/${qs.length}</span><button class="send${got === qs.length ? " all" : ""}" data-send="${x.id}" title="${esc(L.askSendTitle)}" aria-label="${esc(L.askSend)}">${ICON.send}</button>${mini}<button class="x" data-drop="${x.id}" title="${esc(L.askDrop)}" aria-label="${esc(L.askDrop)}">${ICON.close}</button></div>`;
+  // 最後の面（送る）：押すと答えを並べた面へ。送る・下げるはその面で押す（上の一行に下げるを置かない。押し間違えないように）
+  const endTab = `<button class="send${end ? " on" : ""}${got === qs.length ? " all" : ""}" data-qtab="${qs.length}" data-session="${x.id}" title="${esc(L.askEnd)}" aria-label="${esc(L.askEnd)}">${ICON.send}</button>`;
+  const head = `<div class="tabs">${qs.length > 1 || a.small ? tabs : ""}<span class="n">${got}/${qs.length}</span>${endTab}${mini}</div>`;
   if (a.small) return `<section class="asks small" aria-label="${esc(q.title)}">${head}</section>`;
+  if (end) return `<section class="asks" aria-label="${esc(L.askEnd)}">
+    ${head}
+    <div class="q"><ol class="sum">${qs.map((it, i) => `<li class="${ansOf(a, i) ? "got" : ""}"><button class="tab" data-qtab="${i}" data-session="${x.id}"><span class="dot${ansOf(a, i) ? " got" : ""}"></span>${inline(it.title)}</button><span class="ans">${esc(ansOf(a, i)) || "\u2014"}</span></li>`).join("")}</ol>
+      <div class="acts">${chipBtn(`data-send="${x.id}"${got ? "" : " disabled"}`, ICON.send, L.askSend, L.askSendTitle, `go${got === qs.length ? " all" : ""}`)}<span class="grow"></span>${chipBtn(`data-drop="${x.id}"`, ICON.close, L.askDropShort, L.askDrop, "drop")}</div>
+    </div></section>`;
+  const cur = curOf(a, q), mark = vimOn() && keys;
   return `<section class="asks" aria-label="${esc(q.title)}">
     ${head}
     <div class="q"><div class="qt">${inline(q.title)}${q.multi ? `<span class="multi">${esc(L.askMulti)}</span>` : ""}</div>${q.why ? `<div class="qw md">${withSid(x.id, () => md(q.why))}</div>` : ""}
-      <div class="opts${q.multi ? " multi" : ""}">${q.options.map((o, i) => `<button class="opt${(a.picked[a.at] ?? []).includes(o.label) ? " on" : ""}${vimOn() && keys && i === curOf(a, q) ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${inline(o.label)}</b>${o.effect ? `<span>${effectOf(o.effect)}</span>` : ""}</button>`).join("")}</div>
-      <textarea class="qn" rows="1" data-qnote="${x.id}:${a.at}" placeholder="${esc(L.askNote)}" aria-label="${esc(L.askNote)}">${esc(a.notes[a.at] ?? "")}</textarea>
+      <div class="opts${q.multi ? " multi" : ""}">${q.options.map((o, i) => `<button class="opt${(a.picked[a.at] ?? []).includes(o.label) ? " on" : ""}${mark && i === cur ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${inline(o.label)}</b>${o.effect ? `<span>${effectOf(o.effect)}</span>` : ""}</button>`).join("")}</div>
+      <textarea class="qn${mark && cur === q.options.length ? " cur" : ""}" rows="1" data-qnote="${x.id}:${a.at}" placeholder="${esc(L.askNote)}" aria-label="${esc(L.askNote)}">${esc(a.notes[a.at] ?? "")}</textarea>
     </div></section>`;
+}
+// 下げられた質問に選びかけていたもの：送る（文の答えとして）か、× で捨てる
+function lostOf(x) {
+  const l = lost.get(x.id);
+  if (!l?.length) return "";
+  return `<section class="asks lost" aria-label="${esc(L.askLost)}"><div class="tabs"><span class="tab">${ICON.close}${esc(L.askLost)}</span><span class="grow"></span>${chipBtn(`data-lost-send="${x.id}"`, ICON.send, L.askSend, L.askLostSend, "go")}${iconBtn(`data-lost-drop="${x.id}"`, ICON.close, L.askLostDrop)}</div>
+    <div class="q"><ol class="sum">${l.map((r) => `<li class="got"><span>${inline(r.title)}</span><span class="ans">${esc(r.answer)}</span></li>`).join("")}</ol></div></section>`;
 }
 
 function renderPeek() {
@@ -1804,17 +1960,18 @@ function renderPeek() {
   seen.set(x.id, x.endedAt);
   // 名前や頼みを直しているあいだは描き直さない（打っている字が消えないように。決めたら描き直す）
   if (document.activeElement?.closest?.("#peek [data-edit], #peek [data-qnote]")) return;
-  const lv = liveList(x), goal = goalBox(x), aside = !!(x.plan?.length || lv || goal);
+  const lv = liveList(x), goal = goalBox(x), info = infoGroups(x), aside = !!(x.plan?.length || lv || goal || info.length);
   const main = $("main"), keep = atBottom(main), side = aside && !layout.sideOff;
   const html = `
-    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${peekNameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${closingOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${x.status !== "idle" ? iconBtn(`data-fold="${x.id}"`, ICON.fold, L.foldFinish) : ""}${infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
-    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${goal}${lv}${planOf(x)}</aside>` : ""}</div>`;
+    <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${peekNameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${closingOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${x.status !== "idle" && !x.closing ? iconBtn(`data-handoff="${x.id}"`, ICON.handoff, L.handoff) : ""}${x.status !== "idle" ? iconBtn(`data-fold="${x.id}"`, ICON.fold, L.foldFinish) : ""}${side ? "" : infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
+    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${lostOf(x)}${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${goal}${lv}${planOf(x)}${infoSide(x, info)}</aside>` : ""}</div>`;
   if (!paint(el, html, x.id)) return;
   if (keep) main.scrollTop = main.scrollHeight;
 }
 
 let gear = false; // 設定を開いているか（画面の中だけ）
 let prefTab = "talk"; // 設定のどの面を見ているか（ふだん・リンク・MCP）
+let linkIconOpen = null; // アイコンと名前の型を開いている決まりの番号（画面の中だけ）
 let linkRows = null; // 書きかけのリンクの決まり（開いているあいだだけ。置けたものは記録に、書きかけはここに残る）
 let linkOrder = 0; // 並べ替えた回数（描き直すかの見分けに使う）
 let linkTry = ""; // 試す欄に書いた文（画面の中だけ）
@@ -1832,11 +1989,11 @@ function renderSettings() {
   $("[data-gear]").setAttribute("aria-pressed", String(gear));
   el.hidden = !gear;
   $("main").classList.toggle("dim", gear);
-  if (!gear) { linkRows = null; shownSettings = shownPrefs = ""; return; }
+  if (!gear) { linkRows = null; linkIconOpen = null; shownSettings = shownPrefs = ""; return; }
   linkRows ??= (state.links ?? []).map((r) => ({ ...r }));
   const bad = mcpServers().filter((m) => mcpBad(m.status)).length;
   // MCP の面は入力欄がないので毎回描き、ほかの面は変わったときだけ描く（打っている欄を消さないため）
-  const key = JSON.stringify([prefTab, bad, state.settings, linkRows.length, linkOrder, state.links, prefTab === "roles" ? [state.call, state.k2?.length, rolesData] : null]);
+  const key = JSON.stringify([prefTab, bad, state.settings, linkRows.length, linkOrder, state.links, linkIconOpen, prefTab === "roles" ? [state.call, state.k2?.length, rolesData] : null]);
   if (prefTab !== "mcp" && key === shownSettings) return;
   shownSettings = key;
   const icon = { talk: ICON.gear, roles: ICON.roles, links: ICON.link, mcp: ICON.plug };
@@ -1922,17 +2079,48 @@ function rulesBlock(d) {
 // リンクの面：決まりを一行ずつ（引いて並べ替える）。下の欄に文を書くと、どこがリンクになるかが出る
 function linksPane() {
   const rows = linkRows.map((r, i) => `<div class="lr" data-link-row="${i}"><span class="grip" draggable="true" data-link-grip="${i}" title="${esc(L.linkDrag)}">${ICON.grip}</span>` +
+    iconBtn(`data-link-icon="${i}" aria-expanded="${linkIconOpen === i}"`, linkIcon(r), L.linkIcon, `ic${r.icon ? " set" : ""}`) +
     `<input data-link="${i}" data-part="name" value="${esc(r.name ?? "")}" placeholder="${esc(L.linkName)}" title="${esc(L.linkNameTitle)}" spellcheck="false">` +
     `<input data-link="${i}" data-part="pattern" value="${esc(r.pattern)}" placeholder="${esc(L.linkPattern)}" spellcheck="false"><span class="to">${ICON.arrow}</span><input data-link="${i}" data-part="url" value="${esc(r.url)}" placeholder="${esc(L.linkUrl)}" spellcheck="false">` +
     (i > 0 ? iconBtn(`data-link-move="${i}" data-by="-1"`, ICON.up, L.linkUp, "mv") : `<span class="icon mv"></span>`) +
     (i < linkRows.length - 1 ? iconBtn(`data-link-move="${i}" data-by="1"`, ICON.down, L.linkDown, "mv") : `<span class="icon mv"></span>`) +
-    iconBtn(`data-link-del="${i}"`, ICON.cancel, L.linkDel) + `</div>`).join("");
+    iconBtn(`data-link-del="${i}"`, ICON.cancel, L.linkDel) + `</div>` +
+    // アイコンを選ぶ行（アイコンを押したときだけ）と、札と右の欄に出す名前の型
+    (linkIconOpen === i ? `<div class="lr icons">${Object.entries(LINK_ICONS).map(([k, ic]) => iconBtn(`data-link-icon-set="${i}:${k}" aria-pressed="${(r.icon || "link") === k}"`, ic, L.linkIconName[k] ?? k)).join("")}` +
+      `<input data-link="${i}" data-part="label" value="${esc(r.label ?? "")}" placeholder="${esc(L.linkLabel)}" title="${esc(L.linkLabelTitle)}" spellcheck="false"></div>` : "")).join("");
   return `<div class="lrows">${rows}<div class="lr">${iconBtn("data-link-add", ICON.plus, L.linkAdd)}<span class="to" title="${esc(L.linkHint)}">${esc(L.linkHint)}</span></div></div>` +
-    `<div class="try"><label title="${esc(L.linkTry)}">${ICON.pen}<input data-link-try value="${esc(linkTry)}" placeholder="${esc(L.linkTry)}" spellcheck="false"></label><div class="out">${tryLinks()}</div></div>`;
+    `<div class="try"><label title="${esc(L.linkTry)}">${ICON.pen}<input data-link-try value="${esc(linkTry)}" placeholder="${esc(L.linkTry)}" spellcheck="false"></label><div class="out">${tryLinks()}</div></div>` +
+    `<div class="hits" aria-label="${esc(L.linkHits)}">${linkHits()}</div>`;
+}
+// 最近の答え・計画・質問に、いま書いている決まり（書きかけも）を当て直し、決まりごとに当たった言葉の多いものから並べる。
+// 当て方は画面と同じ（URL・ファイルの場所が先、決まりは上から。先に当たった決まりが取る）なので、当たりすぎと取り合いが見える
+const HIT_TOP = 8;
+function linkHits() {
+  const rows = linkRows.map((r, i) => ({ r, i })).filter(({ r }) => r.pattern.trim() && r.url.trim());
+  const rules = rows.flatMap(({ i, r }) => { try { return [{ re: new RegExp(r.pattern, "g"), url: `dyve-hit:${i}` }]; } catch { return []; } });
+  if (!rules.length) return "";
+  const texts = state.sessions.flatMap((x) => [
+    ...x.flow.filter((f) => f.who === "ai").map((f) => f.text),
+    ...(x.plan ?? []).flatMap((it) => [it.text, it.note]),
+    ...(x.asks?.questions ?? []).flatMap((q) => [q.title, q.why]),
+  ]).filter(Boolean).slice(-2000);
+  const hits = new Map(rows.map(({ i }) => [i, new Map()]));
+  for (const t of texts) {
+    for (const m of linkify(esc(t), rules).matchAll(/<a href="dyve-hit:(\d+)"[^>]*>([\s\S]*?)<\/a>/g)) {
+      const words = hits.get(Number(m[1]));
+      words.set(m[2], (words.get(m[2]) ?? 0) + 1);
+    }
+  }
+  return rows.map(({ r, i }) => {
+    const words = [...hits.get(i)].sort((a, b) => b[1] - a[1]);
+    const n = words.reduce((k, [, c]) => k + c, 0);
+    return `<div class="hr${n ? "" : " none"}" title="${esc(L.linkHitsOf(r.name || r.pattern, n, words.length))}">${linkIcon(r)}<span class="hn">${esc(r.name || r.pattern)}</span><span class="hc">${n}</span>` +
+      `<span class="hw">${words.slice(0, HIT_TOP).map(([w, c]) => `<span class="pill small">${w}<b>${c}</b></span>`).join("")}${words.length > HIT_TOP ? `<span class="more">+${words.length - HIT_TOP}</span>` : ""}</span></div>`;
+  }).join("");
 }
 // 試す欄の文に、いま書いている決まり（書きかけも）を当てたもの
 function tryLinks() {
-  const rules = linkRows.filter((r) => r.pattern.trim() && r.url.trim()).flatMap((r) => { try { return [{ re: new RegExp(r.pattern, "g"), url: r.url }]; } catch { return []; } });
+  const rules = linkRows.filter((r) => r.pattern.trim() && r.url.trim()).flatMap((r) => { try { return [{ re: new RegExp(r.pattern, "g"), url: r.url, icon: r.icon }]; } catch { return []; } });
   return linkify(esc(linkTry), rules);
 }
 
@@ -2108,7 +2296,7 @@ function screenKey(e) {
     if (k === "G") { main.scrollTop = main.scrollHeight; return true; }
     return false;
   }
-  // 答えのモード（v で入る）：h/l で選択肢、H/L で質問、Enter で選ぶ・送る。Esc で抜ける（j/k などはそのまま効く）
+  // 答えのモード（v で入る）：h/l で選択肢と書き添える欄、H/L で質問と送る面、Enter で選んで次へ・送る、Space で選ぶ・外す（いくつも選べる問い）。Esc で抜ける（j/k などはそのまま効く）
   if (answering != null) {
     const x = ses(answering);
     if (k === "Escape" || !x?.asks) { answering = null; renderCards(); renderMode(); if (k === "Escape") return true; }
@@ -2141,21 +2329,36 @@ function screenKey(e) {
 }
 
 // 覗いた画面の質問：h/l で選択肢、H/L で質問を動き、Enter で選ぶ。選んであるものでもう一度 Enter なら、全部答えていれば送る
+// 質問のキー：h/l で選択肢と最後の書き添える欄を回り、H/L で質問と最後の送る面を回る。
+// 一つを選ぶ問いは Enter で選んで次へ。いくつも選べる問いは Space で選ぶ・外す、Enter で次へ。送る面では Enter で送る（s はどこでも送る）
 function askKey(x, k) {
-  const a = answerOf(x), qs = x.asks.questions, q = qs[Math.min(a.at, qs.length - 1)], opts = q?.options ?? [];
-  if (!opts.length) return false;
-  const cur = curOf(a, q);
-  if (k === "h" || k === "l") { a.cur = (cur + (k === "l" ? 1 : opts.length - 1)) % opts.length; renderPeek(); return true; }
-  if ((k === "H" || k === "L") && qs.length > 1) { a.at = (a.at + (k === "L" ? 1 : qs.length - 1)) % qs.length; a.cur = null; renderPeek(); return true; }
-  // いくつも選べる問いは、Enter で選ぶ・外すを切り替える（送るのは s）
-  if (k === "Enter" && q.multi) { pickOpt(x, opts[cur].label); return true; }
-  if (k === "Enter") {
-    if (!(a.picked[a.at] ?? []).includes(opts[cur].label)) { a.cur = null; pickOpt(x, opts[cur].label); }
-    else if (gotOf(x, a) === qs.length) sendAnswers(x);
+  const a = answerOf(x), qs = x.asks.questions;
+  if (k === "H" || k === "L") { a.at = (a.at + (k === "L" ? 1 : qs.length)) % (qs.length + 1); a.cur = null; render(); return true; }
+  if (k === "s" && gotOf(x, a)) { sendAnswers(x); return true; }
+  if (a.at >= qs.length) {
+    if (k === "Enter" && gotOf(x, a)) { sendAnswers(x); return true; }
+    return false;
+  }
+  const q = qs[a.at], opts = q.options ?? [], cur = curOf(a, q);
+  if (k === "h" || k === "l") {
+    a.cur = (cur + (k === "l" ? 1 : opts.length)) % (opts.length + 1);
+    render();
+    if (a.cur === opts.length) noteFocus(x);
     return true;
   }
-  if (k === "s" && gotOf(x, a)) { sendAnswers(x); return true; }
+  if (k === " " && q.multi && cur < opts.length) { pickOpt(x, opts[cur].label); return true; }
+  if (k === "Enter") {
+    if (cur === opts.length) noteFocus(x);
+    else if (q.multi || (a.picked[a.at] ?? []).includes(opts[cur].label)) nextAsk(x);
+    else { a.cur = null; pickOpt(x, opts[cur].label); }
+    return true;
+  }
   return false;
+}
+// 書き添える欄へ移る（キーで欄まで来たとき）
+function noteFocus(x) {
+  const f = $(`${peek != null ? "#peek" : "#cards"} [data-qnote^="${x.id}:"]`);
+  if (f) keyFocus(f);
 }
 
 // ジャンプ（vimium のように）：見えている押せるものに文字の札を付け、打った札のものを押す。
@@ -2251,7 +2454,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); f.blur(); }
   else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); f.dataset.quit = "1"; f.blur(); }
 }, true);
-// 質問に書き添える欄：打ったものは送るまで画面の中に残す。Enter（Shift なし）か Esc で欄を離れる
+// 質問に書き添える欄：打ったものは送るまで画面の中に残す。Enter（Shift なし）で次へ、Esc で欄を離れる
 document.addEventListener("input", (e) => {
   const f = e.target.closest?.("[data-qnote]");
   if (!f) return;
@@ -2266,7 +2469,14 @@ document.addEventListener("input", (e) => {
 document.addEventListener("keydown", (e) => {
   const f = e.target.closest?.("[data-qnote]");
   if (!f || e.isComposing || e.keyCode === 229) return;
-  if ((e.key === "Enter" && !e.shiftKey) || e.key === "Escape") { e.preventDefault(); e.stopPropagation(); f.blur(); }
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); f.blur(); }
+  // Enter（Shift なし）は書いたものを決めて次の質問へ（なければ送る面へ）。改行は Shift+Enter
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault(); e.stopPropagation();
+    const x = ses(Number(f.dataset.qnote.split(":")[0]));
+    f.blur();
+    if (x?.asks) nextAsk(x);
+  }
 }, true);
 // 欄を離れたら描き直す。押して離れたときは、押し終えてから描く（先に描くと、押したボタンが入れ替わって押せない）
 let pressing = false;
@@ -2527,8 +2737,11 @@ function jumpGo(n) {
   if (vimOn()) sel = r.x.id;
   open(r.x.id);
   if (r.f == null) return;
-  // 当たった発言までスクロールして、少し光らせる
-  const t = $(`#peek .turns [data-f="${r.f}"]`), m = $("main");
+  toTurn(r.f);
+}
+// 覗いた画面の f 番めの発言までスクロールして、少し光らせる
+function toTurn(f) {
+  const t = $(`#peek .turns [data-f="${f}"]`), m = $("main");
   if (!t) return;
   m.scrollTop += t.getBoundingClientRect().top - m.getBoundingClientRect().top - 48;
   t.classList.remove("found");
@@ -2646,17 +2859,25 @@ document.addEventListener("click", (e) => {
     return void post("/api/stop-task", { session, key: b.dataset.key }).then(render, render);
   }
   if (t("[data-kanswer]")) { const b = t("[data-kanswer]"); return void post("/api/kanswer", { say: Number(b.dataset.kanswer), answer: b.dataset.answer }); }
+  if (t("[data-link-icon]")) { const i = Number(t("[data-link-icon]").dataset.linkIcon); linkIconOpen = linkIconOpen === i ? null : i; return renderSettings(); }
+  if (t("[data-link-icon-set]")) {
+    const [i, k] = t("[data-link-icon-set]").dataset.linkIconSet.split(":");
+    linkRows[Number(i)].icon = k === "link" ? "" : k;
+    renderSettings();
+    return saveLinks();
+  }
   if (t("[data-link-add]")) { linkRows.push({ pattern: "", url: "" }); return renderSettings(); }
   // 決まりは上から当てるので、並べ替えて効く順を変える（書きかけも一緒に動かす）
   if (t("[data-link-move]")) {
     const b = t("[data-link-move]"), i = Number(b.dataset.linkMove), j = i + Number(b.dataset.by);
     if (j < 0 || j >= linkRows.length) return;
     [linkRows[i], linkRows[j]] = [linkRows[j], linkRows[i]];
+    if (linkIconOpen === i || linkIconOpen === j) linkIconOpen = linkIconOpen === i ? j : i;
     linkOrder++;
     renderSettings();
     return saveLinks();
   }
-  if (t("[data-link-del]")) { linkRows.splice(Number(t("[data-link-del]").dataset.linkDel), 1); renderSettings(); return saveLinks(); }
+  if (t("[data-link-del]")) { linkIconOpen = null; linkRows.splice(Number(t("[data-link-del]").dataset.linkDel), 1); renderSettings(); return saveLinks(); }
   // AI の返事を、描く前のマークダウンのままコピーする
   if (t("[data-copy-flow]")) {
     const [sid, i] = t("[data-copy-flow]").dataset.copyFlow.split(":").map(Number);
@@ -2677,7 +2898,7 @@ document.addEventListener("click", (e) => {
       .then((r) => { if (!r.ok) { runs.set(key, { code: -1, out: r.message ?? "" }); render(); } });
     return;
   }
-  // 質問：番号を押したら切り替え、選択肢を押したら選んでまだの次へ、送るでまとめて送る、× で下げる
+  // 質問：番号を押したら切り替え（最後は送る面）、選択肢を押したら選んで次へ、送る面で送る・下げる
   if (t("[data-qtab]")) {
     const b = t("[data-qtab]"), x = ses(Number(b.dataset.session));
     if (x?.asks) { const a = answerOf(x); a.at = Number(b.dataset.qtab); a.small = false; a.cur = null; }
@@ -2699,9 +2920,12 @@ document.addEventListener("click", (e) => {
     if (x?.asks) { const a = answerOf(x); a.small = !a.small; }
     return renderPeek();
   }
-  if (t("[data-drop]")) return void post("/api/answer", { session: Number(t("[data-drop]").dataset.drop), answers: [] });
+  if (t("[data-drop]")) { const x = ses(Number(t("[data-drop]").dataset.drop)); return void (x?.asks && dropAsks(x)); }
+  if (t("[data-lost-send]")) { const x = ses(Number(t("[data-lost-send]").dataset.lostSend)); return void (x && sendLost(x)); }
+  if (t("[data-lost-drop]")) { lost.delete(Number(t("[data-lost-drop]").dataset.lostDrop)); return render(); }
   if (t("[data-low]")) { const x = ses(Number(t("[data-low]").dataset.low)); return void (x && post("/api/low", { session: x.id, on: !x.low })); }
   if (t("[data-fold]")) return foldIt(Number(t("[data-fold]").dataset.fold));
+  if (t("[data-handoff]")) return void post("/api/handoff", { session: Number(t("[data-handoff]").dataset.handoff) });
   if (t("[data-unfold]")) return void post("/api/fold", { session: Number(t("[data-unfold]").dataset.unfold), on: false });
   if (t("[data-cancel]")) return void post("/api/cancel", { say: Number(t("[data-cancel]").dataset.cancel) });
   if (t("[data-to]")) {
@@ -2750,6 +2974,7 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("[data-side]")) { layout.sideOff = !layout.sideOff; saveLayout(); return renderPeek(); }
   // 帯の札：種類のチップを押すと、その種類を帯の下に並べる（もう一度押すと閉じる）。まとめる・並べるはブラウザに覚える
   if (e.target.closest("[data-info-group]")) { const k = e.target.closest("[data-info-group]").dataset.infoGroup; infoOpen = infoOpen === k ? null : k; return renderPeek(); }
+  if (e.target.closest("[data-info-f]")) return toTurn(Number(e.target.closest("[data-info-f]").dataset.infoF));
   if (e.target.closest("[data-info-all]")) { layout.infoAll = !layout.infoAll; saveLayout(); return renderPeek(); }
   // リセット：一度目で外すカードを選び始め、二度目で外す（記録は消えず、次に話すまでは「元に戻す」で戻せる）
   if (e.target.closest("[data-reset-quit]")) return pickEnd();
@@ -2798,6 +3023,9 @@ document.addEventListener("input", (e) => {
   // 試す欄は、決まりを書き換えても文を書いても、その場で当て直す（欄は描き直さない）
   const out = (el || e.target.matches?.("[data-link-try]")) && $("#prefs .try .out");
   if (out) out.innerHTML = tryLinks();
+  // 決まりを書き換えたら、最近の答えへの当たりも当て直す
+  const hits = el && $("#prefs .hits");
+  if (hits) hits.innerHTML = linkHits();
 });
 // 決まりを引いて並べ替える：つまみを引いて、落とした行の場所へ（決まりは上から当てる）
 document.addEventListener("dragstart", (e) => {
@@ -2858,9 +3086,10 @@ function connect() {
     state = JSON.parse(e.data);
     CALL = state.call || L.callDefault;
     // リンクの決まりを作り直す（読めないものは飛ばす）
-    LINK_RULES = (state.links ?? []).flatMap((r) => { try { return [{ re: new RegExp(r.pattern, "g"), url: r.url, name: r.name ?? "" }]; } catch { return []; } });
+    LINK_RULES = (state.links ?? []).flatMap((r) => { try { return [{ re: new RegExp(r.pattern, "g"), url: r.url, name: r.name ?? "", icon: r.icon ?? "", label: r.label ?? "" }]; } catch { return []; } });
     // 開いたときに終わっていたものには印を付けない
     if (first) for (const x of state.sessions) seen.set(x.id, x.endedAt);
+    keepPicks();
     render();
     if (opening != null) openBack();
     first = false;

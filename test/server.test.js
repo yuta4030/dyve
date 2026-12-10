@@ -233,6 +233,32 @@ test("カードを畳む・広げる。ないセッションは断る", async ()
   close();
 });
 
+test("引き継いで起こし直す：セッションに引き継ぎを頼んで畳み待ちにし、done で終えたら畳む。畳み待ちのあいだは頼み直さない", async () => {
+  const log = new Log(), asked = [];
+  const sessions = { finish: (id, note) => asked.push([id, note]), unfinish: () => {} };
+  const server = createServer({ log, sessions });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const handoff = (session) => fetch(`${base}/api/handoff`, { method: "POST", body: JSON.stringify({ session }) });
+  log.add("open", { session: 1, name: "a" });
+  log.add("end", { session: 1, result: "x" });
+  assert.equal((await handoff(1)).status, 200);
+  assert.equal(asked.length, 1);
+  assert.match(asked[0][1], /^［dyve：人が、このパネルを新しいセッションに引き継いで起こし直したい/);
+  assert.match(asked[0][1], /dyve の open で/);
+  const x = log.state.sessions[0];
+  assert.equal(x.closing, true);
+  assert.equal(x.flow.at(-1).text, "新しいセッションに引き継ぐよう頼んだ");
+  assert.equal((await handoff(1)).status, 409);
+  assert.equal(asked.length, 1);
+  log.add("turn", { session: 1, says: [] });
+  log.add("done", { session: 1 });
+  log.add("end", { session: 1, result: "B に引き継いだ" });
+  assert.equal(x.folded, true);
+  assert.equal((await handoff(9)).status, 404);
+  server.close();
+});
+
 test("畳む：仕上げてから（既定）なら、やり残しがありそうなものはセッションに仕上げを頼んで畳み待ちにする。done で終えたら畳む。もう一度畳めばすぐ畳む", async () => {
   const log = new Log(), asked = [], stopped = [], closed = [];
   const sessions = { finish: (id) => asked.push(id), unfinish: () => {}, stop: (id) => stopped.push(id), close: (id) => closed.push(id) };

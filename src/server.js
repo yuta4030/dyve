@@ -11,6 +11,7 @@ import { ownFile, GLOSSARY } from "./user.js";
 import { answer as mcpAnswer, answerKakari } from "./mcp.js";
 import { saveImage, readImage } from "./images.js";
 import { review } from "./review.js";
+import { HANDOFF_NOTE } from "./sessions.js";
 
 const UI = new URL("./ui.html", import.meta.url);
 // 画面は一枚。外のものを読まず、ほかのページに埋め込ませない
@@ -120,6 +121,8 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const got = (Array.isArray(b.answers) ? b.answers : []).filter((a) => Number.isInteger(a?.q) && qs[a.q] && String(a.a ?? "").trim());
         if (!got.length) {
           log.add("asks", { session: x.id, questions: [], by: "human" });
+          // 下げたことをセッションに伝える（伝えないと、答えを待ち続ける）
+          sessions.dropped?.(x.id);
           return json(200, { ok: true });
         }
         // 決断ルールを使うときは、答えに決断 ID を添える（セッションが、その答えからルールを提案するときに結ぶ）
@@ -217,6 +220,16 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         if (!x) return json(404, { ok: false, message: "そのセッションはない" });
         if (route === "POST /api/fold" && b.on && sessions) return json(200, { ok: true, ...fold(x) });
         return json(200, { ok: true, record: log.add(route === "POST /api/fold" ? "fold" : "low", { session: b.session, on: b.on }) });
+      }
+      // 人が新しいセッションに引き継いで起こし直す：セッションに引き継ぎを書いて open で起こしてもらい、done で畳む（畳み待ちと同じ道）
+      if (route === "POST /api/handoff") {
+        const b = await readJson(req);
+        const x = log.state.sessions.find((y) => y.id === b.session && !y.hidden);
+        if (!x || !sessions) return json(404, { ok: false, message: "そのセッションはない" });
+        if (x.closing) return json(409, { ok: false, message: "もう畳み待ち" });
+        const record = log.add("fold", { session: x.id, on: true, finish: true, handoff: true });
+        sessions.finish(x.id, HANDOFF_NOTE);
+        return json(200, { ok: true, record });
       }
       // 人がカードの名前・頼みを直す（空なら、名前はセッションに任せ直し、頼みは起こした発言に戻す）
       if (route === "POST /api/name") {
