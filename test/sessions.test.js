@@ -637,6 +637,21 @@ test("MCP のつながり：ターンの終わりに mcp_status で読み直す�
   assert.equal(procs[0].controls.length, n + 1);
 });
 
+test("MCP：つながっていても道具の一覧が空なら empty にし、一覧を開いたらつなぎ直す。一覧のない返事はそのまま", async () => {
+  const { log, sessions, say, procs, answer } = setup();
+  const a = sessions.open("a");
+  say("一つめ", a);
+  procs[0].emit({ type: "system", subtype: "init", session_id: "c0", mcp_servers: [{ name: "proxy", status: "connected" }] });
+  await answer(0);
+  const st = procs[0].controls.at(-1);
+  procs[0].emit({ type: "control_response", response: { subtype: "success", request_id: st.id, response: { mcpServers: [{ name: "proxy", status: "connected", tools: [] }, { name: "dyve", status: "connected", tools: [{ name: "ask" }] }, { name: "old", status: "connected" }] } } });
+  assert.deepEqual(log.state.sessions[0].mcp.map((m) => m.status), ["empty", "connected", "connected"]);
+  assert.equal(sessions.mcpRefresh(), 1);
+  const st2 = procs[0].controls.at(-1);
+  procs[0].emit({ type: "control_response", response: { subtype: "success", request_id: st2.id, response: { mcpServers: [{ name: "proxy", status: "connected", tools: [] }] } } });
+  assert.deepEqual(procs[0].controls.at(-1).request, { subtype: "mcp_reconnect", serverName: "proxy" });
+});
+
 test("起こしてすぐの発言は、MCP が pending を抜けるまで待って流す。待ちきれなかったものは、つながったら一度つなぎ直す", async () => {
   const log = new Log(), f = fakeSpawn();
   const sessions = new Sessions({ log, spawn: f.spawn, room: "/room", prompt: "P", mcpWait: 3000 });

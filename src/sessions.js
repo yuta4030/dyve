@@ -18,6 +18,10 @@ const IDLE = 10 * 60 * 1000;
 // MCP_RETRY ごとに起きているセッションを読み直し、つなぎ直しを自分から頼むのは、同じものにこの間に一度まで
 const MCP_FRESH = 5 * 60 * 1000;
 const MCP_RETRY = 60 * 1000;
+// MCP の状態：つながっていても道具の一覧が空なら empty（認証の切れたプロキシなど、つながりはできても道具が読めない）。
+// 道具の一覧は mcp_status の返事にだけある（init にはない）。一覧がない（古い Claude Code）ときはそのまま
+export const mcpStatusOf = (m) => (m?.status === "connected" && Array.isArray(m.tools) && !m.tools.length ? "empty" : String(m?.status ?? ""));
+
 // 起こしてすぐの発言は、MCP がつながり終える（pending を抜ける）まで待ってから流す。その上限と、読み直す間（ミリ秒）
 // （つながる前に最初のターンが始まると、遅れてつながった MCP の道具がそのセッションの道具の一覧に入らない）
 export const MCP_WAIT = 8000;
@@ -577,10 +581,10 @@ export class Sessions {
     p.timer.unref?.();
   }
 
-  // MCP のつながりを記録に置く。servers は Claude Code の形（{ name, status, error }）
+  // MCP のつながりを記録に置く。servers は Claude Code の形（{ name, status, error, tools }）
   // 変わったときと、前に置いてから MCP_FRESH より経ったときだけ置く（画面に「いつの状態か」を出すため。記録を増やしすぎないように）
   noteMcp(session, servers) {
-    const now = servers.map((m) => ({ name: String(m?.name ?? ""), status: String(m?.status ?? ""), ...(m?.error ? { error: String(m.error) } : {}) })).filter((m) => m.name);
+    const now = servers.map((m) => ({ name: String(m?.name ?? ""), status: mcpStatusOf(m), ...(m?.error ? { error: String(m.error) } : {}) })).filter((m) => m.name);
     const x = this.log.state.sessions.find((y) => y.id === session);
     const stale = !x?.mcpAt || Date.now() - Date.parse(x.mcpAt) > MCP_FRESH;
     if (stale || JSON.stringify(now) !== JSON.stringify(x?.mcp ?? null)) this.log.add("mcp", { session, servers: now });
@@ -612,7 +616,7 @@ export class Sessions {
     for (const session of this.procs.keys()) {
       const ok = this.mcpStatus(session, (servers) => {
         for (const m of servers) {
-          if (!["needs-auth", "failed"].includes(m?.status)) continue;
+          if (!["needs-auth", "failed", "empty"].includes(mcpStatusOf(m))) continue;
           const k = `${session}:${m.name}`;
           if (Date.now() - (tried.get(k) ?? 0) < MCP_RETRY) continue;
           tried.set(k, Date.now());

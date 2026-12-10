@@ -36,7 +36,8 @@
 //                                          人が空にしたら、名前はそのままでセッションに任せ直す）
 //   goal  { session, text, by }            この仕事の頼み（目的を一行で）。セッションが dyve の name で書いたか、人が画面で直した（by が human なら固定。空なら起こした発言に戻す）
 //   mcp   { session, servers }             セッションの MCP のつながり。起きたとき・ターンの終わり・人が一覧を開いたときに読む（{ name, status, error }。
-//                                          status は connected・failed・needs-auth・pending・disabled と、dyve が置く later（眠っているので、次に起きたときにつなぐ））。
+//                                          status は connected・failed・needs-auth・pending・disabled と、dyve が置く later（眠っているので、次に起きたときにつなぐ）・
+//                                          empty（つながったが道具の一覧が空。ログインの切れたプロキシなど））。
 //                                          変わったときと、前に置いてから 5 分より経ったときだけ（記録の時刻が、いつの状態かになる）
 //   plan  { session, items }               セッションが dyve の道具（plan）で書いた、計画・やっている・済んだの並び（{ text, status, note, ask }。status は plan・doing・done）
 //   tree  { session, groups }              前の版の、決まったこと・まだのことの木。読むときに plan に直す（決まったもの→済んだ、まだのもの→計画）
