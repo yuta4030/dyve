@@ -158,6 +158,15 @@ test("押したシェルはターミナルの窓で動かし、終わったら�
   assert.match(said.text, /oops/);
   assert.match(said.text, /\nred\n/);
   assert.ok(said.text.includes(fsm.realpathSync(room)) || said.text.includes(room));
+  // 計画の「人がやる」項目の run が終了コード 0 で終わったら、dyve が済みにする（0 でなければそのまま）
+  log.add("plan", { session: 1, items: [{ text: "鍵を置く", status: "plan", who: "human", run: "true" }, { text: "落ちる", status: "plan", who: "human", run: "false" }] });
+  await runIt("false");
+  await until(() => sessions.sent.length === 2);
+  assert.equal(log.state.sessions[0].plan[1].status, "plan");
+  await runIt("true");
+  await until(() => sessions.sent.length === 3);
+  assert.equal(log.state.sessions[0].plan[0].status, "done");
+  assert.equal(log.state.sessions[0].checks.at(-1).by, "dyve");
   server.closeAll();
 });
 

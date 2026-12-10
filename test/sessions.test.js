@@ -4,7 +4,8 @@ import { Log } from "../src/log.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Sessions, claudeArgs, toolLine, tempName, rosterOf, HANDOFF_NOTE } from "../src/sessions.js";
+import { Sessions, claudeArgs, toolLine, tempName, rosterOf, HANDOFF_NOTE, checkNote } from "../src/sessions.js";
+import { unwatched } from "../src/state.js";
 
 // 偽の起こし方：起こしたプロセスを覚える。writes は流し込んだ発言。answer(i) で i 番目のプロセスが一ターン答え、exit(i) で落ちる
 function fakeSpawn() {
@@ -782,6 +783,33 @@ test("人が計画の「人がやる」項目を押したら、答えている�
   await answer(0);
   say("ほかには", a);
   assert.doesNotMatch(procs[0].writes.at(-1), /項目を押した/);
+});
+
+test("dyve が run で済みにした項目は、そうと分けて伝える", () => {
+  assert.equal(checkNote({ checks: [{ seq: 1, text: "鍵を置く", done: true, by: "dyve" }, { seq: 2, text: "見る", done: true }] }),
+    "［dyve：人が画面で、計画の「人がやる」項目を押した：「見る」を済みにした。「鍵を置く」の run を押して終了コード 0 で終わったので、dyve が済みにした（結果が違えば戻してよい）。plan を書き直すときは、これに合わせる］");
+});
+
+test("待っている項目の見張り（watch）が裏で動いていなければ、次の発言の頭で一度だけ伝える。動いていれば伝えない", async () => {
+  const { log, sessions, say, procs, answer } = setup();
+  const a = sessions.open("CI");
+  say("CI を待って", a);
+  log.add("plan", { session: a, items: [{ text: "CI を待つ", status: "wait", watch: "gh run watch 123 で CI の終わりを待つ見張りのコマンド" }] });
+  // 裏で動いている（名前は 30 字で切られる）
+  log.add("agents", { session: a, live: ["gh run watch 123 で CI の終わりを待つ見張…"], keys: [null], kinds: ["shell"], since: [null] });
+  await answer(0);
+  assert.deepEqual(unwatched(log.state.sessions[0]), []);
+  say("どう？", a);
+  assert.doesNotMatch(procs[0].writes.at(-1), /見張りが、裏で動いていない/);
+  await answer(0);
+  // 見張りが終わった：次の発言の頭で伝える（一度だけ）
+  log.add("agents", { session: a, live: [], keys: [], kinds: [], since: [] });
+  assert.equal(unwatched(log.state.sessions[0]).length, 1);
+  say("まだ？", a);
+  assert.match(procs[0].writes.at(-1), /\n［dyve：計画の待っている項目「CI を待つ」（見張り：gh run watch 123/);
+  await answer(0);
+  say("もう一度", a);
+  assert.doesNotMatch(procs[0].writes.at(-1), /見張りが、裏で動いていない/);
 });
 
 test("人が質問を答えずに下げたら、答えている途中ならすぐ、止まっていれば次の発言の頭で伝える（一度だけ。答えて空になったときは伝えない）", async () => {

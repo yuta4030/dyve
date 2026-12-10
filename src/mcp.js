@@ -75,6 +75,8 @@ export const TOOLS = [
       "聞かずに自分で決めたことは、その項目の note に「〜にした（理由）」と書く。項目が ask の質問の答えを待っているなら、ask にその質問の番号（1 から。いま画面に出ている並び）を書く。",
       "外のもの（CI・デプロイ・相手の返事・決めた日付など）が終わるのを待っている項目は wait にし、note に何を待っているかを書く（人のカードに砂時計で出る。待つものだけが残ったセッションは、人には保留と見える）。",
       "人にやってもらう手順は、who を human にした項目として並べる（人のカードに人の形で、次にやる一つが出る）。人が済ませたと言ったら done にして書き直す。",
+      "その手順が人の手元で動かすシェルのコマンドなら、run にそのコマンドを書く（項目に ▶ が出て、人が押すとターミナルの窓で動き、結果があなたに届く。終了コード 0 なら dyve が済みにする）。押した窓は入力も受け取れる。",
+      "wait の項目を裏のコマンド（run_in_background の見張り）で待つなら、watch にそのコマンドに付けた description と同じ文を書く（人の画面で見張りが動いているかが見え、止まっていれば次のターンの頭で知らせる）。",
     ].join(""),
     inputSchema: {
       type: "object",
@@ -91,6 +93,8 @@ export const TOOLS = [
               who: { type: "string", enum: ["human"], description: "人がやる項目なら human（あなたがやる項目には書かない）" },
               note: { type: "string", description: "自分で決めたことと理由・結果の一言（なければ書かない）" },
               ask: { type: "integer", description: "答えを待っている質問の番号（1 から）" },
+              run: { type: "string", description: "人がやる項目（who: human）で、人に押して動かしてもらうシェルのコマンド" },
+              watch: { type: "string", description: "wait の項目を待つ裏のコマンドの description（同じ文）" },
             },
             required: ["text", "status"],
           },
@@ -202,6 +206,8 @@ export function planOf(args) {
     ...(it?.note ? { note: clip(it.note, 300) } : {}),
     ...(Number.isInteger(it?.ask) && it.ask > 0 ? { ask: it.ask } : {}),
     ...(it?.who === "human" ? { who: "human" } : {}),
+    ...(it?.who === "human" && typeof it?.run === "string" && it.run.trim() ? { run: String(it.run).trim().slice(0, 4000) } : {}),
+    ...(typeof it?.watch === "string" && it.watch.trim() ? { watch: clip(it.watch, 80) } : {}),
   })).filter((it) => it.text);
 }
 const PLAN_FORM = '形は {"items": [{"text": "何をするか", "status": "plan|doing|wait|done"}]}。items は文字列にせず、配列のまま渡して呼び直して';

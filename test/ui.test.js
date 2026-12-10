@@ -456,3 +456,29 @@ test("リンクの札：まとめた札は、決まりの名前があれば「�
   assert.match(script, /g\.label \? `\$\{g\.label\} \$\{g\.items\.length\}` : g\.newest \? `\$\{g\.newest\} \+\$\{g\.items\.length - 1\}`/);
   assert.match(script, /data-part="name"/);
 });
+
+test("計画の項目：人がやる項目の run に ▶（動いているあいだは回る・0 でなければ赤）、待っている項目の見張りは動いているかを目で", () => {
+  globalThis.watchedOf = fn("watchedOf");
+  const itemActs = fn("itemActs");
+  globalThis.esc = (s) => s;
+  globalThis.runs = new Map();
+  globalThis.runKey = (s, c) => `${s ?? ""}\n${String(c).trim()}`;
+  globalThis.svg = (d) => `<svg>${d}</svg>`;
+  globalThis.ICON = { eye: "<eye>" };
+  globalThis.iconBtn = (attrs, icon, label, cls) => `<button class="${cls}" ${attrs} title="${label}">`;
+  globalThis.L = { running: "…", planRun: (c) => `run ${c}`, planRunBad: (n, c) => `bad ${n} ${c}`, watchLive: (w) => `live ${w}`, watchGone: (w) => `gone ${w}` };
+  const x = { id: 1, status: "wait", agents: ["gh run watch で待つ…"] };
+  const run = { text: "鍵", status: "plan", who: "human", run: "make key" };
+  assert.match(itemActs(run, x, 0), /class="ia run" data-plan-run="1:0" title="run make key"/);
+  runs.set(runKey(1, "make key"), { busy: true });
+  assert.match(itemActs(run, x, 0), /ia busy/);
+  runs.set(runKey(1, "make key"), { code: 2 });
+  assert.match(itemActs(run, x, 0), /ia run bad/);
+  assert.equal(itemActs({ ...run, status: "done" }, x, 0), "");
+  // 見張り：名前は 30 字で切られている
+  const wait = { text: "CI", status: "wait", watch: "gh run watch で待つ見張りのコマンド" };
+  assert.match(itemActs(wait, x, 1), /ia watch live/);
+  assert.match(itemActs(wait, { ...x, agents: [] }, 1), /ia watch gone/);
+  // 動いているあいだは、止まっていても出さない（張り直しの途中かもしれない）
+  assert.equal(itemActs(wait, { ...x, status: "run", agents: [] }, 1), "");
+});
