@@ -2068,8 +2068,13 @@ function planChip(x) {
 // keys：キーで選んでいる選択肢の枠を出すか（覗いた画面と、答えのモードのカード）
 // 選択肢の効き目：ボタンの中なので、行と箇条書きだけを残す（コードの塊などは inline のまま）
 const effectOf = (t) => String(t).replace(/\r/g, "").split("\n").filter((l) => l.trim()).map((l) => inline(l.replace(/^\s*[-*+]\s+/, "\u30fb"))).join("<br>");
-// 人に押して動かしてもらうコマンド：計画の人がやる項目のうち、run があってまだ済んでいないもの（質問の欄にタブで並べる）
-const runsOf = (x) => (x?.plan ?? []).map((it, i) => ({ it, i })).filter(({ it }) => it.run && it.who === "human" && it.status !== "done");
+// 人に押して動かしてもらうコマンド（質問の欄にタブで並べる）：押していい時だけ。
+// セッションが止まっていて（答えている途中・畳み待ちでない）、計画のまだ済んでいない最初の項目が、run のある人がやる項目のとき（前の手順や外の待ちが残っていれば出さない）
+const runsOf = (x) => {
+  if (!x?.plan || x.status === "run" || x.closing) return [];
+  const i = x.plan.findIndex((it) => it.status !== "done"), it = x.plan[i];
+  return it?.run && it.who === "human" ? [{ it, i }] : [];
+};
 const PLAY = '<path d="M7 4l12 8-12 8z"/>';
 // 質問の欄の面の並び（H/L で回る順）：質問・押すコマンド・見直す面（質問があるときだけ）。今の面の位置も返す
 function panesOf(x) {

@@ -493,14 +493,19 @@ test("計画の項目の名前：run の塊を書いたいちばん新しい答�
   assert.equal(runSrc(x, { run: "make key" }), null);
 });
 
-test("押すコマンドを質問の欄に：計画の人がやる項目の run をタブに並べ、H/L は質問・コマンド・見直す面の順に回る", () => {
+test("押すコマンドを質問の欄に：押していい時だけ、計画の人がやる項目の run をタブに並べ、H/L は質問・コマンド・見直す面の順に回る", () => {
   const pick = (name) => script.match(new RegExp(`^(?:const ${name} = [\\s\\S]*?^\\};|const ${name} = .*;|function ${name}\\([\\s\\S]*?^\\})$`, "m"))[0];
   let drawn = 0;
   const make = new Function("render", `const answers = new Map();\n${pick("answerOf")}\n${pick("runsOf")}\n${pick("panesOf")}\n${pick("stepPane")}\nreturn { answerOf, runsOf, panesOf, stepPane };`);
   const ui = make(() => drawn++);
-  const x = { id: 1, asks: { seq: 3, questions: [{ title: "a", options: [] }, { title: "b", options: [] }] },
-    plan: [{ text: "鍵を作る", who: "human", status: "plan", run: "make key" }, { text: "済んだ", who: "human", status: "done", run: "ls" }, { text: "自分の", status: "doing", run: "x" }] };
-  assert.deepEqual(ui.runsOf(x).map((r) => r.i), [0]);
+  const x = { id: 1, status: "wait", asks: { seq: 3, questions: [{ title: "a", options: [] }, { title: "b", options: [] }] },
+    plan: [{ text: "済んだ", who: "human", status: "done", run: "ls" }, { text: "鍵を作る", who: "human", status: "plan", run: "make key" }, { text: "次の鍵", who: "human", status: "plan", run: "make key2" }, { text: "自分の", status: "plan" }] };
+  // 押していい時だけ：済んでいない最初の項目だけ。前の手順や外の待ちが残っている・答えている途中・畳み待ちなら出さない
+  assert.deepEqual(ui.runsOf(x).map((r) => r.i), [1]);
+  assert.deepEqual(ui.runsOf({ ...x, plan: [{ text: "CI", status: "wait" }, ...x.plan] }), []);
+  assert.deepEqual(ui.runsOf({ ...x, plan: [{ text: "直す", status: "doing" }, ...x.plan] }), []);
+  assert.deepEqual(ui.runsOf({ ...x, status: "run" }), []);
+  assert.deepEqual(ui.runsOf({ ...x, closing: true }), []);
   const a = ui.answerOf(x);
   const at = () => (a.run != null ? `r${a.run}` : `q${a.at}`);
   const seen = [];
@@ -509,7 +514,7 @@ test("押すコマンドを質問の欄に：計画の人がやる項目の run 
   ui.stepPane(x, -1);
   assert.equal(at(), "q2");
   // 質問がなければ、コマンドの面だけを回る（見直す面はない）
-  const y = { id: 2, plan: x.plan };
+  const y = { id: 2, status: "done", plan: x.plan };
   assert.deepEqual(ui.panesOf(y).list, [{ run: 0 }]);
   // 見せ方：コマンドの全文と ▶（押す前に読める）。Enter で動かす
   assert.match(script, /<pre class="rcmd">\$\{esc\(r\.it\.run\)\}<\/pre>/);
