@@ -398,7 +398,7 @@ test("質問：いくつも選べる問いは選ぶ・外すを切り替え、�
 
 test("質問のキー：h/l は選択肢と書き添える欄を回り、H/L は質問と最後の送る面を回る。Space で選ぶ・外す、Enter で次へ・送る面で送る。書き添える欄の Enter も次へ", () => {
   assert.match(script, /a\.cur = \(cur \+ \(k === "l" \? 1 : opts\.length\)\) % \(opts\.length \+ 1\);/);
-  assert.match(script, /a\.at = \(a\.at \+ \(k === "L" \? 1 : qs\.length\)\) % \(qs\.length \+ 1\);/);
+  assert.match(script, /if \(k === "H" \|\| k === "L"\) \{ stepPane\(x, k === "L" \? 1 : -1\); return true; \}/);
   assert.match(script, /if \(k === " " && q\.multi && cur < opts\.length\)/);
   assert.match(script, /if \(a\.at >= qs\.length\) \{\n    if \(k === "Enter" && gotOf\(x, a\)\) \{ sendAnswers\(x\); return true; \}/);
   assert.match(script, /if \(x\?\.asks\) nextAsk\(x\);/);
@@ -491,4 +491,27 @@ test("計画の項目の名前：run の塊を書いたいちばん新しい答�
   assert.equal(runSrc(x, { who: "human", run: "make key" }), 2);
   assert.equal(runSrc(x, { who: "human", run: "other" }), null);
   assert.equal(runSrc(x, { run: "make key" }), null);
+});
+
+test("押すコマンドを質問の欄に：計画の人がやる項目の run をタブに並べ、H/L は質問・コマンド・見直す面の順に回る", () => {
+  const pick = (name) => script.match(new RegExp(`^(?:const ${name} = [\\s\\S]*?^\\};|const ${name} = .*;|function ${name}\\([\\s\\S]*?^\\})$`, "m"))[0];
+  let drawn = 0;
+  const make = new Function("render", `const answers = new Map();\n${pick("answerOf")}\n${pick("runsOf")}\n${pick("panesOf")}\n${pick("stepPane")}\nreturn { answerOf, runsOf, panesOf, stepPane };`);
+  const ui = make(() => drawn++);
+  const x = { id: 1, asks: { seq: 3, questions: [{ title: "a", options: [] }, { title: "b", options: [] }] },
+    plan: [{ text: "鍵を作る", who: "human", status: "plan", run: "make key" }, { text: "済んだ", who: "human", status: "done", run: "ls" }, { text: "自分の", status: "doing", run: "x" }] };
+  assert.deepEqual(ui.runsOf(x).map((r) => r.i), [0]);
+  const a = ui.answerOf(x);
+  const at = () => (a.run != null ? `r${a.run}` : `q${a.at}`);
+  const seen = [];
+  for (let i = 0; i < 4; i++) { ui.stepPane(x, 1); seen.push(at()); }
+  assert.deepEqual(seen, ["q1", "r0", "q2", "q0"]);
+  ui.stepPane(x, -1);
+  assert.equal(at(), "q2");
+  // 質問がなければ、コマンドの面だけを回る（見直す面はない）
+  const y = { id: 2, plan: x.plan };
+  assert.deepEqual(ui.panesOf(y).list, [{ run: 0 }]);
+  // 見せ方：コマンドの全文と ▶（押す前に読める）。Enter で動かす
+  assert.match(script, /<pre class="rcmd">\$\{esc\(r\.it\.run\)\}<\/pre>/);
+  assert.match(script, /if \(k === "Enter" && r && !runs\.get\(runKey\(x\.id, r\.it\.run\)\)\?\.busy\) \{ runIt\(x\.id, r\.it\.run\); return true; \}/);
 });
