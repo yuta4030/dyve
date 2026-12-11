@@ -1052,3 +1052,35 @@ test("引き継ぎの頼み：仕上げと同じ道で、止まっていれば�
   say("続き", a);
   assert.doesNotMatch(procs[0].writes.at(-1), /引き継いで/);
 });
+
+test("引き継ぎ：裏に回した Bash のコマンドを拾い、引き継いで起こしたセッションが記号を継いで、見張りのコマンドを受け取る", async () => {
+  const { log, sessions, say, procs, answer } = setup();
+  const a = sessions.open("CI");
+  say("CI を待って", a);
+  const p = procs[0];
+  const cmd = "until gh run view 1 --json status | grep -q completed; do sleep 60; done";
+  p.emit({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "b1", name: "Bash", input: { command: cmd, description: "CI の終わりを待つ", run_in_background: true } }] } });
+  p.emit({ type: "system", subtype: "task_started", task_id: "t1", tool_use_id: "b1", description: "CI の終わりを待つ" });
+  log.add("plan", { session: a, items: [{ text: "CI を待つ", status: "wait", watch: "CI の終わりを待つ" }] });
+  const x = log.state.sessions.find((y) => y.id === a);
+  assert.deepEqual(x.agentCmds, [cmd]);
+  await answer(0);
+  // 引き継ぎを頼んだときの見張りを覚える
+  log.add("fold", { session: a, on: true, finish: true, handoff: true });
+  assert.deepEqual(x.handoff.watches, [{ text: "CI を待つ", watch: "CI の終わりを待つ", cmd }]);
+  const b = sessions.spawnBy(a, "CI の続きを見る", "CI");
+  const y = log.state.sessions.find((z) => z.id === b);
+  // 記号を継ぎ、前のほうは ′ を付ける
+  assert.equal(y.sym, "A");
+  assert.equal(y.from, a);
+  assert.equal(x.sym, "A′");
+  assert.equal(x.next, b);
+  // 見張りのコマンドをそのまま添える
+  assert.match(procs[1].writes[0], /CI の続きを見る[\s\S]*引き継ぎ元が裏で回していた見張り[\s\S]*watch：CI の終わりを待つ[\s\S]*until gh run view 1/);
+  // 二つ目からはふつうに起こす
+  const c = sessions.spawnBy(a, "別の仕事", "別");
+  assert.equal(log.state.sessions.find((z) => z.id === c).sym, "B");
+  // 引き継ぎでないときは記号を継がない
+  const d = sessions.spawnBy(b, "もう一つ", "もう");
+  assert.equal(log.state.sessions.find((z) => z.id === d).sym, "C");
+});

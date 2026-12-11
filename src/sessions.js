@@ -30,7 +30,12 @@ const MCP_POLL = 500;
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 // 人が畳もうとしたときに、セッションに頼む仕上げ
 // 人が新しいセッションに引き継いで起こし直したい（文脈が大きくなった・区切りがいい）：引き継ぎを書いて open で起こし、done で畳む
-export const HANDOFF_NOTE = "［dyve：人が、このパネルを新しいセッションに引き継いで起こし直したい（文脈が大きくなった・区切りがいいなど）。次の順でやる。1. 答えている途中のことは、区切りのいいところまで進めるか、やり残しにする。裏で回している見張りやサブエージェントは、止めてから引き継ぐ（新しいセッションで張り直せるように、何を待っていたかを書く）。2. 引き継ぎの頼み文を書く：この仕事の頼み（何を達成するか）・決めたことと理由・いまどこまで来たか・次にやること（plan の残り）・触っているファイルやブランチ・人に聞いて答えを待っていること・人の好みや言われた注意。新しいセッションはこの会話を読めないので、それだけで続きから進められるように書く。ただし調べた中身を写し直さず、ファイルや URL の場所で指す。3. dyve の open で、その頼み文と今と同じ名前の新しいセッションを一つ起こす。4. dyve の done を呼び、起こした記号を一言で答える（このパネルは畳まれる。話しかけなければ起きない）。いま止めると壊れる作業の途中など、引き継ぐべきでない理由があれば、open も done も呼ばずにその理由を一言で答える（パネルは開いたまま残る）］";
+export const HANDOFF_NOTE = "［dyve：人が、このパネルを新しいセッションに引き継いで起こし直したい（文脈が大きくなった・区切りがいいなど）。次の順でやる。1. 答えている途中のことは、区切りのいいところまで進めるか、やり残しにする。裏で回している見張りやサブエージェントは、止めてから引き継ぐ。plan の wait の項目に watch を書いた見張りは、dyve がそのコマンドを新しいセッションに渡して回し直させるので、頼み文に写さなくてよい（watch を書いていない見張りは、何を待っていたかとコマンドを頼み文に書く）。2. 引き継ぎの頼み文を書く：この仕事の頼み（何を達成するか）・決めたことと理由・いまどこまで来たか・次にやること（plan の残り）・触っているファイルやブランチ・人に聞いて答えを待っていること・人の好みや言われた注意。新しいセッションはこの会話を読めないので、それだけで続きから進められるように書く。ただし調べた中身を写し直さず、ファイルや URL の場所で指す。3. dyve の open で、その頼み文と今と同じ名前の新しいセッションを一つ起こす（新しいセッションがこのパネルの記号を継ぎ、このパネルの記号には「′」が付く）。4. dyve の done を呼び、引き継いだと一言で答える（このパネルは畳まれる。話しかけなければ起きない）。いま止めると壊れる作業の途中など、引き継ぐべきでない理由があれば、open も done も呼ばずにその理由を一言で答える（パネルは開いたまま残る）］";
+
+// 引き継ぎ元が裏で回していた見張り：新しいセッションに、同じコマンドで回し直してもらう
+export function handoffWatchNote(watches) {
+  return `［dyve：引き継ぎ元が裏で回していた見張り。最初に、それぞれ同じコマンドを Bash の run_in_background で回し直し（description は watch と同じ文に）、plan に wait の項目として並べ、watch にその文を書く。待っていたものがもう済んでいても、コマンドがすぐ終わって知らせが届く\n${watches.map((w) => `- ${oneLine(w.text)}（watch：${oneLine(w.watch)}）\n\`\`\`sh\n${w.cmd}\n\`\`\``).join("\n")}］`;
+}
 
 export const FINISH_NOTE = "［dyve：人がこのパネルを閉じようとしている（一覧で畳む）。閉じる前に仕上げる：計画に残っているあなたの項目・書きかけのファイル・裏で回している見張りやサブエージェントがあれば片付け、plan を今に合わせる。外に届くこと（push・投稿・デプロイ・送る）は頼まれていなければやらず、やり残しとして答えに書く。仕上げて閉じてよければ dyve の done を呼び、何を片付けたかを一言で答える（パネルは畳まれ、また話しかければ続きから動く）。閉じるべきでない理由（外のものを待っている・人に決めてもらうことがある・頼まれたことが終わっていない）があれば、done を呼ばずにその理由を一言で答える（パネルは開いたまま残る）］";
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
@@ -262,10 +267,11 @@ export class Sessions {
   // 新しいセッション。返すのはその番号
   // temp：名前が仮（発言の頭から付けた）。セッションに、中身から付け直すよう頼む
   // room：起きる場所（係が決めた場所。なければ既定の場所）
-  open(name, temp = false, room = null) {
+  // from：引き継ぎ元のセッション（記号を継ぐ）
+  open(name, temp = false, room = null, from = null) {
     const id = Math.max(0, ...this.log.state.sessions.map((x) => x.id)) + 1;
     // 起きる場所は、開いたときの場所で決める（あとで既定が変わっても、続きは同じ場所で）
-    this.log.add("open", { session: id, name, room: room ?? this.log.state.room ?? this.room, ...(temp ? { temp: true } : {}) });
+    this.log.add("open", { session: id, name, room: room ?? this.log.state.room ?? this.room, ...(temp ? { temp: true } : {}), ...(from != null ? { from } : {}) });
     return id;
   }
 
@@ -358,14 +364,14 @@ export class Sessions {
     const x = this.log.state.sessions.find((y) => y.id === session);
     // live：裏で動いているもの（サブエージェント・裏のシェルなど）。鍵は道具の呼び出しの ID か、タスクの ID
     // used・window：いまのコンテキストの大きさと窓（トークン）。stopping：interrupt を頼んで、ターンの終わりを待っている
-    const p = { busy: false, says: [], sent: [], stopped: false, stopping: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map(), kind: new Map(), since: new Map(), ctrl: new Map(), used: null, window: x.ctx?.window ?? null, resumed: !!x.claude, cum: null };
+    const p = { busy: false, says: [], sent: [], stopped: false, stopping: false, quiet: false, timer: null, claude: x.claude, live: new Map(), bg: new Set(), tasks: new Map(), kind: new Map(), since: new Map(), cmd: new Map(), calls: new Map(), ctrl: new Map(), used: null, window: x.ctx?.window ?? null, resumed: !!x.claude, cum: null };
     // 種類：agent（サブエージェント）・bgagent（裏のサブエージェント）・shell（裏のコマンドなど）
     const sync = () => {
       const all = [...p.live.keys()];
       const now = [...p.live.values()], keys = all.map((k) => (this.taskOf(p, k) ? k : null));
-      const kinds = all.map((k) => p.kind.get(k) ?? "shell"), since = all.map((k) => p.since.get(k) ?? null);
+      const kinds = all.map((k) => p.kind.get(k) ?? "shell"), since = all.map((k) => p.since.get(k) ?? null), cmds = all.map((k) => p.cmd.get(k) ?? null);
       const y = this.log.state.sessions.find((z) => z.id === session), was = y?.agents ?? [], wasKeys = y?.agentKeys ?? [], wasKinds = y?.agentKinds ?? [];
-      if (now.length !== was.length || now.some((n, i) => n !== was[i] || keys[i] !== (wasKeys[i] ?? null) || kinds[i] !== wasKinds[i])) this.log.add("agents", { session, live: now, keys, kinds, since });
+      if (now.length !== was.length || now.some((n, i) => n !== was[i] || keys[i] !== (wasKeys[i] ?? null) || kinds[i] !== wasKinds[i])) this.log.add("agents", { session, live: now, keys, kinds, since, cmds });
       // 裏のものが終わって、答えてもいなければ、しばらく待って閉じる
       if (!now.length && !p.busy && !p.quiet && this.procs.get(session) === p) this.rest(session, p);
     };
@@ -411,6 +417,9 @@ export class Sessions {
         p.kind.set(key, p.agents?.has(key) || ev.task_type === "local_agent" ? "bgagent" : "shell");
         if (!p.since.has(key)) p.since.set(key, new Date().toISOString());
         if (!p.live.has(key)) p.live.set(key, clip(oneLine(ev.description || "裏の作業"), 30));
+        // 裏に回した Bash のコマンド（引き継ぐときに、新しいセッションへそのまま渡す）
+        const cmd = ev.tool_use_id && p.calls.get(ev.tool_use_id);
+        if (cmd) { p.cmd.set(key, cmd); p.calls.delete(ev.tool_use_id); }
         sync();
       }
       if (ev.type === "system" && ev.subtype === "task_notification" && (ev.task_id || ev.tool_use_id)) {
@@ -449,6 +458,7 @@ export class Sessions {
           }
           if (c.type === "text" && c.text.trim()) this.log.add("step", { session, what: "text", text: c.text.trim() });
           if (c.type === "tool_use") {
+            if (c.name === "Bash" && c.input?.run_in_background && c.id && typeof c.input.command === "string") p.calls.set(c.id, c.input.command);
             // サブエージェントを呼んだら、その中の出来事に付ける名前を覚える
             if ((c.name === "Agent" || c.name === "Task") && c.id) {
               const name = clip(oneLine(c.input?.description || c.input?.subagent_type || "サブエージェント"), 30);
@@ -905,7 +915,10 @@ export class Sessions {
   spawnBy(by, text, name = "") {
     const me = this.log.state.sessions.find((x) => x.id === by);
     if (!me) return null;
-    const id = this.open(name || tempName(text), !name, me.room ?? null);
+    // 引き継ぎで起こすもの（引き継ぎを頼まれて畳み待ちのセッションの、最初の一つ）：記号を継ぎ、見張りのコマンドを添える
+    const from = me.closing && me.handoff ? me : null;
+    if (from?.handoff.watches.length) text += `\n\n${handoffWatchNote(from.handoff.watches)}`;
+    const id = this.open(name || tempName(text), !name, me.room ?? null, from?.id ?? null);
     const r = this.log.add("say", { text, to: id, by, spawn: true });
     this.send(id, r.seq);
     return id;

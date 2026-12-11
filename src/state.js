@@ -10,7 +10,8 @@
 //                                          ref・from・quote は発言の「それ」が指すもの（前の発言の id、セッションとそのときの最後の答え）
 //   fold  { session, on, finish }          人がカードを畳んだ（on）・広げた。finish は、畳む前にセッションに仕上げてもらう（畳み待ち。
 //                                          そのターンを done で終えたら畳み、done なしで終えたら開いたまま。畳み待ちでもう一度畳めば、止まりしだい畳む）
-//                                          handoff は、畳む前に引き継ぎを書いて open で新しいセッションを起こしてもらう（引き継いで起こし直す）
+//                                          handoff は、畳む前に引き継ぎを書いて open で新しいセッションを起こしてもらう（引き継いで起こし直す。
+//                                          そのとき裏で回っている見張りのコマンドを覚え、新しいセッションに渡す）。auto は設定で dyve が自分で頼んだもの
 //   low   { session, on }                  人がカードを後回しにした（on）・戻した。開いたまま一覧の後ろで薄く出る。動きだしても戻さない
 //   cancel { say }                         人が発言を取り消した
 //   rewind { session, say, files }         人がセッションを、その発言の手前まで巻き戻した（say はターンの最初の発言。files ならファイルも戻した）
@@ -23,7 +24,8 @@
 //   kask  { say, title, why, options }     係が、その発言の届け先を人に聞いた（発言の下に選択肢が出る）。人が答えるまで届けない
 //   kanswer { say, answer }                人が係の問いに答えた（空ならおまかせ）。係がその答えを添えて読み直す
 //   kreply { say, text | error }          係が dyve の様子についての問いに答えた。チャットに出す
-//   agents { session, live, keys, kinds, since } セッションの中で裏で動いているもの（サブエージェントなど）の名前。変わったときだけ
+//   agents { session, live, keys, kinds, since, cmds } セッションの中で裏で動いているもの（サブエージェントなど）の名前。変わったときだけ。
+//                                          cmds は裏に回した Bash のコマンド（わかるものだけ。引き継ぐときに渡す）
 //                                          keys は、一つずつ止められるものの鍵（止められないものは null）
 //                                          kinds は種類（agent：サブエージェント・bgagent：裏のサブエージェント・shell：裏のコマンドなど）、since は動きはじめた時刻
 //   halt  { session, names }               人が、裏で動いているものを止めた（その名前）
@@ -47,7 +49,8 @@
 //                                          そのターンの答えはチャットに流さず、カードの答えも前のままにする
 //   check { session, index, text, done, by } 人が、計画の「人がやる」項目を押して済みにした（done が false なら戻した）。セッションには次に伝える。
 //                                          by が dyve なら、項目の run を人が押して終了コード 0 で終わったので dyve が済みにした
-//   open  { session, name, room, temp }    新しいセッション（room はそのセッションが起きる場所。temp は名前が仮：発言の頭から付けた）
+//   open  { session, name, room, temp, from } 新しいセッション（room はそのセッションが起きる場所。temp は名前が仮：発言の頭から付けた。
+//                                          from は引き継ぎ元：その記号を継ぎ、引き継ぎ元の記号には ′ を付ける）
 //   room  { path }                         人が、既定の場所を変えた（扱う場所にも足す）
 //   turn  { session, says }                セッションに発言を渡した（答えている途中なら差し込み）。says が空なら、差し込まれた発言でまた動きだした
 //   bind  { session, claude }              Claude Code の会話の ID が届いた（立て直しても続きを頼めるように、すぐ書く）
@@ -86,7 +89,8 @@ export function symOf(n) {
 //   close：人が畳むとき（finish は、やり残しがありそうならセッションに仕上げてもらってから畳む。now はすぐ畳む）
 //   pair：質問が出ているカード（side は幅があれば二枚分で左に答え・右に質問、stack は一枚分で答えの下に質問）
 //   diff・out・think・subtext：覗いた画面に出すもの（書き換えの差分・道具の結果・考え・サブエージェントの文）
-export const SETTINGS = { send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [false, true], opener: ["os", "vscode"], keys: ["plain", "vim"], pair: ["side", "stack"], close: ["finish", "now"],
+//   handoff：文脈が大きくなったセッションの引き継ぎ（hand は人がチップを押す、auto は見張りで外を待っているものを dyve が引き継ぐ）
+export const SETTINGS = { send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [false, true], opener: ["os", "vscode"], keys: ["plain", "vim"], pair: ["side", "stack"], close: ["finish", "now"], handoff: ["hand", "auto"],
   diff: [true, false], out: [true, false], think: [true, false], subtext: [true, false] };
 const defaults = () => Object.fromEntries(Object.entries(SETTINGS).map(([k, v]) => [k, v[0]]));
 
@@ -140,10 +144,31 @@ export const shown = (state) => state.sessions.filter((x) => !x.hidden);
 // 計画の wait の項目の watch（見張りのコマンドの description）が、いま裏で動いているものに当たるか。
 // 裏のものの名前は description を一行にして 30 字で切ったもの（切ったら「…」）、watch は 80 字で切ったもの
 export function watched(x, it) {
+  return watchedAt(x, it) >= 0;
+}
+// その見張りに当たる、裏で動いているものの位置（なければ -1）
+export function watchedAt(x, it) {
   const cut = (s) => { s = String(s ?? "").replace(/\s+/g, " ").trim(); return s.endsWith("…") ? [s.slice(0, -1), true] : [s, false]; };
   const [w, wc] = cut(it?.watch);
-  if (!w) return false;
-  return (x?.agents ?? []).some((name) => { const [n, nc] = cut(name); return n === w || (nc && w.startsWith(n)) || (wc && n.startsWith(w)); });
+  if (!w) return -1;
+  return (x?.agents ?? []).findIndex((name) => { const [n, nc] = cut(name); return n === w || (nc && w.startsWith(n)) || (wc && n.startsWith(w)); });
+}
+// 文脈がこれより大きいと、引き継ぐと軽くなる（画面の CTX_HOT と同じ）
+export const CTX_HOT = 200000;
+// 自動で引き継ぐのは、止まってからこれだけ経ったもの（見張りを張り直した直後や、人が読んでいるところを避ける）
+export const AUTO_QUIET = 2 * 60 * 1000;
+// 自動で引き継ぐか：文脈が大きく、止まっていて人に聞いていることがなく、計画が外を待っていて（保留）、
+// 裏で動いているのは見張り（裏のコマンド）だけで、その見張りのコマンドがわかっている（新しいセッションで回し直せる）。サブエージェントは移せないので待つ
+export function autoHandoffDue(x, now) {
+  if (!x || x.hidden || x.folded || x.closing || x.autoTried || (x.ctx?.used ?? 0) < CTX_HOT || !held(x)) return false;
+  if (!x.agents?.length || (x.agentKinds ?? []).some((k) => k !== "shell")) return false;
+  const watches = watchCmds(x);
+  if (!watches.length || (x.plan ?? []).some((it) => it.status === "wait" && it.watch && !watches.some((w) => w.watch === it.watch))) return false;
+  return now - Date.parse(x.endedAt ?? 0) >= AUTO_QUIET;
+}
+// 計画の待っている項目のうち、見張りが裏で動いていてコマンドがわかるもの：{ text, watch, cmd }
+export function watchCmds(x) {
+  return (x?.plan ?? []).filter((it) => it.status === "wait" && it.watch).map((it) => ({ text: it.text, watch: it.watch, cmd: x.agentCmds?.[watchedAt(x, it)] ?? null })).filter((w) => w.cmd);
 }
 // 見張りが止まっている待ちの項目：wait で watch があり、裏に当たるものがない（セッションが動いているあいだは張り直しの途中かもしれないので数えない）
 export const unwatched = (x) => (x?.status === "run" ? [] : (x?.plan ?? []).filter((it) => it.status === "wait" && it.watch && !watched(x, it)));
@@ -210,7 +235,7 @@ export const KINDS = {
   k2: (b) => ({ session: need(b.session, "セッション"), act: need(K2ACTS.includes(b.act) ? b.act : null, "k2down の記録の種類"),
     rules: (Array.isArray(b.rules) ? b.rules : []).map(String).filter((id) => /^R(-[0-9a-z]{5}|\d{3,})$/.test(id)).slice(0, 20),
     ...(b.decision ? { decision: String(b.decision).slice(0, 80) } : {}), ...(b.proposal && /^P-[0-9a-z]{5}$/.test(b.proposal) ? { proposal: String(b.proposal) } : {}) }),
-  open: (b) => ({ session: need(b.session, "セッション"), name: String(b.name ?? "").trim() || "頼まれたこと", ...(b.room ? { room: String(b.room) } : {}), ...(b.temp ? { temp: true } : {}) }),
+  open: (b) => ({ session: need(b.session, "セッション"), name: String(b.name ?? "").trim() || "頼まれたこと", ...(b.room ? { room: String(b.room) } : {}), ...(b.temp ? { temp: true } : {}), ...(Number.isInteger(b.from) ? { from: b.from } : {}) }),
   name: (b) => b.by === "human"
     ? { session: need(b.session, "セッション"), name: String(b.name ?? "").replace(/\s+/g, " ").trim().slice(0, 30), by: "human" }
     : { session: need(b.session, "セッション"), name: need(String(b.name ?? "").trim().slice(0, 30), "名前") },
@@ -220,7 +245,8 @@ export const KINDS = {
   agents: (b) => ({ session: need(b.session, "セッション"), live: (Array.isArray(b.live) ? b.live : []).map(String),
     ...(Array.isArray(b.keys) && b.keys.some((k) => k != null) ? { keys: b.keys.map((k) => (k == null ? null : String(k))) } : {}),
     ...(Array.isArray(b.kinds) && b.kinds.length ? { kinds: b.kinds.map((k) => (AGENT_KINDS.includes(k) ? k : "shell")) } : {}),
-    ...(Array.isArray(b.since) && b.since.some((t) => t != null) ? { since: b.since.map((t) => (t == null ? null : String(t))) } : {}) }),
+    ...(Array.isArray(b.since) && b.since.some((t) => t != null) ? { since: b.since.map((t) => (t == null ? null : String(t))) } : {}),
+    ...(Array.isArray(b.cmds) && b.cmds.some((c) => c != null) ? { cmds: b.cmds.map((c) => (c == null ? null : String(c).slice(0, 2000))) } : {}) }),
   halt: (b) => ({ session: need(b.session, "セッション"), names: (Array.isArray(b.names) ? b.names : []).map(String) }),
   cut: (b) => ({ session: need(b.session, "セッション"), turn: !!b.turn, lost: (Array.isArray(b.lost) ? b.lost : []).map(String) }),
   restart: (b) => ({ session: need(b.session, "セッション"), lost: (Array.isArray(b.lost) ? b.lost : []).map(String) }),
@@ -242,7 +268,7 @@ export const KINDS = {
   rewind: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), ...(b.files ? { files: true } : {}) }),
   prompt: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), uuid: String(need(b.uuid, "ID")) }),
   cancel: (b) => ({ say: need(b.say, "発言") }),
-  fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on, ...(b.on && b.finish ? { finish: true } : {}), ...(b.on && b.finish && b.handoff ? { handoff: true } : {}) }),
+  fold: (b) => ({ session: need(b.session, "セッション"), on: !!b.on, ...(b.on && b.finish ? { finish: true } : {}), ...(b.on && b.finish && b.handoff ? { handoff: true } : {}), ...(b.on && b.finish && b.handoff && b.auto ? { auto: true } : {}) }),
   low: (b) => ({ session: need(b.session, "セッション"), on: !!b.on }),
   asks: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(Array.isArray(b.keep) ? { keep: b.keep.filter(Number.isInteger) } : {}),
     ...(["session", "human", "dyve"].includes(b.by) ? { by: b.by } : {}),
@@ -400,7 +426,7 @@ export function step(state, r) {
     case "agents": {
       const x = ses(r.session);
       if (x) {
-        x.agents = r.live; x.agentKeys = r.keys ?? []; x.agentKinds = r.kinds ?? []; x.agentSince = r.since ?? [];
+        x.agents = r.live; x.agentKeys = r.keys ?? []; x.agentKinds = r.kinds ?? []; x.agentSince = r.since ?? []; x.agentCmds = r.cmds ?? [];
         // サブエージェントのいまの道具は、動いているものの分だけ残す
         if (x.subLast) x.subLast = Object.fromEntries(Object.entries(x.subLast).filter(([n]) => r.live.includes(n)));
       }
@@ -419,7 +445,7 @@ export function step(state, r) {
       x.flow.push({ who: "note", text: `起動し直した${r.lost.length ? `。裏で動いていた ${r.lost.join("・")} も止まった` : ""}` });
       // 起こし直して、起動し直したと伝える（次のターンの頭で）
       x.cut = { turn: false, lost: r.lost, by: "human" };
-      x.agents = []; x.agentKinds = []; x.agentSince = [];
+      x.agents = []; x.agentKinds = []; x.agentSince = []; x.agentCmds = [];
       x.agentKeys = [];
       // MCP は次に起きたときにつなぐ
       if (x.mcp) x.mcp = x.mcp.map((m) => (m.status === "disabled" ? m : { name: m.name, status: "later" }));
@@ -501,7 +527,13 @@ export function step(state, r) {
       if (r.finish) {
         x.closing = true;
         x.finished = false;
-        if (r.handoff) x.flow.push({ who: "note", text: "新しいセッションに引き継ぐよう頼んだ" });
+        // 引き継ぐときは、いま裏で回っている見張りのコマンドを覚えておく（新しいセッションに渡して回し直してもらう）
+        if (r.handoff) {
+          x.handoff = { watches: watchCmds(x) };
+          // 自動で頼むのは一度だけ（セッションが引き継がない理由を答えたら、繰り返し頼まない。人はチップで頼める）
+          if (r.auto) x.autoTried = true;
+          x.flow.push({ who: "note", text: r.auto ? "文脈が大きいまま外を待っているので、新しいセッションに引き継ぐよう頼んだ（自動）" : "新しいセッションに引き継ぐよう頼んだ" });
+        } else delete x.handoff;
         break;
       }
       // 畳み待ちで動いているものをもう一度畳んだ：止まりしだい畳む
@@ -520,9 +552,20 @@ export function step(state, r) {
       if (s.session != null) orphan(s.session);
       break;
     }
-    case "open":
-      state.sessions.push({ id: r.session, sym: freeSym(state), name: r.name, at: r.at, opened: r.seq, status: "idle", claude: null, flow: [], last: "", room: r.room ?? null, ...(r.temp ? { temp: true } : {}) });
+    case "open": {
+      // 引き継いで起こしたもの：前のセッションの記号を継ぎ、前のほうは「′」を付けた記号にする（人が呼ぶ記号と p:X の札が新しいほうを指すように）
+      const old = r.from != null ? ses(r.from) : null;
+      const sym = old ? old.sym : freeSym(state);
+      state.sessions.push({ id: r.session, sym, name: r.name, at: r.at, opened: r.seq, status: "idle", claude: null, flow: [], last: "", room: r.room ?? null, ...(r.temp ? { temp: true } : {}), ...(old ? { from: old.id } : {}) });
+      if (old) {
+        let prime = `${sym}′`;
+        while (state.sessions.some((y) => y.sym === prime)) prime += "′";
+        old.sym = prime;
+        old.next = r.session;
+        delete old.handoff;
+      }
       break;
+    }
     case "turn": {
       const x = ses(r.session);
       if (!x) break;
@@ -595,7 +638,7 @@ export function step(state, r) {
         // いっしょに止まったもの・動いたままのものと、画面に残した質問を書く
         x.flow.push({ who: "note", text: `止めた${r.lost?.length ? `。裏で動いていた ${r.lost.join("・")} も止まった` : ""}${r.kept?.length ? `。裏の ${r.kept.join("・")} は動いたまま` : ""}${x.asks ? "。質問は画面に残してある" : ""}` });
         // ターンだけを止めたときは、裏のものは動いたまま
-        if (!r.kept?.length) { x.agents = []; x.agentKeys = []; x.agentKinds = []; x.agentSince = []; }
+        if (!r.kept?.length) { x.agents = []; x.agentKeys = []; x.agentKinds = []; x.agentSince = []; x.agentCmds = []; }
         break;
       }
       // 見張りを張り直しただけのターン：答えはチャットに流さず、カードの答えと状態も前のまま（流れには一行残す）

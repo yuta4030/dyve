@@ -225,7 +225,7 @@ test("付け替えた発言は、前のセッションが止まっても答え�
 
 test("設定：決まった名前と値だけ変えられ、立て直しても残る", () => {
   const log = new Log();
-  assert.deepEqual(log.state.settings, { send: "pause", pause: 2, fair: false, opener: "os", keys: "plain", pair: "side", close: "finish", diff: true, out: true, think: true, subtext: true });
+  assert.deepEqual(log.state.settings, { send: "pause", pause: 2, fair: false, opener: "os", keys: "plain", pair: "side", close: "finish", handoff: "hand", diff: true, out: true, think: true, subtext: true });
   log.add("set", { key: "fair", value: true });
   log.add("set", { key: "pause", value: 3 });
   assert.equal(log.state.settings.fair, true);
@@ -320,4 +320,28 @@ test("取り消しで外れたセッションの記号は、そのボードで�
   log.add("reset", {});
   log.add("open", { session: 4, name: "明日" });
   assert.equal(log.state.sessions[3].sym, "B");
+});
+
+test("自動で引き継ぐ：文脈が大きく、保留で、裏は見張りだけでコマンドがわかり、止まって 2 分経ったものだけ。一度だけ", async () => {
+  const { autoHandoffDue } = await import("../src/state.js");
+  const log = new Log();
+  log.add("open", { session: 1, name: "CI" });
+  log.add("turn", { session: 1, says: [] });
+  log.add("agents", { session: 1, live: ["CI を待つ"], kinds: ["shell"], cmds: ["until x; do sleep 60; done"] });
+  log.add("plan", { session: 1, items: [{ text: "CI", status: "wait", watch: "CI を待つ" }] });
+  log.add("ctx", { session: 1, used: 250000, window: 1000000 });
+  log.add("end", { session: 1, result: "待っている" });
+  const x = log.state.sessions[0], t = Date.parse(x.endedAt);
+  assert.equal(autoHandoffDue(x, t + 60 * 1000), false);
+  assert.equal(autoHandoffDue(x, t + 3 * 60 * 1000), true);
+  // 文脈が小さい・人に聞いている・サブエージェントがいる・見張りのコマンドがわからない、なら引き継がない
+  assert.equal(autoHandoffDue({ ...x, ctx: { used: 100000 } }, t + 3e5), false);
+  assert.equal(autoHandoffDue({ ...x, asks: { questions: [{}] } }, t + 3e5), false);
+  assert.equal(autoHandoffDue({ ...x, agents: ["CI を待つ", "調べ"], agentKinds: ["shell", "bgagent"] }, t + 3e5), false);
+  assert.equal(autoHandoffDue({ ...x, agentCmds: [] }, t + 3e5), false);
+  assert.equal(autoHandoffDue({ ...x, agents: [], agentKinds: [] }, t + 3e5), false);
+  // 一度頼んだら（引き継がない理由を答えても）もう頼まない
+  log.add("fold", { session: 1, on: true, finish: true, handoff: true, auto: true });
+  assert.equal(x.autoTried, true);
+  assert.match(x.flow.at(-1).text, /自動/);
 });

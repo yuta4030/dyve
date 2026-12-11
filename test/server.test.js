@@ -343,3 +343,34 @@ test("作業する場所を変える：あるフォルダだけ。画面から�
   assert.match(fsm.readFileSync(ran[0], "utf8"), new RegExp(`cd '${pathm.join(room, "sub")}'`));
   server2.closeAll();
 });
+
+test("自動で引き継ぐ：設定で選んだときだけ、見回りで条件に合うセッションに引き継ぎを頼む", async () => {
+  const log = new Log(), asked = [];
+  const sessions = { finish: (id, note) => asked.push([id, note]), unfinish: () => {} };
+  const server = createServer({ log, sessions, autoTick: 20 });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  log.add("open", { session: 1, name: "CI" });
+  log.add("turn", { session: 1, says: [] });
+  log.add("agents", { session: 1, live: ["CI を待つ"], kinds: ["shell"], cmds: ["until x; do sleep 60; done"] });
+  log.add("plan", { session: 1, items: [{ text: "CI", status: "wait", watch: "CI を待つ" }] });
+  log.add("ctx", { session: 1, used: 250000, window: 1000000 });
+  log.add("end", { session: 1, result: "待っている" });
+  log.state.sessions[0].endedAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const wait = () => new Promise((r) => setTimeout(r, 80));
+  await wait();
+  assert.equal(asked.length, 0);
+  log.add("set", { key: "handoff", value: "auto" });
+  await wait();
+  assert.equal(asked.length, 1);
+  assert.match(asked[0][1], /引き継いで起こし直したい/);
+  const x = log.state.sessions[0];
+  assert.equal(x.closing, true);
+  assert.equal(x.handoff.watches[0].cmd, "until x; do sleep 60; done");
+  // 引き継がない理由を答えて開いたままでも、もう頼まない
+  log.add("turn", { session: 1, says: [] });
+  log.add("end", { session: 1, result: "いまは引き継がない" });
+  x.endedAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  await wait();
+  assert.equal(asked.length, 1);
+  server.closeAll();
+});

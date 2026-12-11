@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import crypto from "node:crypto";
-import { shown } from "./state.js";
+import { shown, autoHandoffDue } from "./state.js";
 import { quick, toKakari, places } from "./kakari.js";
 import { ownFile, GLOSSARY } from "./user.js";
 import { answer as mcpAnswer, answerKakari } from "./mcp.js";
@@ -24,6 +24,8 @@ const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 const LOCAL_HOST = new Set(["localhost", "127.0.0.1", "[::1]"]);
 // 記録が続けて増えるときは、まとめて一度だけ流す（ミリ秒）
 const BATCH = 50;
+// 自動で引き継ぐかを見回る間
+const AUTO_TICK = 30 * 1000;
 
 // sessions：取り消す・止める・届け先を変える（なければその口は断る）
 // room：押したシェルを動かす場所（なければその口は断る）
@@ -31,7 +33,8 @@ const BATCH = 50;
 // imageDir：貼った画像を置く場所
 // terminal：押したシェルを動かすターミナルの窓を開く関数（テストで差し替える）。runDir：そのための小さなスクリプトと出力を置く場所
 // mcpKey：セッションに貸す道具の口の鍵（/mcp/<鍵>/<セッション>）。なければその口は開けない
-export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), imageDir = path.join(os.tmpdir(), "dyve-images"), mcpKey = null, k2down = null, roles = null, home = os.homedir() }) {
+// autoTick：自動で引き継ぐかを見回る間（ミリ秒。テストで縮める）
+export function createServer({ log, sessions = null, room = null, shell = process.env.SHELL || "/bin/sh", opener = openFile, terminal = openTerminal, runDir = path.join(os.tmpdir(), "dyve-runs"), imageDir = path.join(os.tmpdir(), "dyve-images"), mcpKey = null, k2down = null, roles = null, home = os.homedir(), autoTick = AUTO_TICK }) {
   const clients = new Set();
   // 記録に残さない知らせ（ターミナルで動いているシェルの出力）。画面の中だけで使う
   const emit = (event, data) => { const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of clients) res.write(chunk); };
@@ -65,6 +68,19 @@ export function createServer({ log, sessions = null, room = null, shell = proces
     if (log.state.sessions.find((y) => y.id === x.id)?.folded) sessions.close?.(x.id);
     return { record };
   };
+
+  // 新しいセッションに引き継いで起こし直す：セッションに引き継ぎを書いて open で起こしてもらい、done で畳む（畳み待ちと同じ道）
+  // auto：設定で選んだときに dyve が自分で頼んだもの（文脈が大きいまま、見張りで外を待っているとき）
+  const handoff = (x, auto = false) => {
+    const record = log.add("fold", { session: x.id, on: true, finish: true, handoff: true, ...(auto ? { auto: true } : {}) });
+    sessions.finish(x.id, HANDOFF_NOTE);
+    return record;
+  };
+  const autoTimer = sessions && setInterval(() => {
+    if (log.state.settings?.handoff !== "auto") return;
+    for (const x of shown(log.state)) if (autoHandoffDue(x, Date.now())) handoff(x, true);
+  }, autoTick);
+  autoTimer?.unref?.();
 
   const server = http.createServer(async (req, res) => {
     const json = (code, body) => {
@@ -228,15 +244,13 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         if (route === "POST /api/fold" && b.on && sessions) return json(200, { ok: true, ...fold(x) });
         return json(200, { ok: true, record: log.add(route === "POST /api/fold" ? "fold" : "low", { session: b.session, on: b.on }) });
       }
-      // 人が新しいセッションに引き継いで起こし直す：セッションに引き継ぎを書いて open で起こしてもらい、done で畳む（畳み待ちと同じ道）
+      // 人が新しいセッションに引き継いで起こし直す
       if (route === "POST /api/handoff") {
         const b = await readJson(req);
         const x = log.state.sessions.find((y) => y.id === b.session && !y.hidden);
         if (!x || !sessions) return json(404, { ok: false, message: "そのセッションはない" });
         if (x.closing) return json(409, { ok: false, message: "もう畳み待ち" });
-        const record = log.add("fold", { session: x.id, on: true, finish: true, handoff: true });
-        sessions.finish(x.id, HANDOFF_NOTE);
-        return json(200, { ok: true, record });
+        return json(200, { ok: true, record: handoff(x) });
       }
       // 人がカードの名前・頼みを直す（空なら、名前はセッションに任せ直し、頼みは起こした発言に戻す）
       if (route === "POST /api/name") {
@@ -359,6 +373,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
   });
   server.closeAll = () => {
     off();
+    clearInterval(autoTimer);
     clearTimeout(timer);
     for (const res of clients) res.end();
     clients.clear();
