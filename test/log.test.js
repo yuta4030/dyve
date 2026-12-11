@@ -28,7 +28,8 @@ test("追記して、立て直すと同じ状態に戻る。読めない行は�
   assert.deepEqual(b.state, a.state);
   const x = b.state.sessions[0];
   assert.equal(x.sym, "A");
-  assert.equal(x.status, "wait");
+  // 人に聞いていることも計画の残りもなく終えたので「終了」
+  assert.equal(x.status, "done");
   assert.equal(x.claude, "c1");
   assert.deepEqual(x.flow.map((f) => f.who), ["human", "tool"]);
   assert.deepEqual(b.state.chat, [{ say: 1 }, { reply: 1, text: "答えは 42", error: false }]);

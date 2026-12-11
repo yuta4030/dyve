@@ -221,7 +221,7 @@ test("MCP の口：鍵の合うものだけ答える。答えると質問を一�
   server.closeAll();
 });
 
-test("done：終えたと言ったターンは「終了」。また話しかけると動き、次のターンは言わなければ「待ち」", () => {
+test("終了：done と言ったターンと、人に聞いていることも計画の残りもなく終えたターンは「終了」。聞いている・計画が残っていれば「待ち」", () => {
   const log = setup();
   const s = log.add("say", { text: "料金調べて", to: 1 }).seq;
   log.add("turn", { session: 1, says: [s] });
@@ -232,8 +232,21 @@ test("done：終えたと言ったターンは「終了」。また話しかけ�
   const t = log.add("say", { text: "年払いも", to: 1 }).seq;
   log.add("turn", { session: 1, says: [t] });
   assert.equal(log.state.sessions[0].status, "run");
+  log.add("end", { session: 1, result: "年払いも調べた" });
+  assert.equal(log.state.sessions[0].status, "done");
+  // 人に聞いている
+  log.add("turn", { session: 1, says: [log.add("say", { text: "どっちがいい", to: 1 }).seq] });
+  call(log, "ask", { questions: [{ title: "払い方", options: [{ label: "月" }, { label: "年" }] }] });
   log.add("end", { session: 1, result: "どちらにする？" });
   assert.equal(log.state.sessions[0].status, "wait");
+  // 計画が残っている（人がやる項目・外を待つ項目も）
+  log.add("asks", { session: 1, questions: [] });
+  for (const items of [[{ text: "直す", status: "doing" }], [{ text: "鍵", status: "plan", who: "human" }], [{ text: "CI", status: "wait" }]]) {
+    log.add("turn", { session: 1, says: [log.add("say", { text: "続き", to: 1 }).seq] });
+    call(log, "plan", { items });
+    log.add("end", { session: 1, result: "途中" });
+    assert.equal(log.state.sessions[0].status, "wait");
+  }
 });
 
 test("plan：外のものを待つ項目（wait）と、人がやる項目（who: human）を持てる", () => {
@@ -253,15 +266,16 @@ test("done：計画にあなたの済んでいない項目が残っていれば�
   assert.doesNotMatch(call(log, "done", {}).result.content[0].text, /済んでいない/);
 });
 
-test("done：答えを書く前に呼ぶよう伝える。終えたあとに同じ答えを書き直しても、重ねて出さない", () => {
+test("done：仕上げか引き継ぎを頼まれたときだけ呼ぶよう伝える。終えたあとに同じ答えを書き直しても、重ねて出さない", () => {
   const done = TOOLS.find((t) => t.name === "done");
-  assert.match(done.description, /答えを書く前に呼ぶ/);
+  assert.match(done.description, /仕上げか引き継ぎを頼んだときだけ呼ぶ/);
+  assert.match(done.description, /ふだんのターンでは呼ばない/);
   const log = setup();
   const s = log.add("say", { text: "調べて" }).seq;
   log.add("route", { say: s, session: 1 });
   log.add("turn", { session: 1, says: [s] });
   log.add("step", { session: 1, what: "text", text: "答えは 42 です。" });
-  assert.match(call(log, "done", {}).result.content[0].text, /書き直さず/);
+  assert.match(call(log, "done", {}).result.content[0].text, /書き直さない/);
   log.add("step", { session: 1, what: "tool", text: "mcp__dyve__done" });
   log.add("step", { session: 1, what: "text", text: "答えは 42 です。\n" });
   log.add("step", { session: 1, what: "text", text: "答えは 42 です。" });
@@ -326,7 +340,7 @@ test("quiet：人の発言なしで起きたターンだけ。答えはチャッ
   assert.equal(call(log, "quiet", {}).result.isError, undefined);
   log.add("end", { session: 1, result: "まだ変化なし" });
   assert.deepEqual([x().last, x().endedAt, log.state.chat.length], [before.last, before.endedAt, before.chat]);
-  assert.deepEqual([x().status, x().folded], ["wait", true]);
+  assert.deepEqual([x().status, x().folded], ["done", true]);
   assert.equal(x().flow.at(-1).text, "見張りを張り直した");
   // 途中で人の発言が届いたら、ふつうに答える
   log.add("turn", { session: 1, says: [] });

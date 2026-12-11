@@ -106,8 +106,8 @@ export const TOOLS = [
   {
     name: "done",
     description: [
-      "頼まれたことを終えて、人に聞いていることも続けることもないときに、答えを書く前に呼ぶ。呼んだあとに答えを一度だけ書いて、ターンを終える（答えはそのあとの文が人に届く）。ターンが終わると、人の画面のカードが「待ち」ではなく「終了」になる。",
-      "カードは閉じない。人が続きを話しかければ、また動く。人に決めてもらうこと・答えを待っていることがあるときは呼ばない。",
+      "dyve が、畳む前の仕上げか引き継ぎを頼んだときだけ呼ぶ（仕上げた・引き継いだので、このパネルを畳んでいい、の合図）。呼んだあとに一言答えてターンを終える。",
+      "ふだんのターンでは呼ばない：終えたかは、人に聞いていることと計画の残りから dyve が決める（計画の項目が全部 done で、聞いていることがなければカードは「終了」）。",
     ].join(""),
     inputSchema: { type: "object", properties: {} },
   },
@@ -275,7 +275,7 @@ export function answer(log, session, m, send = null, pass = null, spawn = null) 
       // 計画を閉じ忘れたまま終えると、カードが作業中に見える。あなたの項目が残っていれば、書き直してもらう
       const left = (log.state.sessions.find((x) => x.id === session)?.plan ?? []).filter((it) => it.who !== "human" && (it.status === "plan" || it.status === "doing"));
       const fix = left.length ? `。ただ、計画にまだ済んでいないあなたの項目がある（${left.map((it) => `「${it.text}」`).join("")}）。済んだなら done に、外のものを待つなら wait に、やらないなら消して、先に plan を書き直して` : "";
-      return ok({ content: [{ type: "text", text: `ターンが終わると、人の画面のカードが「終了」になる。このあとに人への答えを一度だけ書いて終える（もう答えを書いてあれば、書き直さずに一言で終える）${fix}` }] });
+      return ok({ content: [{ type: "text", text: `ターンが終わると、人の画面のカードが「終了」になる（畳み待ちなら畳まれる）。このあとに一言答えて終える（もう答えを書いてあれば、書き直さない）${fix}` }] });
     }
     if (name === "name") {
       const n = clip(String(args.name ?? "").replace(/\s+/g, " "), 20);

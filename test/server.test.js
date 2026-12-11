@@ -275,8 +275,9 @@ test("畳む：仕上げてから（既定）なら、やり残しがありそ�
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${server.address().port}`;
   const fold = (session) => fetch(`${base}/api/fold`, { method: "POST", body: JSON.stringify({ session, on: true }) }).then((r) => r.json());
-  // 人を待って止まったもの：仕上げを頼み、done で終えたら畳む
+  // 人を待って止まったもの（計画が残っている）：仕上げを頼み、done で終えたら畳む
   log.add("open", { session: 1, name: "a" });
+  log.add("plan", { session: 1, items: [{ text: "直す", status: "doing" }] });
   log.add("end", { session: 1, result: "x" });
   assert.equal((await fold(1)).finishing, true);
   assert.deepEqual(asked, [1]);
@@ -289,6 +290,7 @@ test("畳む：仕上げてから（既定）なら、やり残しがありそ�
   assert.equal(x.closing, undefined);
   // 閉じない理由を答えたら（done なし）、開いたまま
   log.add("open", { session: 2, name: "b" });
+  log.add("plan", { session: 2, items: [{ text: "CI", status: "wait" }] });
   log.add("end", { session: 2, result: "x" });
   await fold(2);
   log.add("turn", { session: 2, says: [] });

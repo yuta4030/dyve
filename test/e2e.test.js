@@ -38,7 +38,7 @@ test("喋ると二つのセッションが並んで動き、記号で続きを�
   await say(base, "料金を調べて");
   await say(base, "うーん");
   await say(base, "競合も調べて");
-  let s = await until(base, (s) => s.sessions.length === 2 && s.sessions.every((x) => x.status === "wait"));
+  let s = await until(base, (s) => s.sessions.length === 2 && s.sessions.every((x) => ["wait", "done"].includes(x.status)));
   assert.deepEqual(s.sessions.map((x) => x.sym), ["A", "B"]);
   assert.equal(s.said[1].session, null);
   assert.match(s.sessions[0].last, /料金を調べて.*42/);
@@ -50,7 +50,7 @@ test("喋ると二つのセッションが並んで動き、記号で続きを�
   s = await state(base);
   assert.equal(s.sessions.length, 2);
   await say(base, "B、それで続きも");
-  s = await until(base, (s) => s.sessions[1].flow.filter((f) => f.who === "human").length === 2 && s.sessions[1].status === "wait");
+  s = await until(base, (s) => s.sessions[1].flow.filter((f) => f.who === "human").length === 2 && ["wait", "done"].includes(s.sessions[1].status));
   assert.match(s.sessions[1].last, /（続き）/);
   await stop();
 });
@@ -63,7 +63,7 @@ test("走っているあいだに止めたセッションは、立て直すと�
   await stop();
   ({ base, stop } = await serve(dir));
   try {
-    const s = await until(base, (s) => s.sessions[0].status === "wait");
+    const s = await until(base, (s) => ["wait", "done"].includes(s.sessions[0].status));
     const notes = s.sessions[0].flow.filter((f) => f.who === "note").map((f) => f.text);
     assert.ok(notes.includes("dyve を立て直したことを伝えた"));
     assert.equal(s.sessions[0].cut, undefined);
@@ -78,11 +78,11 @@ test("セッションが dyve の道具で質問と木を出し、答えると�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-e2e-"));
   const { base, stop } = await serve(dir);
   await say(base, "候補を選ばせて");
-  let s = await until(base, (s) => s.sessions[0]?.asks?.questions.length === 2 && s.sessions[0]?.plan && s.sessions[0].status === "wait");
+  let s = await until(base, (s) => s.sessions[0]?.asks?.questions.length === 2 && s.sessions[0]?.plan && ["wait", "done"].includes(s.sessions[0].status));
   assert.equal(s.sessions[0].asks.questions[0].options[0].recommended, true);
   assert.equal(s.sessions[0].plan[1].ask, 1);
   await fetch(`${base}/api/answer`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: 1, answers: [{ q: 0, a: "甲" }] }) });
-  s = await until(base, (s) => s.sessions[0].flow.filter((f) => f.who === "human").length === 2 && s.sessions[0].status === "wait");
+  s = await until(base, (s) => s.sessions[0].flow.filter((f) => f.who === "human").length === 2 && ["wait", "done"].includes(s.sessions[0].status));
   assert.equal(s.sessions.length, 1);
   // 答えのない問いは画面に残り、番号を詰め直す。答えた問いを指していた計画の番号は外れる
   assert.deepEqual(s.sessions[0].asks.questions.map((q) => q.title), ["時期"]);
@@ -101,7 +101,7 @@ test("答えている途中の発言は差し込まれ、同じターンで答�
   await say(base, "ゆっくり料金を調べて");
   await until(base, (s) => s.sessions[0]?.status === "run");
   await say(base, "A、やっぱり年払いで");
-  const s = await until(base, (s) => s.sessions[0]?.status === "wait");
+  const s = await until(base, (s) => ["wait", "done"].includes(s.sessions[0]?.status));
   assert.match(s.sessions[0].last, /途中で：A、やっぱり年払いで/);
   assert.equal(s.chat.filter((c) => c.reply).length, 1);
   assert.equal(s.sessions.length, 1);
@@ -112,9 +112,9 @@ test("「新規でそれやって」は、指している前の発言を添え�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-e2e-"));
   const { base, stop } = await serve(dir);
   await say(base, "料金を調べて");
-  await until(base, (s) => s.sessions[0]?.status === "wait");
+  await until(base, (s) => ["wait", "done"].includes(s.sessions[0]?.status));
   await say(base, "新規でそれやって");
-  const s = await until(base, (s) => s.sessions[1]?.status === "wait");
+  const s = await until(base, (s) => ["wait", "done"].includes(s.sessions[1]?.status));
   assert.match(s.sessions[1].last, /指しているもの：料金を調べて/);
   await stop();
 });
@@ -124,15 +124,15 @@ test("覗いたまま「係、」と聞くと、どこにも届けず係がボ�
   const { base, stop } = await serve(dir);
   const post = (b) => fetch(`${base}/api/say`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) }).then((r) => r.json());
   await say(base, "料金を調べて");
-  await until(base, (s) => s.sessions[0]?.status === "wait");
+  await until(base, (s) => ["wait", "done"].includes(s.sessions[0]?.status));
   const direct = (await post({ text: "それで続けて", peek: 1 })).record.seq;
-  await until(base, (s) => s.sessions[0]?.status === "wait" && s.said.length === 2);
+  await until(base, (s) => ["wait", "done"].includes(s.sessions[0]?.status) && s.said.length === 2);
   const q = (await post({ text: "係、いまどうなってる？", peek: 1 })).record.seq;
   const s = await until(base, (s) => s.chat.some((c) => c.kakari === q));
   const p = s.said.find((x) => x.id === q);
   assert.equal(p.session, null);
   assert.equal(p.self, true);
-  assert.match(s.chat.find((c) => c.kakari === q).text, /^- A：人の番/m);
+  assert.match(s.chat.find((c) => c.kakari === q).text, /^- A：終了/m);
   assert.equal(s.sessions[0].flow.filter((f) => f.who === "human").length, 2);
   await stop();
   // 影の記録（二つめの発言は、先に別の発言があっても読まれる）
@@ -144,14 +144,14 @@ test("巻き戻すと、その発言から後が外れ、次の発言は手前�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-e2e-"));
   const { base, stop } = await serve(dir);
   await say(base, "料金を調べて");
-  await until(base, (s) => s.sessions[0]?.status === "wait");
+  await until(base, (s) => ["wait", "done"].includes(s.sessions[0]?.status));
   await say(base, "A は年払いも");
-  let s = await until(base, (s) => s.sessions[0].turns?.length === 2 && s.sessions[0].status === "wait");
+  let s = await until(base, (s) => s.sessions[0].turns?.length === 2 && ["wait", "done"].includes(s.sessions[0].status));
   const mark = s.sessions[0].turns[0].mark, second = s.sessions[0].turns[1].say;
   const r = await fetch(`${base}/api/rewind`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: 1, say: second }) });
   assert.equal(r.status, 200);
   await say(base, "A は月払いで");
-  s = await until(base, (s) => s.sessions[0].status === "wait" && s.sessions[0].flow.at(-1)?.who === "ai" && /月払い/.test(s.sessions[0].last));
+  s = await until(base, (s) => ["wait", "done"].includes(s.sessions[0].status) && s.sessions[0].flow.at(-1)?.who === "ai" && /月払い/.test(s.sessions[0].last));
   assert.match(s.sessions[0].last, new RegExp(`（${mark} から）`));
   assert.ok(!s.sessions[0].flow.some((f) => /年払い/.test(f.text)));
   await stop();
@@ -161,9 +161,9 @@ test("巻き戻すときファイルも戻すと、その発言の時点を Clau
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-e2e-"));
   const { base, stop } = await serve(dir);
   await say(base, "料金を調べて");
-  await until(base, (s) => s.sessions[0]?.status === "wait");
+  await until(base, (s) => ["wait", "done"].includes(s.sessions[0]?.status));
   await say(base, "A は年払いも");
-  const s = await until(base, (s) => s.sessions[0].turns?.length === 2 && s.sessions[0].turns[1].prompt && s.sessions[0].status === "wait");
+  const s = await until(base, (s) => s.sessions[0].turns?.length === 2 && s.sessions[0].turns[1].prompt && ["wait", "done"].includes(s.sessions[0].status));
   const t = s.sessions[0].turns[1];
   const r = await fetch(`${base}/api/rewind`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ session: 1, say: t.say, files: true }) });
   assert.equal(r.status, 200);
@@ -176,14 +176,14 @@ test("リセットした会話に履歴から戻ると、同じセッション�
   const { base, stop } = await serve(dir);
   const post = (u, b) => fetch(`${base}${u}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
   await say(base, "料金を調べて");
-  let s = await until(base, (s) => s.sessions[0]?.status === "wait");
+  let s = await until(base, (s) => ["wait", "done"].includes(s.sessions[0]?.status));
   const claude = s.sessions[0].claude;
   await post("/api/reset", {});
   s = await state(base);
   assert.equal((await post("/api/restore", { era: 999 })).status, 404);
   assert.equal((await post("/api/restore", { era: s.history[0].seq })).status, 200);
   await say(base, "A は年払いも");
-  s = await until(base, (s) => s.sessions[0].status === "wait" && /年払い/.test(s.sessions[0].last));
+  s = await until(base, (s) => ["wait", "done"].includes(s.sessions[0].status) && /年払い/.test(s.sessions[0].last));
   assert.equal(s.sessions[0].claude, claude);
   assert.match(s.sessions[0].last, /（続き）/);
   await stop();
@@ -204,7 +204,7 @@ test("貼った画像は記録と同じフォルダに置かれ、発言に添�
   assert.equal(Buffer.from(await got.arrayBuffer()).toString("base64"), png);
   assert.equal((await fetch(`${base}/api/image/..%2Frecord.jsonl`)).status, 404);
   await fetch(`${base}/api/say`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "", images: [name, "../x.png"] }) });
-  const s = await until(base, (s) => s.sessions[0]?.status === "wait");
+  const s = await until(base, (s) => ["wait", "done"].includes(s.sessions[0]?.status));
   assert.deepEqual(s.said[0].images, [name]);
   assert.match(s.sessions[0].last, /（画像）［画像 1 枚］/);
   await stop();
@@ -220,7 +220,7 @@ test("止めるとターンだけが止まり、続きは同じ会話で動く�
   s = await until(base, (s) => s.sessions[0].status === "stop");
   assert.equal(s.sessions[0].flow.at(-1).text, "止めた");
   await say(base, "A は書いて");
-  s = await until(base, (s) => s.sessions[0].status === "wait");
+  s = await until(base, (s) => ["wait", "done"].includes(s.sessions[0].status));
   const x = s.sessions[0];
   assert.match(x.last, /書いて/);
   assert.equal(x.ctx.window, 200000);

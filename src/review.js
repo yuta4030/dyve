@@ -3,7 +3,7 @@
 //
 // 一枚のボード：{ era, from, to, stats, says, conc, lanes }
 //   era：履歴の区切り（リセットの seq）。いまの画面は null
-//   stats：{ asks（人が答えた問い）, done（セッションが done と言った回数）, plan（計画の済んだ項目）, max・avg（同時に動いていた数の最大と、動いていたあいだの平均）, says（人の発言）, tok（トークン { in, out, cr, cw }） }
+//   stats：{ asks（人が答えた問い）, done（「終了」で終えたターン：done と言ったか、人に聞いていることも計画の残りもなく終えた）, plan（計画の済んだ項目）, max・avg（同時に動いていた数の最大と、動いていたあいだの平均）, says（人の発言）, tok（トークン { in, out, cr, cw }） }
 //   says：人の発言の時刻。conc：同時に動いていた数が変わった時刻と数 [[時刻, 数]…]
 //   lanes：段の並び。段ごとにセッションが並ぶ { id, sym, name, room, lives, runs, acts }
 //     lives：生きていたあいだ（最初に動いてから人が畳むまで。また動くか広げれば、次の一続き）[[始め, 終わり]…]
@@ -25,7 +25,7 @@ const chatSays = (chat) => (chat ?? []).filter((c) => c.say != null).map((c) => 
 
 function board(records, state, { era, sessions, says, start, to }) {
   const ids = new Set(sessions), sayIds = new Set(says);
-  const per = new Map(sessions.map((id) => [id, { id, lives: [], runs: [], acts: {}, live: null, run: null, plan: null }]));
+  const per = new Map(sessions.map((id) => [id, { id, lives: [], runs: [], acts: {}, live: null, run: null, plan: null, left: 0, asking: false, fin: false }]));
   const stats = { asks: 0, done: 0, plan: 0, max: 0, avg: 0, says: 0, tok: ZERO() };
   const sayAt = [];
   for (const r of records) {
@@ -37,12 +37,14 @@ function board(records, state, { era, sessions, says, start, to }) {
     const x = per.get(r.session);
     switch (r.kind) {
       case "turn":
+        if (r.says?.length) x.fin = false;
         if (x.run == null) x.run = t;
         if (x.live == null) x.live = t;
         break;
       case "end":
         if (x.run != null) { x.runs.push([x.run, t]); x.run = null; }
         if (r.tok) for (const k of Object.keys(stats.tok)) stats.tok[k] += r.tok[k] ?? 0;
+        if (!r.error && !r.stopped && (x.fin || (!x.asking && !x.left))) stats.done++;
         break;
       case "fold":
         // 畳んだら一続きを閉じる。広げたら、また生きている
@@ -55,12 +57,14 @@ function board(records, state, { era, sessions, says, start, to }) {
         break;
       case "asks":
         stats.asks += r.answers?.length ?? 0;
+        x.asking = !!r.questions?.length;
         break;
       case "done":
-        stats.done++;
+        x.fin = true;
         break;
       case "plan":
         x.plan = (r.items ?? []).filter((it) => it?.status === "done").length;
+        x.left = (r.items ?? []).filter((it) => it?.status !== "done").length;
         break;
       case "tree":
         x.plan = (r.groups ?? []).flatMap((g) => g?.items ?? []).filter((it) => it?.done).length;

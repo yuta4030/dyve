@@ -174,6 +174,8 @@ export function watchCmds(x) {
 // 見張りが止まっている待ちの項目：wait で watch があり、裏に当たるものがない（セッションが動いているあいだは張り直しの途中かもしれないので数えない）
 export const unwatched = (x) => (x?.status === "run" ? [] : (x?.plan ?? []).filter((it) => it.status === "wait" && it.watch && !watched(x, it)));
 
+// 終えている：人に聞いていることがなく、計画に済んでいない項目（これから・やっている・待っている・人がやる残り）がなく、裏で動いているもの（サブエージェント・見張り）もない
+export const settled = (x) => !x.asks && !x.agents?.length && !(x.plan ?? []).some((it) => it.status !== "done");
 export const held = (x) => (x.status === "wait" || x.status === "done") && !x.asks && (x.plan ?? []).some((it) => it.status === "wait")
   && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done"));
 // 一覧に出ているセッションが使っていない、いちばん若い記号
@@ -653,8 +655,9 @@ export function step(state, r) {
         x.flow.push({ who: "note", text: "見張りを張り直した" });
         break;
       }
-      // 終えたと言ったターンは「終了」、ほかは人を「待ち」
-      x.status = r.error ? "fail" : x.finished ? "done" : "wait";
+      // 終えたかは計画と質問から決める：人に聞いていることがなく、計画に済んでいない項目がなければ「終了」、ほかは人を「待ち」。
+      // done と言ったターンも「終了」。畳み待ちのターンは done で終えたときだけ（done なしは閉じない理由を答えた）
+      x.status = r.error ? "fail" : x.finished || (!x.closing && settled(x)) ? "done" : "wait";
       // 畳み待ち：仕上げて done で終えたら畳む。done なしで終えたら（閉じない理由を答えた）開いたまま
       if (x.closing) {
         if (x.closing === "now" || (x.finished && !r.error)) x.folded = true;

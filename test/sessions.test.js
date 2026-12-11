@@ -76,7 +76,7 @@ test("一ターン：出来事を記録し、結果で待ちになる。中で�
   assert.equal(log.state.sessions[0].status, "run");
   await answer(0, "月 20 ドル");
   const x = log.state.sessions[0];
-  assert.equal(x.status, "wait");
+  assert.equal(x.status, "done");
   assert.equal(x.claude, "c0");
   assert.equal(x.last, "月 20 ドル");
   assert.deepEqual(x.flow.map((f) => f.text), ["料金を調べて", "Grep price", "月 20 ドル"]);
@@ -104,7 +104,7 @@ test("答え終えたあとに差し込みでまた動きだしたら、動い�
   const id = sessions.open("a");
   say("x", id);
   await answer(0);
-  assert.equal(log.state.sessions[0].status, "wait");
+  assert.equal(log.state.sessions[0].status, "done");
   procs[0].emit({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: "追いかけて届いた分も見ます" }] } });
   assert.equal(log.state.sessions[0].status, "run");
 });
@@ -137,7 +137,7 @@ test("答えている途中で落ちたら失敗として残す。しばらく�
   await answer(1, "できた", "c9");
   await new Promise((r) => setTimeout(r, 20));
   assert.ok(procs[1].ended);
-  assert.equal(log.state.sessions[0].status, "wait");
+  assert.equal(log.state.sessions[0].status, "done");
   say("続き", id);
   assert.equal(procs.length, 3);
   assert.equal(procs[2].job.args[procs[2].job.args.indexOf("--resume") + 1], "c9");
