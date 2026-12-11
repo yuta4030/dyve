@@ -225,7 +225,7 @@ test("付け替えた発言は、前のセッションが止まっても答え�
 
 test("設定：決まった名前と値だけ変えられ、立て直しても残る", () => {
   const log = new Log();
-  assert.deepEqual(log.state.settings, { send: "pause", pause: 2, fair: false, opener: "os", keys: "plain", pair: "side", close: "finish", handoff: "hand", diff: true, out: true, think: true, subtext: true });
+  assert.deepEqual(log.state.settings, { send: "pause", pause: 2, fair: false, opener: "os", keys: "plain", pair: "side", close: "finish", handoff: "hand", hot: 20, quiet: 2, diff: true, out: true, think: true, subtext: true });
   log.add("set", { key: "fair", value: true });
   log.add("set", { key: "pause", value: 3 });
   assert.equal(log.state.settings.fair, true);
@@ -340,6 +340,10 @@ test("自動で引き継ぐ：文脈が大きく、保留で、裏は見張り�
   assert.equal(autoHandoffDue({ ...x, agents: ["CI を待つ", "調べ"], agentKinds: ["shell", "bgagent"] }, t + 3e5), false);
   assert.equal(autoHandoffDue({ ...x, agentCmds: [] }, t + 3e5), false);
   assert.equal(autoHandoffDue({ ...x, agents: [], agentKinds: [] }, t + 3e5), false);
+  // 線と間は設定で変えられる
+  assert.equal(autoHandoffDue(x, t + 3 * 60 * 1000, { quiet: 5 }), false);
+  assert.equal(autoHandoffDue(x, t + 6 * 60 * 1000, { quiet: 5 }), true);
+  assert.equal(autoHandoffDue(x, t + 3e5, { hot: 30 }), false);
   // 一度頼んだら（引き継がない理由を答えても）もう頼まない
   log.add("fold", { session: 1, on: true, finish: true, handoff: true, auto: true });
   assert.equal(x.autoTried, true);

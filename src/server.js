@@ -78,7 +78,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
   };
   const autoTimer = sessions && setInterval(() => {
     if (log.state.settings?.handoff !== "auto") return;
-    for (const x of shown(log.state)) if (autoHandoffDue(x, Date.now())) handoff(x, true);
+    for (const x of shown(log.state)) if (autoHandoffDue(x, Date.now(), log.state.settings)) handoff(x, true);
   }, autoTick);
   autoTimer?.unref?.();
 

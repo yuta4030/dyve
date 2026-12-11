@@ -855,7 +855,9 @@ const L = {
     think: { label: "考え", values: { true: "出す", false: "出さない" } },
     subtext: { label: "サブエージェントの文", values: { true: "出す", false: "出さない" } },
     close: { label: "畳むとき", values: { finish: "仕上げてから", now: "すぐ" } },
-    handoff: { label: "文脈が大きくなったら", values: { hand: "知らせるだけ", auto: "見張り中は自動で" } },
+    handoff: { label: "文脈が大きくなったら", short: "引き継ぎ", values: { hand: "知らせるだけ", auto: "見張り中は自動で" } },
+    hot: { label: "大きいとみなす文脈（輪を赤くし、引き継ぎを勧める線）", short: "大きい文脈", values: { 10: "10 万", 15: "15 万", 20: "20 万", 30: "30 万", 50: "50 万" } },
+    quiet: { label: "止まってから自動で引き継ぐまでの間", short: "待つ間", values: { 1: "1 分", 2: "2 分", 5: "5 分", 10: "10 分" } },
   },
   original: (t) => `元の文：${t}`,
   infoNav: "見たもの・書いたもの",
@@ -1551,10 +1553,10 @@ const restartBtn = (x) => (busy(x) ? ""
     ? chipBtn(`data-restart="${x.id}" data-force="1"`, ICON.restart, L.restartAlso(restarting.agents.length), L.restartAlsoTitle(restarting.agents), "small warn") + iconBtn("data-restart-quit", ICON.close, L.restartQuit, "act")
     : iconBtn(`data-restart="${x.id}"`, ICON.restart, L.restart, "act"));
 // コンテキストの埋まり具合（窓がわかってから）。輪の埋まった分が使った割合。要約しているあいだは回る
-// 道具を使うたびに文脈を丸ごと読み直すので、重さは割合ではなく大きさで決まる。窓が大きくても CTX_HOT を超えたら色を変える
-const CTX_HOT = 200000;
-// 引き継ぎを勧める：文脈が CTX_HOT を超えたまま区切りで止まった（終えた・人を待っている）とき。動いているあいだと畳み待ちは出さない
-const handoffDue = (x) => (x.ctx?.used ?? 0) >= CTX_HOT && (x.status === "done" || x.status === "wait") && !x.closing && !x.folded;
+// 道具を使うたびに文脈を丸ごと読み直すので、重さは割合ではなく大きさで決まる。窓が大きくても ctxHot（設定の hot。既定 20 万）を超えたら色を変える
+const ctxHot = () => (state.settings?.hot ?? 20) * 10000;
+// 引き継ぎを勧める：文脈が ctxHot を超えたまま区切りで止まった（終えた・人を待っている）とき。動いているあいだと畳み待ちは出さない
+const handoffDue = (x) => (x.ctx?.used ?? 0) >= ctxHot() && (x.status === "done" || x.status === "wait") && !x.closing && !x.folded;
 const handoffChip = (x) => (handoffDue(x) ? chipBtn(`data-handoff="${x.id}"`, ICON.handoff, L.handoffShort, L.handoffHot((x.ctx.used / 10000).toFixed(0)), "small warn") : "");
 const ctxOf = (x) => {
   if (x.compacting) return `<span class="cx busy" role="img" title="${esc(L.compacting)}" aria-label="${esc(L.compacting)}">${svg('<path d="M21 12a9 9 0 1 1-9-9"/>')}</span>`;
@@ -1562,7 +1564,7 @@ const ctxOf = (x) => {
   if (!c?.window || c.used == null) return "";
   const r = Math.min(1, c.used / c.window), p = Math.round(r * 100), C = 2 * Math.PI * 8;
   const title = L.ctx(p, (c.used / 10000).toFixed(1), Math.round(c.window / 10000));
-  return `<span class="cx${p >= 80 || c.used >= CTX_HOT ? " hot" : ""}" role="img" title="${esc(title)}" aria-label="${esc(title)}">${svg(`<circle cx="12" cy="12" r="8" opacity=".3"/><circle cx="12" cy="12" r="8" stroke-dasharray="${(C * r).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 12 12)"/>`)}</span>`;
+  return `<span class="cx${p >= 80 || c.used >= ctxHot() ? " hot" : ""}" role="img" title="${esc(title)}" aria-label="${esc(title)}">${svg(`<circle cx="12" cy="12" r="8" opacity=".3"/><circle cx="12" cy="12" r="8" stroke-dasharray="${(C * r).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 12 12)"/>`)}</span>`;
 };
 let moving = null; // 送り先を選び直している発言（画面の中だけ）
 
@@ -2171,7 +2173,9 @@ function talkPane() {
     tile("keys", ICON.keyboard, seg("keys")) +
     tile("opener", ICON.file, seg("opener")) +
     tile("pair", ICON.cards, `<div class="pics">${pic("side")}${pic("stack")}</div>`) +
-    tile("close", ICON.fold, seg("close") + `<div class="sub" title="${esc(L.settings.handoff.label)}">${ICON.handoff}<span>${esc(L.settings.handoff.label)}</span>${seg("handoff")}</div>`) +
+    tile("close", ICON.fold, seg("close") + `<div class="sub" title="${esc(L.settings.handoff.label)}">${ICON.handoff}<span>${esc(L.settings.handoff.short)}</span>${seg("handoff")}</div>`
+      + `<div class="sub" title="${esc(L.settings.hot.label)}">${svg('<circle cx="12" cy="12" r="8" opacity=".3"/><path d="M12 4a8 8 0 0 1 7.6 10.5"/>')}<span>${esc(L.settings.hot.short)}</span>${seg("hot")}</div>`
+      + (cur.handoff === "auto" ? `<div class="sub" title="${esc(L.settings.quiet.label)}">${ICON.clock}<span>${esc(L.settings.quiet.short)}</span>${seg("quiet")}</div>` : "")) +
     // 覗いた画面に出すもの：一つずつ、出す・出さないを選ぶ
     tile("show", ICON.eye, [["diff", ICON.diff], ["out", ICON.term], ["think", ICON.bulb], ["subtext", ICON.agent]]
       .map(([k, icon]) => `<div class="sub" title="${esc(L.settings[k].label)}">${icon}<span>${esc(L.settings[k].label)}</span>${seg(k)}</div>`).join("")) +

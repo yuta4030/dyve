@@ -90,7 +90,8 @@ export function symOf(n) {
 //   pair：質問が出ているカード（side は幅があれば二枚分で左に答え・右に質問、stack は一枚分で答えの下に質問）
 //   diff・out・think・subtext：覗いた画面に出すもの（書き換えの差分・道具の結果・考え・サブエージェントの文）
 //   handoff：文脈が大きくなったセッションの引き継ぎ（hand は人がチップを押す、auto は見張りで外を待っているものを dyve が引き継ぐ）
-export const SETTINGS = { send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [false, true], opener: ["os", "vscode"], keys: ["plain", "vim"], pair: ["side", "stack"], close: ["finish", "now"], handoff: ["hand", "auto"],
+//   hot：文脈が大きいとみなす線（万トークン。輪を赤くし、引き継ぐチップと自動の引き継ぎに使う）。quiet：自動で引き継ぐまでの、止まってからの間（分）
+export const SETTINGS = { send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [false, true], opener: ["os", "vscode"], keys: ["plain", "vim"], pair: ["side", "stack"], close: ["finish", "now"], handoff: ["hand", "auto"], hot: [20, 10, 15, 30, 50], quiet: [2, 1, 5, 10],
   diff: [true, false], out: [true, false], think: [true, false], subtext: [true, false] };
 const defaults = () => Object.fromEntries(Object.entries(SETTINGS).map(([k, v]) => [k, v[0]]));
 
@@ -153,18 +154,18 @@ export function watchedAt(x, it) {
   if (!w) return -1;
   return (x?.agents ?? []).findIndex((name) => { const [n, nc] = cut(name); return n === w || (nc && w.startsWith(n)) || (wc && n.startsWith(w)); });
 }
-// 文脈がこれより大きいと、引き継ぐと軽くなる（画面の CTX_HOT と同じ）
-export const CTX_HOT = 200000;
-// 自動で引き継ぐのは、止まってからこれだけ経ったもの（見張りを張り直した直後や、人が読んでいるところを避ける）
-export const AUTO_QUIET = 2 * 60 * 1000;
+// 文脈がこれより大きいと、引き継ぐと軽くなる（設定の hot。画面の ctxHot と同じ）
+export const ctxHot = (settings) => (settings?.hot ?? SETTINGS.hot[0]) * 10000;
+// 自動で引き継ぐのは、止まってからこれだけ経ったもの（設定の quiet。見張りを張り直した直後や、人が読んでいるところを避ける）
+export const autoQuiet = (settings) => (settings?.quiet ?? SETTINGS.quiet[0]) * 60 * 1000;
 // 自動で引き継ぐか：文脈が大きく、止まっていて人に聞いていることがなく、計画が外を待っていて（保留）、
 // 裏で動いているのは見張り（裏のコマンド）だけで、その見張りのコマンドがわかっている（新しいセッションで回し直せる）。サブエージェントは移せないので待つ
-export function autoHandoffDue(x, now) {
-  if (!x || x.hidden || x.folded || x.closing || x.autoTried || (x.ctx?.used ?? 0) < CTX_HOT || !held(x)) return false;
+export function autoHandoffDue(x, now, settings = {}) {
+  if (!x || x.hidden || x.folded || x.closing || x.autoTried || (x.ctx?.used ?? 0) < ctxHot(settings) || !held(x)) return false;
   if (!x.agents?.length || (x.agentKinds ?? []).some((k) => k !== "shell")) return false;
   const watches = watchCmds(x);
   if (!watches.length || (x.plan ?? []).some((it) => it.status === "wait" && it.watch && !watches.some((w) => w.watch === it.watch))) return false;
-  return now - Date.parse(x.endedAt ?? 0) >= AUTO_QUIET;
+  return now - Date.parse(x.endedAt ?? 0) >= autoQuiet(settings);
 }
 // 計画の待っている項目のうち、見張りが裏で動いていてコマンドがわかるもの：{ text, watch, cmd }
 export function watchCmds(x) {
