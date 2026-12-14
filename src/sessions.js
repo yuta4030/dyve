@@ -10,7 +10,10 @@ import { withUser, userPart } from "./user.js";
 import { rulesPart, k2Of, k2Proposal } from "./k2down.js";
 import { callIn } from "./kakari.js";
 import { Outputs, diffOf, resultText, clipOut } from "./outputs.js";
+import { lay, calibText } from "./timeline.js";
 
+// 門番が見直す記録の種類（スイッチ・見込み・人の出番の片づけ・計画・利用枠・ターンの終わり・設定）
+const GATE_KINDS = new Set(["mode", "ready", "stage", "asks", "check", "plan", "quota", "end", "set"]);
 const PROMPT = fileURLToPath(new URL("../prompts/セッション.md", import.meta.url));
 // 答え終えてから、この間だれも話しかけなければ閉じる（ミリ秒）
 const IDLE = 10 * 60 * 1000;
@@ -32,6 +35,10 @@ const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 // 人が新しいセッションに引き継いで起こし直したい（文脈が大きくなった・区切りがいい）：引き継ぎを書いて open で起こし、done で畳む
 export const HANDOFF_NOTE = "［dyve：人が、このパネルを新しいセッションに引き継いで起こし直したい（文脈が大きくなった・区切りがいいなど）。次の順でやる。1. 答えている途中のことは、区切りのいいところまで進めるか、やり残しにする。裏で回している見張りやサブエージェントは、止めてから引き継ぐ（新しいセッションで張り直せるように、何を待っていたかを書く）。2. 引き継ぎの頼み文を書く：この仕事の頼み（何を達成するか）・決めたことと理由・いまどこまで来たか・次にやること（plan の残り）・触っているファイルやブランチ・人に聞いて答えを待っていること・人の好みや言われた注意。新しいセッションはこの会話を読めないので、それだけで続きから進められるように書く。ただし調べた中身を写し直さず、ファイルや URL の場所で指す。3. dyve の open で、その頼み文と今と同じ名前の新しいセッションを一つ起こす。4. dyve の done を呼び、起こした記号を一言で答える（このパネルは畳まれる。話しかけなければ起きない）。いま止めると壊れる作業の途中など、引き継ぐべきでない理由があれば、open も done も呼ばずにその理由を一言で答える（パネルは開いたまま残る）］";
 
+// 人がパネルを実施に移した：やるだけまで準備してもらう（見込みの参考は calib から添える）
+export const prepNote = (calib) => `［dyve：人がこのパネルを「実施に移す」にした。人がいないあいだに、止まらずにやり切れる形（やるだけ）にする。次の順でやる。1. やり切るまでに人に決めてもらうこと・人にしかできないこと（鍵・ログイン・外に届くことの許し）を洗い出し、まとめて一度に ask で出す（人がやることは plan の人がやる項目にする）。手元で確かめられることは聞かずに確かめる。2. plan を、実施でそのまま進める順と大きさに書き直す。3. dyve の ready で、見込み（かかる時間とトークン）と、先に済んでいてほしいほかのセッションを知らせる（見込みの参考：${calib}）。4. 実施はまだ始めない（dyve が順番と利用枠を見て頼む）。準備できたことを一言で答えて終える］`;
+// 門番が動かす：やるだけの計画を、人がいないものとして進めてもらう
+export const GO_NOTE = "［dyve：実施の番が来た。ready で知らせた計画を、人がいないものとして進める。決めずに済むことはおすすめで進め、決めたことと理由は plan の note に書く（人があとで見る）。予定になかった問いで止めない。外に届くこと・取り消せないことは、頼まれていなければやらず、やり残しとして書く。頼まれたことを終えたら dyve の done を呼んで終える。外のものを待つなら見張りを裏で回して wait にする。どうしても人が要って進めないときだけ、何が要るかを ask で出して終える（パネルは人の手に戻る）］";
 export const FINISH_NOTE = "［dyve：人がこのパネルを閉じようとしている（一覧で畳む）。閉じる前に仕上げる：計画に残っているあなたの項目・書きかけのファイル・裏で回している見張りやサブエージェントがあれば片付け、plan を今に合わせる。外に届くこと（push・投稿・デプロイ・送る）は頼まれていなければやらず、やり残しとして答えに書く。仕上げて閉じてよければ dyve の done を呼び、何を片付けたかを一言で答える（パネルは畳まれ、また話しかければ続きから動く）。閉じるべきでない理由（外のものを待っている・人に決めてもらうことがある・頼まれたことが終わっていない）があれば、done を呼ばずにその理由を一言で答える（パネルは開いたまま残る）］";
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
@@ -257,6 +264,36 @@ export class Sessions {
     this.prompt = prompt ?? fs.readFileSync(PROMPT, "utf8").trim();
     this.pending = new Map(); // セッション -> 空きを待っている発言（動いているセッションが slots に達しているとき）
     this.procs = new Map(); // セッション -> 起きている Claude Code { h, busy, says（いまのターンで渡した発言）, stopped, quiet, timer }
+    // 門番：番が来たかもしれない記録が増えたら、まとめて一度見る
+    this.gating = false;
+    log.on((r) => {
+      if (!GATE_KINDS.has(r.kind) || this.gating) return;
+      this.gating = true;
+      setImmediate(() => { this.gating = false; this.gate(); });
+    });
+  }
+
+  // 門番：実施が ON なら、やるだけのパネルをタイムラインの順に、slots が空いていれば動かす。
+  // 計画が ON のときは、5h 枠が線を越えていれば新しく流さない
+  gate(now = Date.now()) {
+    const st = this.log.state;
+    if (!st.mode?.run) return [];
+    const cap = st.settings?.cap ?? 75;
+    if (st.mode.plan && st.quota?.five != null && st.quota.five * 100 >= cap) return [];
+    const went = [];
+    for (const id of lay(st, now, this.slots).order) {
+      if (this.busy() >= this.slots) break;
+      if (this.procs.get(id)?.busy || this.pending.has(id)) continue;
+      this.log.add("go", { session: id, five: st.quota?.five ?? null });
+      this.finish(id, GO_NOTE);
+      went.push(id);
+    }
+    return went;
+  }
+
+  // 人がパネルを実施に移した：やるだけまで準備してもらう
+  prep(session) {
+    return this.finish(session, prepNote(calibText(this.log.state)));
   }
 
   // 新しいセッション。返すのはその番号

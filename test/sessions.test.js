@@ -1052,3 +1052,27 @@ test("引き継ぎの頼み：仕上げと同じ道で、止まっていれば�
   say("続き", a);
   assert.doesNotMatch(procs[0].writes.at(-1), /引き継いで/);
 });
+
+test("門番：実施が ON のときだけ、やるだけを slots まで動かし、計画が ON なら 5h 枠の線を越えたら流さない", async () => {
+  const { log, sessions, procs, tick } = setup({ slots: 1 });
+  for (const i of [1, 2]) {
+    log.add("open", { session: i, name: `仕事${i}` });
+    log.add("stage", { session: i, to: "run" });
+    log.add("ready", { session: i, min: 10, tok: 100 });
+  }
+  assert.deepEqual(sessions.gate(), []);
+  log.add("mode", { run: true });
+  log.add("quota", { five: 0.8, fiveAt: 2000000000 });
+  await tick();
+  assert.deepEqual(sessions.gate(), []);
+  log.add("set", { key: "cap", value: 90 });
+  await tick();
+  assert.equal(log.state.sessions[0].stage, "run");
+  assert.equal(log.state.sessions[1].stage, "ready");
+  assert.match(procs[0].writes.at(-1), /実施の番が来た/);
+  // 計画を OFF にすれば線を外す（slots が埋まっているので二つ目は待つ）
+  log.add("set", { key: "cap", value: 50 });
+  log.add("mode", { plan: false });
+  assert.deepEqual(sessions.gate(), []);
+  assert.equal(procs.length, 1);
+});

@@ -79,12 +79,14 @@ async function session() {
     return true;
   };
   // dyve が頭に添える［dyve：…］の行（記号と名前・画面に出ている質問）は読み飛ばす
-  const take = () => queue.splice(0).map((t) => t.trim().replace(/^(［dyve：[^\n]*］\n)+\n/, ""));
+  const take = () => queue.splice(0).map((t) => t.trim().replace(/^(［dyve：[^\n]*］(\n|$))+\n?/, ""));
   out({ type: "system", subtype: "init", session_id: id, cwd: process.cwd(), permissionMode: after("--permission-mode") });
   const work = async () => {
     if (working) return;
     working = true;
     while (queue.length) {
+      // dyve が頭に添えた頼み（実施に移した・実施の番が来た）は、読み飛ばす前に拾う
+      const raw = queue.join("\n");
       const asked = take();
       const slow = asked.some((t) => /ゆっくり/.test(t)) ? Number(process.env.FAKE_SLOW_MS ?? 800) : 0;
       if (asked.some((t) => /失敗/.test(t))) {
@@ -103,6 +105,9 @@ async function session() {
       // 道具の合間に届いた発言は、このターンで一緒に答える
       asked.push(...take());
       const first = asked[0].split("\n")[0];
+      // 実施に移された：見込みを知らせる。番が来た：終えたと言う
+      if (/「実施に移す」にした/.test(raw)) await callTool("ready", { minutes: 40, tokens: 50000 });
+      if (/実施の番が来た/.test(raw)) await callTool("done", {});
       // 「選ばせて」と頼まれたら、dyve の道具で質問と木を出す
       if (/選ばせて/.test(first)) {
         out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t2", name: "mcp__dyve__ask", input: {} }] }, parent_tool_use_id: null, session_id: id });

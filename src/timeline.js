@@ -1,0 +1,110 @@
+// タイムライン：実施に移したパネルを、いつどの slot で動かすかを計算で並べる（門番と画面が同じものを使う）
+//   セッションの段階（stage）：prep（人が実施に移し、セッションがやるだけまで準備している）・ready（やるだけ。見込みがある）・
+//   run（門番が動かした）・back（実施で、終えずに止まった）・done（実施で終えた）
+//   見込み（ready）：{ min（分）, tok（トークン）, after（先に済んでいてほしいセッションの番号）}
+//   順番は、見込みと前後だけから決める（AI に決めさせると、並べ直すたびに揺れるため）
+
+// 数えるトークン：入力・出力・キャッシュに書いた分（キャッシュから読んだ分は数えない。軽く、枠の減り方にほとんど効かないため）
+export const spent = (t) => (t ? (t.in ?? 0) + (t.out ?? 0) + (t.cw ?? 0) : 0);
+
+// 見込みに掛ける比（実際 ÷ 見込み）。直近の実施から中央値を取る（まだなければ 1）
+export function ratio(calib, k) {
+  const rs = (calib ?? []).filter((c) => c.est?.[k] > 0 && c.act?.[k] > 0).map((c) => c.act[k] / c.est[k]).sort((a, b) => a - b);
+  if (!rs.length) return 1;
+  const m = rs.length >> 1;
+  return rs.length % 2 ? rs[m] : (rs[m - 1] + rs[m]) / 2;
+}
+
+// 見込みの比を一行にする（セッションが次の見積もりに使う）
+export function calibText(state) {
+  const n = (state.calib ?? []).length;
+  if (!n) return "まだ実績がない";
+  const f = (k) => `×${(Math.round(ratio(state.calib, k) * 10) / 10).toFixed(1)}`;
+  return `直近 ${n} 件の実施では、実際は見込みの時間 ${f("min")}・トークン ${f("tok")} だった`;
+}
+
+// 1% あたりのトークン（5h 枠の減り方の実績から。まだなければ null）
+export const perPct = (rate) => (rate?.pct > 0 && rate.tok > 0 ? rate.tok / (rate.pct * 100) : null);
+
+// 人の出番が残っているか：画面に質問が出ている・計画の人がやる項目が残っている
+export const blocked = (x) => !!x.asks || (x.plan ?? []).some((it) => it.who === "human" && it.status !== "done");
+
+const MIN = 60000;
+// 実施中のものが見込みを過ぎたら、少し先に終わるとみなす
+const OVER = 5;
+
+// 並べる。now はミリ秒、slots は同時に動かせる数
+// 返すもの：{ now, slots, blocks, pins, order, reset, cap }
+//   blocks：{ session, sym, name, slot, s, e, kind（run・ready・wait）, min, tok }（s・e はミリ秒）
+//   pins：人の出番 { session, sym, at, kind（ask・human） }
+//   order：門番が動かしてよい順（やるだけで、人の出番も前のものも片づいていて、いま始められるもの）
+//   reset：5h 枠の戻る時刻（ミリ秒）。cap：線を越える見込みの時刻（ミリ秒。実績がないか、越えなければ null）
+export function lay(state, now = Date.now(), slots = 3, capPct = null) {
+  const shownS = state.sessions.filter((x) => !x.hidden);
+  const rt = ratio(state.calib, "min"), rk = ratio(state.calib, "tok");
+  const free = Array.from({ length: Math.max(1, slots) }, () => now);
+  const blocks = [], pins = [];
+  const at = (x) => Date.parse(x.go?.at ?? "") || now;
+  // 実施中：始めた時刻から見込みの長さ
+  for (const x of shownS.filter((y) => y.stage === "run").sort((a, b) => at(a) - at(b))) {
+    const min = Math.max(1, Math.round((x.ready?.min ?? 30) * rt)), tok = Math.round((x.ready?.tok ?? 0) * rk);
+    const s = at(x), e = Math.max(s + min * MIN, now + OVER * MIN);
+    let i = free.indexOf(Math.min(...free));
+    if (free[i] > now) { free.push(now); i = free.length - 1; }
+    free[i] = e;
+    blocks.push({ session: x.id, sym: x.sym, name: x.name, slot: i, s, e, kind: "run", min, tok, left: Math.max(0, tok - (x.go?.tok ?? 0)) });
+  }
+  // やるだけ：前のものが済む順（前後の輪は、記録の順で切る）
+  const ready = shownS.filter((y) => y.stage === "ready").sort((a, b) => (a.ready?.seq ?? 0) - (b.ready?.seq ?? 0));
+  const ids = new Set(ready.map((x) => x.id));
+  const placed = new Map(blocks.map((b) => [b.session, b]));
+  const waits = (x) => (x.ready?.after ?? []).filter((id) => id !== x.id && shownS.some((y) => y.id === id && y.stage && y.stage !== "done" && y.stage !== "back"));
+  const order = [];
+  let rest = [...ready];
+  while (rest.length) {
+    // 前のものがみな置かれたもの（なければ、輪なので頭のものを置く）
+    // （準備中で、まだタイムラインにないものは待たずに置く。始めるのはそれが済んでから）
+    const x = rest.find((y) => waits(y).every((id) => placed.has(id) || !ids.has(id))) ?? rest[0];
+    rest = rest.filter((y) => y !== x);
+    const min = Math.max(1, Math.round((x.ready?.min ?? 30) * rt)), tok = Math.round((x.ready?.tok ?? 0) * rk);
+    const after = Math.max(now, ...waits(x).map((id) => placed.get(id)?.e ?? now));
+    // 始められる時刻がいちばん早い枠。並べば、空くのがいちばん遅い枠（前のものを待つあいだ、ほかの枠を空けておく）
+    let i = 0;
+    for (let j = 1; j < free.length; j++) {
+      const sj = Math.max(free[j], after), si = Math.max(free[i], after);
+      if (sj < si || (sj === si && free[j] > free[i])) i = j;
+    }
+    const s = Math.max(free[i], after), e = s + min * MIN;
+    free[i] = e;
+    const human = blocked(x);
+    const b = { session: x.id, sym: x.sym, name: x.name, slot: i, s, e, kind: human ? "wait" : "ready", min, tok, left: tok };
+    blocks.push(b);
+    placed.set(x.id, b);
+    if (human) pins.push({ session: x.id, sym: x.sym, at: now, kind: x.asks ? "ask" : "human" });
+    // いま始められるか：人の出番がなく、前のものが（タイムラインの上で）残っていない
+    if (!human && !waits(x).length) order.push(x.id);
+  }
+  // 門番の順は、始まる時刻の順
+  order.sort((a, b) => placed.get(a).s - placed.get(b).s);
+  const reset = Number.isFinite(state.quota?.fiveAt) ? state.quota.fiveAt * 1000 : null;
+  return { now, slots: free.length, blocks, pins, order, reset, cap: capAt(state, blocks, now, reset, capPct) };
+}
+
+// 線を越える見込みの時刻：いまの割合から、ブロックのトークンを時間に均して足していく（戻る時刻を過ぎたら見ない）
+function capAt(state, blocks, now, reset, capPct) {
+  const per = perPct(state.rate), five = state.quota?.five;
+  if (!per || five == null || capPct == null) return null;
+  const line = capPct / 100;
+  if (five >= line) return now;
+  const end = Math.min(reset ?? Infinity, now + 12 * 60 * MIN, Math.max(now, ...blocks.map((b) => b.e)));
+  let used = five;
+  for (let t = now; t < end; t += MIN) {
+    for (const b of blocks) {
+      const s = Math.max(b.s, now);
+      if (t < s || t >= b.e || b.e <= s) continue;
+      used += b.left / ((b.e - s) / MIN) / per / 100;
+    }
+    if (used >= line) return t + MIN;
+  }
+  return null;
+}
