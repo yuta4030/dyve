@@ -232,3 +232,24 @@ test("止めるとターンだけが止まり、続きは同じ会話で動く�
   assert.ok(fs.readdirSync(path.join(dir, "outputs")).includes("1.jsonl"));
   await stop();
 });
+
+test("実施に移すと、セッションがやるだけにして見込みを出し、実施を ON にすると門番が順に動かし、済むと実際が残る", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-e2e-"));
+  const { base, stop } = await serve(dir);
+  const post = (url, body) => fetch(`${base}${url}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+  await say(base, "料金を調べて");
+  await until(base, (s) => s.sessions[0]?.status === "wait");
+  assert.ok((await post("/api/stage", { session: 1, to: "run" })).ok);
+  let s = await until(base, (s) => s.sessions[0].stage === "ready" && s.sessions[0].status === "wait");
+  assert.deepEqual([s.sessions[0].ready.min, s.sessions[0].ready.tok], [40, 50000]);
+  // 実施が OFF のあいだは動かさないが、タイムラインには乗る
+  assert.equal(s.line.blocks[0].kind, "ready");
+  assert.deepEqual(s.line.order, [1]);
+  assert.ok((await post("/api/mode", { run: true })).ok);
+  s = await until(base, (s) => s.sessions[0].stage === "done");
+  assert.equal(s.sessions[0].status, "done");
+  assert.equal(s.calib.length, 1);
+  assert.deepEqual(s.calib[0].est, { min: 40, tok: 50000 });
+  assert.ok(s.calib[0].act.min >= 1);
+  await stop();
+});

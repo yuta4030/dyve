@@ -12,6 +12,7 @@ import { answer as mcpAnswer, answerKakari } from "./mcp.js";
 import { saveImage, readImage } from "./images.js";
 import { review } from "./review.js";
 import { HANDOFF_NOTE } from "./sessions.js";
+import { lay } from "./timeline.js";
 
 const UI = new URL("./ui.html", import.meta.url);
 // 画面は一枚。外のものを読まず、ほかのページに埋め込ませない
@@ -37,12 +38,20 @@ export function createServer({ log, sessions = null, room = null, shell = proces
   const emit = (event, data) => { const chunk = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`; for (const res of clients) res.write(chunk); };
   const watching = new Set();
   let timer = null;
+  // 画面に渡す状態：記録から作った状態に、いまのタイムライン（line）を添える（門番と同じ計算。時刻で変わるので記録には入れない）
+  const view = () => {
+    const st = log.state;
+    return { ...st, line: lay(st, Date.now(), sessions?.slots ?? 3, st.mode?.plan ? st.settings?.cap ?? 75 : null) };
+  };
   const push = () => {
     timer = null;
-    const chunk = `event: state\ndata: ${JSON.stringify(log.state)}\n\n`;
+    const chunk = `event: state\ndata: ${JSON.stringify(view())}\n\n`;
     for (const res of clients) res.write(chunk);
   };
   const off = log.on(() => { timer ??= setTimeout(push, BATCH); });
+  // タイムラインは時刻で動くので、実施に移したものがあるあいだは 1 分ごとに流し直す
+  const tick = setInterval(() => { if (clients.size && log.state.sessions.some((x) => !x.hidden && x.stage)) timer ??= setTimeout(push, BATCH); }, 60000);
+  tick.unref?.();
 
   // 人が畳む。設定が仕上げてから（finish）で、やり残しがありそうなら、セッションに仕上げを頼んで畳み待ちにする
   // （動いている・人を待って止まった・終えたが計画に自分の項目が残っている・裏で何かが動いている）。
@@ -84,7 +93,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         res.writeHead(200, PAGE);
         return res.end(fs.readFileSync(UI));
       }
-      if (route === "GET /api/state") return json(200, log.state);
+      if (route === "GET /api/state") return json(200, view());
       // 振り返り：いまのボードと、履歴の一枚ずつ（履歴を開いたときに読む）
       if (route === "GET /api/review") return json(200, review(log.records(), log.state));
       // 貼った画像を置く（画面から貼ったときだけ）。名前を返し、発言にはその名前を添える
@@ -228,6 +237,20 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         if (route === "POST /api/fold" && b.on && sessions) return json(200, { ok: true, ...fold(x) });
         return json(200, { ok: true, record: log.add(route === "POST /api/fold" ? "fold" : "low", { session: b.session, on: b.on }) });
       }
+      // 二つのスイッチ（計画：人がいる・実施：やるだけを流す）。書いたほうだけ変える
+      if (route === "POST /api/mode") {
+        const b = await readJson(req);
+        return json(200, { ok: true, record: log.add("mode", { plan: b.plan, run: b.run }) });
+      }
+      // パネルを実施に移す（セッションにやるだけまで準備してもらう）・計画に戻す
+      if (route === "POST /api/stage") {
+        const b = await readJson(req);
+        const x = log.state.sessions.find((y) => y.id === b.session && !y.hidden);
+        if (!x) return json(404, { ok: false, message: "そのセッションはない" });
+        const record = log.add("stage", { session: x.id, to: b.to });
+        if (b.to === "run") sessions?.prep?.(x.id);
+        return json(200, { ok: true, record });
+      }
       // 人が新しいセッションに引き継いで起こし直す：セッションに引き継ぎを書いて open で起こしてもらい、done で畳む（畳み待ちと同じ道）
       if (route === "POST /api/handoff") {
         const b = await readJson(req);
@@ -343,7 +366,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
       if (route === "GET /api/events") {
         // つないだときに、いまの状態をまるごと送る。あとは増えるたびにまるごと
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
-        res.write(`event: state\ndata: ${JSON.stringify(log.state)}\n\n`);
+        res.write(`event: state\ndata: ${JSON.stringify(view())}\n\n`);
         clients.add(res);
         const beat = setInterval(() => res.write(": beat\n\n"), 25000);
         req.on("close", () => {
@@ -359,6 +382,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
   });
   server.closeAll = () => {
     off();
+    clearInterval(tick);
     clearTimeout(timer);
     for (const res of clients) res.end();
     clients.clear();

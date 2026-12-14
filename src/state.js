@@ -71,7 +71,13 @@
 //   restore { era, session }               履歴の区切り（era はそのリセットの seq）に戻る。いまの画面は履歴へ入る。
 //                                          session があれば、そのセッション一枚だけをいまのボードに戻す（いまの画面とチャットはそのまま）
 //   undo  {}                               直前のリセットを戻す（リセットのあと、まだ何も話していないときだけ）
+//   mode  { plan, run }                    人が二つのスイッチを押した（計画：人がいる・実施：やるだけを流す。書いたほうだけ変える）
+//   stage { session, to }                  人が、パネルを実施に移した（to が run。セッションがやるだけまで準備する）・計画に戻した（plan）
+//   ready { session, min, tok, after, note } セッションが dyve の ready で、やるだけになったと知らせた（見込みの分とトークン、先に済んでいてほしいセッションの番号）
+//   go    { session, five }                門番が、やるだけのパネルを動かした（five はそのときの 5h 枠の割合）。
+//                                          そのあと done で終えたら実施は済み（実際の時間とトークンを見込みと並べて calib に残す）、終えずに止まったら戻った
 import { IMAGE_NAME } from "./images.js";
+import { spent } from "./timeline.js";
 
 // 記号：A〜Z、そのあと AA, AB…
 export function symOf(n) {
@@ -86,7 +92,8 @@ export function symOf(n) {
 //   close：人が畳むとき（finish は、やり残しがありそうならセッションに仕上げてもらってから畳む。now はすぐ畳む）
 //   pair：質問が出ているカード（side は幅があれば二枚分で左に答え・右に質問、stack は一枚分で答えの下に質問）
 //   diff・out・think・subtext：覗いた画面に出すもの（書き換えの差分・道具の結果・考え・サブエージェントの文）
-export const SETTINGS = { send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [false, true], opener: ["os", "vscode"], keys: ["plain", "vim"], pair: ["side", "stack"], close: ["finish", "now"],
+//   cap：枠の線（5h 枠の使った割合 %。計画が ON のとき、越えたら門番は新しく流さない）
+export const SETTINGS = { cap: [75, 50, 60, 90], send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [false, true], opener: ["os", "vscode"], keys: ["plain", "vim"], pair: ["side", "stack"], close: ["finish", "now"],
   diff: [true, false], out: [true, false], think: [true, false], subtext: [true, false] };
 const defaults = () => Object.fromEntries(Object.entries(SETTINGS).map(([k, v]) => [k, v[0]]));
 
@@ -131,7 +138,11 @@ function useRoom(state, p) {
   state.rooms = [p, ...state.rooms.filter((q) => q !== p)].slice(0, ROOMS);
 }
 
-export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], notices: [], undo: null, settings: defaults(), call: CALL, k2: [], quota: null, links: [], room: null, rooms: [], history: [] });
+// mode：二つのスイッチ。calib：実施の見込みと実際（{ est: { min, tok }, act: { min, tok } } の直近 CALIB 件）
+// rate：5h 枠の減り方の実績（数えたトークンと、そのあいだに増えた割合）。spent：前の利用枠の記録から数えたトークン
+export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], notices: [], undo: null, settings: defaults(), call: CALL, k2: [], quota: null, links: [], room: null, rooms: [], history: [],
+  mode: { plan: true, run: false }, calib: [], rate: { tok: 0, pct: 0 }, spent: 0 });
+const CALIB = 40;
 
 // 一覧に出ているセッション
 export const AGENT_KINDS = ["agent", "bgagent", "shell"];
@@ -257,6 +268,11 @@ export const KINDS = {
   restore: (b) => ({ era: need(b.era, "区切り"), ...(Number.isInteger(b.session) ? { session: b.session } : {}) }),
   undo: () => ({}),
   // 直送した発言を、裏で係にも読ませた答え。状態には使わず、記録に残すだけ（直送と係の判断を比べるため）
+  mode: (b) => ({ ...(typeof b.plan === "boolean" ? { plan: b.plan } : {}), ...(typeof b.run === "boolean" ? { run: b.run } : {}) }),
+  stage: (b) => ({ session: need(b.session, "セッション"), to: need(["run", "plan"].includes(b.to) ? b.to : null, "移す先") }),
+  ready: (b) => ({ session: need(b.session, "セッション"), min: need(Number.isFinite(b.min) && b.min > 0 ? Math.round(b.min) : null, "見込みの分"),
+    tok: Number.isFinite(b.tok) && b.tok > 0 ? Math.round(b.tok) : 0, after: (Array.isArray(b.after) ? b.after : []).filter(Number.isInteger), ...(b.note ? { note: String(b.note) } : {}) }),
+  go: (b) => ({ session: need(b.session, "セッション"), five: Number.isFinite(b.five) ? b.five : null }),
   shadow: (b) => ({ say: need(b.say, "発言"), ...(b.by && typeof b.by === "object" && Array.isArray(b.by.says) ? { by: b.by } : {}), ...(b.error ? { error: String(b.error) } : {}) }),
 };
 
@@ -579,6 +595,10 @@ export function step(state, r) {
     case "end": {
       const x = ses(r.session);
       if (!x) break;
+      // 数えたトークン：5h 枠の減り方の実績と、実施の実際に足す
+      const used = spent(r.tok);
+      state.spent = (state.spent ?? 0) + used;
+      if (x.stage === "run" && x.go) x.go.tok += used;
       if (r.claude) x.claude = r.claude;
       if (r.cum) x.cum = r.cum;
       if (r.mark && x.turns?.length) x.turns.at(-1).mark = r.mark;
@@ -596,6 +616,7 @@ export function step(state, r) {
         x.flow.push({ who: "note", text: `止めた${r.lost?.length ? `。裏で動いていた ${r.lost.join("・")} も止まった` : ""}${r.kept?.length ? `。裏の ${r.kept.join("・")} は動いたまま` : ""}${x.asks ? "。質問は画面に残してある" : ""}` });
         // ターンだけを止めたときは、裏のものは動いたまま
         if (!r.kept?.length) { x.agents = []; x.agentKeys = []; x.agentKinds = []; x.agentSince = []; }
+        if (x.stage === "run") x.stage = "back";
         break;
       }
       // 見張りを張り直しただけのターン：答えはチャットに流さず、カードの答えと状態も前のまま（流れには一行残す）
@@ -611,6 +632,14 @@ export function step(state, r) {
       }
       // 終えたと言ったターンは「終了」、ほかは人を「待ち」
       x.status = r.error ? "fail" : x.finished ? "done" : "wait";
+      // 実施中：終えたら済み（実際を見込みと並べて残す）。外のものを待って止まっただけなら実施のまま。ほかは戻った
+      if (x.stage === "run" && x.go) {
+        if (x.status === "done") {
+          x.stage = "done";
+          x.act = { min: Math.max(1, Math.round((Date.parse(r.at) - Date.parse(x.go.at)) / 60000)), tok: x.go.tok };
+          if (x.ready) state.calib = [...(state.calib ?? []), { session: x.id, est: { min: x.ready.min, tok: x.ready.tok }, act: x.act }].slice(-CALIB);
+        } else if (!held(x)) x.stage = "back";
+      }
       // 畳み待ち：仕上げて done で終えたら畳む。done なしで終えたら（閉じない理由を答えた）開いたまま
       if (x.closing) {
         if (x.closing === "now" || (x.finished && !r.error)) x.folded = true;
@@ -649,6 +678,31 @@ export function step(state, r) {
       x.info = [];
       break;
     }
+    case "mode":
+      state.mode = { ...(state.mode ?? { plan: true, run: false }), ...(r.plan != null ? { plan: r.plan } : {}), ...(r.run != null ? { run: r.run } : {}) };
+      break;
+    case "stage": {
+      const x = ses(r.session);
+      if (!x) break;
+      if (r.to === "run") { x.stage = "prep"; delete x.ready; delete x.go; delete x.act; }
+      else { delete x.stage; delete x.ready; delete x.go; }
+      break;
+    }
+    case "ready": {
+      const x = ses(r.session);
+      // やるだけにできるのは、人が実施に移したものだけ（実施中に見込みを直したときは、段階はそのまま）
+      if (!x?.stage || x.stage === "done") break;
+      x.ready = { min: r.min, tok: r.tok, after: r.after, ...(r.note ? { note: r.note } : {}), seq: r.seq, at: r.at };
+      if (x.stage !== "run") x.stage = "ready";
+      break;
+    }
+    case "go": {
+      const x = ses(r.session);
+      if (!x || x.stage !== "ready") break;
+      x.stage = "run";
+      x.go = { at: r.at, seq: r.seq, five: r.five, tok: 0 };
+      break;
+    }
     case "notice":
       (state.notices ??= []).push({ seq: r.seq, at: r.at, by: r.session, text: r.text });
       state.chat.push({ notice: r.seq, by: r.session, text: r.text });
@@ -657,9 +711,16 @@ export function step(state, r) {
     case "room":
       useRoom(state, r.path);
       break;
-    case "quota":
+    case "quota": {
+      // 同じ枠のあいだに割合が増えたら、そのあいだに数えたトークンと並べて、減り方の実績にする
+      const q = state.quota;
+      if (q && q.fiveAt === r.fiveAt && r.five != null && q.five != null && r.five > q.five && state.spent > 0) {
+        state.rate = { tok: (state.rate?.tok ?? 0) + state.spent, pct: (state.rate?.pct ?? 0) + (r.five - q.five) };
+      }
+      if (!q || q.fiveAt !== r.fiveAt || (r.five ?? 0) !== (q.five ?? 0)) state.spent = 0;
       state.quota = { five: r.five, fiveAt: r.fiveAt, week: r.week, weekAt: r.weekAt, status: r.status, at: r.at };
       break;
+    }
     case "links":
       state.links = r.rules;
       break;

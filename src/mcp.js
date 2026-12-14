@@ -13,6 +13,7 @@
 // 鍵は起動ごとに作る（ほかのプロセスから書かれないように）
 
 import { shown } from "./state.js";
+import { calibText } from "./timeline.js";
 
 // ask の題の長さ（画面で切れずに読める）・伝言の長さ
 const TITLE_MAX = 24;
@@ -177,7 +178,26 @@ export const TOOLS = [
     ].join(""),
     inputSchema: { type: "object", properties: {} },
   },
+  {
+    name: "ready",
+    description: [
+      "人がこのパネルを実施に移したあと、人がいなくても止まらずにやり切れる形（やるだけ）にできたら呼ぶ。見込み（かかる時間とトークン）と、先に済んでいてほしいほかのセッションを知らせる。",
+      "dyve は見込みと前後から、いつどの枠で動かすかを計算してタイムラインに並べ、実施が ON で番が来たら「やって」と頼む。それまで実施は始めない。",
+      "人に決めてもらうことが残っていれば、先に ask で出しておく（答えが来るまでは順番が来ても動かさない）。見通しが変わったら、また呼んで直してよい。",
+    ].join(""),
+    inputSchema: {
+      type: "object",
+      properties: {
+        minutes: { type: "integer", description: "やり切るまでにかかる見込みの時間（分）" },
+        tokens: { type: "integer", description: "使う見込みのトークン（入力・出力・キャッシュに書いた分。キャッシュから読んだ分は数えない。サブエージェントも込み）" },
+        after: { type: "array", items: { type: "string" }, description: "先に済んでいてほしいセッションの記号（なければ空）" },
+        note: { type: "string", description: "見込みの根拠や、実施で気をつけること（一行）" },
+      },
+      required: ["minutes", "tokens"],
+    },
+  },
 ];
+
 
 
 // 受け取ったものを、記録に置ける形に整える（長すぎるものは切る）
@@ -346,6 +366,23 @@ export function answer(log, session, m, send = null, pass = null, spawn = null) 
       const made = tasks.map((t) => spawn(t.text, t.name)).map((id) => log.state.sessions.find((x) => x.id === id)).filter(Boolean);
       if (!made.length) return ok({ content: [{ type: "text", text: "いまは起こせない" }], isError: true });
       return ok({ content: [{ type: "text", text: `${made.map((x) => `${x.sym}「${x.name}」`).join("・")}を起こして頼んだ（人の画面のチャットにも出した）。返事は待たずに続けて。答えには、起こした記号を一言書く` }] });
+    }
+    if (name === "ready") {
+      const state = log.state;
+      const me = state.sessions.find((x) => x.id === session);
+      const fail = (text) => ok({ content: [{ type: "text", text }], isError: true });
+      if (!me?.stage || me.stage === "done") return fail("人がこのパネルを実施に移していないので、やるだけにはしない。人に頼まれたことをふつうに進める");
+      const min = Number(args.minutes), tok = Number(args.tokens ?? 0);
+      if (!Number.isFinite(min) || min <= 0) return fail("minutes に、かかる見込みの時間（分、1 以上）を書いて呼び直して");
+      const syms = (Array.isArray(args.after) ? args.after : typeof args.after === "string" && args.after.trim() ? args.after.split(/[,、\s]+/) : []).map((v) => String(v).normalize("NFKC").trim().toUpperCase()).filter(Boolean);
+      const after = syms.map((sym) => shown(state).find((x) => x.sym === sym));
+      const unknown = syms.filter((_, i) => !after[i]);
+      if (unknown.length) return fail(`その記号のセッションは一覧にない：${unknown.join("・")}。ターンの頭の［dyve：…］の一覧から選んで`);
+      if (after.some((x) => x.id === session)) return fail("after に自分が入っている");
+      log.add("ready", { session, min, tok: Number.isFinite(tok) ? tok : 0, after: after.map((x) => x.id), ...(args.note ? { note: clip(args.note, 200) } : {}) });
+      const now = log.state.sessions.find((x) => x.id === session);
+      const left = now?.asks ? "。画面の質問に人が答えるまでは、番が来ても動かさない" : "";
+      return ok({ content: [{ type: "text", text: `${now?.stage === "run" ? "実施中の見込みを直した" : "やるだけにした。タイムラインに並べ、実施が ON で番が来たら dyve が頼む。それまで実施は始めず、一言で答えて終える"}${left}。見込みの参考：${calibText(log.state)}` }] });
     }
     if (name === "quiet") {
       const me = log.state.sessions.find((x) => x.id === session);
