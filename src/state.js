@@ -145,12 +145,25 @@ export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: []
   mode: { plan: true, run: false }, calib: [], rate: { tok: 0, pct: 0 }, spent: 0, burn: [] });
 
 // 実施の実際を残す（実施が済んだ done・終えずに止まった back・人が計画へ戻した plan のどれでも。ひとつも捨てない）
-//   { session, name, at（始めた時刻）, end, out, est（最後の見込み）, first（最初の見込み）, act: { min, tok }, five: [始めた時の割合, 終わりの割合] }
-function keepAct(state, x, at, out) {
+//   { session, name, at（始めた時刻）, end, out, est（最後の見込み）, first（最初の見込み）, act: { min, tok }, five: [始めた時の割合, 終わりの割合],
+//     surprise（done でセッションが書いた予想外のこと。空ならなかった）, stop（終えずに止まったわけ：ask は止めた問いの題、human は人がやる項目、error、stopped は人が止めた） }
+// 実施で終えずに止まったわけ（予想外のことの手がかり）
+function stopOf(x, r) {
+  if (x.asks) return { ask: x.asks.questions.map((q) => String(q.title ?? "")) };
+  const human = (x.plan ?? []).filter((it) => it.who === "human" && it.status !== "done").map((it) => it.text);
+  if (human.length) return { human };
+  if (r.error) return { error: String(r.error).slice(0, 300) };
+  if (r.stopped) return { stopped: true };
+  return { result: String(r.result ?? "").slice(0, 300) };
+}
+
+function keepAct(state, x, at, out, r = {}) {
   const act = { min: Math.max(1, Math.round((Date.parse(at) - Date.parse(x.go.at)) / 60000)), tok: x.go.tok };
   state.calib = [...(state.calib ?? []), { session: x.id, name: x.name, at: x.go.at, end: at, out,
     ...(x.ready ? { est: { min: x.ready.min, tok: x.ready.tok }, first: x.ready.first ?? { min: x.ready.min, tok: x.ready.tok } } : {}),
-    act, five: [x.go.five ?? null, state.quota?.five ?? null] }];
+    act, five: [x.go.five ?? null, state.quota?.five ?? null],
+    ...(typeof x.go.surprise === "string" ? { surprise: x.go.surprise } : {}),
+    ...(out === "back" ? { stop: stopOf(x, r) } : {}) }];
   return act;
 }
 
@@ -270,7 +283,7 @@ export const KINDS = {
     ...(Array.isArray(b.answers) && b.answers.length ? { answers: b.answers.map((a) => ({ ...(a?.id ? { id: String(a.id) } : {}), title: String(a?.title ?? ""), answer: String(a?.answer ?? "") })) } : {}) }),
   plan: (b) => ({ session: need(b.session, "セッション"), items: Array.isArray(b.items) ? b.items : [] }),
   tree: (b) => ({ session: need(b.session, "セッション"), groups: Array.isArray(b.groups) ? b.groups : [] }),
-  done: (b) => ({ session: need(b.session, "セッション") }),
+  done: (b) => ({ session: need(b.session, "セッション"), ...(typeof b.surprise === "string" ? { surprise: b.surprise.trim().slice(0, 2000) } : {}) }),
   hush: (b) => ({ session: need(b.session, "セッション") }),
   // 人が、計画の「人がやる」項目を済みにした（done が false なら戻した）
   check: (b) => ({ session: need(b.session, "セッション"), index: need(Number.isInteger(b.index) && b.index >= 0 ? b.index : null, "項目"), text: String(b.text ?? ""), done: !!b.done, ...(b.by === "dyve" ? { by: "dyve" } : {}) }),
@@ -491,6 +504,8 @@ export function step(state, r) {
     case "done": {
       const x = ses(r.session);
       if (x) x.finished = true;
+      // 実施中なら、予想外だったことを実際と並べて残す（空ならなかった）
+      if (x?.go && typeof r.surprise === "string") x.go.surprise = r.surprise;
       break;
     }
     case "hush": {
@@ -651,7 +666,7 @@ export function step(state, r) {
         if (x.status === "done") {
           x.stage = "done";
           x.act = keepAct(state, x, r.at, "done");
-        } else if (!held(x)) { keepAct(state, x, r.at, "back"); x.stage = "back"; }
+        } else if (!held(x)) { keepAct(state, x, r.at, "back", r); x.stage = "back"; }
       }
       // 畳み待ち：仕上げて done で終えたら畳む。done なしで終えたら（閉じない理由を答えた）開いたまま
       if (x.closing) {

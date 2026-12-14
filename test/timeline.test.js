@@ -187,3 +187,25 @@ test("実績は捨てない：実施中に計画へ戻しても残し、最初�
   assert.equal(log.state.calib.length, 51);
   assert.equal(ratio(log.state.calib, "tok"), 1);
 });
+
+test("予想外のこと：実施を終える done は surprise がないと断り、書けば実際と並べて残す。終えずに止まったらわけを残す", () => {
+  const log = board(2);
+  for (const i of [1, 2]) {
+    log.add("stage", { session: i, to: "run" });
+    log.add("ready", { session: i, min: 10, tok: 500 });
+    log.add("go", { session: i });
+    log.add("turn", { session: i, says: [] });
+  }
+  assert.equal(tool(log, 1, "done", {}).isError, true);
+  assert.ok(!log.state.sessions[0].finished);
+  assert.ok(!tool(log, 1, "done", { surprise: "テストが遅かった" }).isError);
+  log.add("end", { session: 1, result: "済んだ" });
+  tool(log, 2, "ask", { questions: [{ title: "どちらの API？", options: [{ label: "A" }, { label: "B" }] }] });
+  log.add("end", { session: 2, result: "聞きたい" });
+  const [a, b] = log.state.calib;
+  assert.equal(a.surprise, "テストが遅かった");
+  assert.deepEqual(b.stop, { ask: ["どちらの API？"] });
+  // 実施でなければ surprise は要らない
+  log.add("open", { session: 3, name: "ふつう" });
+  assert.ok(!tool(log, 3, "done", {}).isError);
+});

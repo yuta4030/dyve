@@ -109,8 +109,14 @@ export const TOOLS = [
     description: [
       "頼まれたことを終えて、人に聞いていることも続けることもないときに、答えを書く前に呼ぶ。呼んだあとに答えを一度だけ書いて、ターンを終える（答えはそのあとの文が人に届く）。ターンが終わると、人の画面のカードが「待ち」ではなく「終了」になる。",
       "カードは閉じない。人が続きを話しかければ、また動く。人に決めてもらうこと・答えを待っていることがあるときは呼ばない。",
+      "実施（人が実施に移し、dyve が番を回したもの）を終えるときは surprise を必ず書く。",
     ].join(""),
-    inputSchema: { type: "object", properties: {} },
+    inputSchema: {
+      type: "object",
+      properties: {
+        surprise: { type: "string", description: "実施を終えるとき：準備の段階で見込んでいなかったこと（思ったより大きかった・知らなかった仕組み・計画を変えたところ・止まりかけた問い）を一行ずつ。なければ空の文字。dyve が実績として残し、次からの見込みを良くするのに使う" },
+      },
+    },
   },
   {
     name: "name",
@@ -291,7 +297,9 @@ export function answer(log, session, m, send = null, pass = null, spawn = null) 
       return ok({ content: [{ type: "text", text: [items.length ? `人の画面のカードと右に ${items.length} 項目の計画を出した。見通しが変わったら、いつでも書き直して` : "人の画面の計画を空にした", ...notes].join("。") }] });
     }
     if (name === "done") {
-      log.add("done", { session });
+      const me = log.state.sessions.find((x) => x.id === session);
+      if (me?.stage === "run" && typeof args.surprise !== "string") return ok({ content: [{ type: "text", text: "実施を終える done には surprise を書いて呼び直す。準備の段階で見込んでいなかったことを一行ずつ。なければ空の文字" }], isError: true });
+      log.add("done", { session, ...(typeof args.surprise === "string" ? { surprise: args.surprise } : {}) });
       // 計画を閉じ忘れたまま終えると、カードが作業中に見える。あなたの項目が残っていれば、書き直してもらう
       const left = (log.state.sessions.find((x) => x.id === session)?.plan ?? []).filter((it) => it.who !== "human" && (it.status === "plan" || it.status === "doing"));
       const fix = left.length ? `。ただ、計画にまだ済んでいないあなたの項目がある（${left.map((it) => `「${it.text}」`).join("")}）。済んだなら done に、外のものを待つなら wait に、やらないなら消して、先に plan を書き直して` : "";

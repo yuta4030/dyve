@@ -251,5 +251,6 @@ test("実施に移すと、セッションがやるだけにして見込みを�
   assert.equal(s.calib.length, 1);
   assert.deepEqual(s.calib[0].est, { min: 40, tok: 50000 });
   assert.ok(s.calib[0].act.min >= 1);
+  assert.equal(s.calib[0].surprise, "思ったより表が多かった");
   await stop();
 });
