@@ -138,12 +138,21 @@ function useRoom(state, p) {
   state.rooms = [p, ...state.rooms.filter((q) => q !== p)].slice(0, ROOMS);
 }
 
-// mode：二つのスイッチ。calib：実施の見込みと実際（{ est: { min, tok }, act: { min, tok } } の直近 CALIB 件）
+// mode：二つのスイッチ。calib：実施の見込みと実際（keepAct）。予測を良くするために捨てずに全部持つ（比に使うのは done の直近 CALIB 件）
 // rate：5h 枠の減り方の実績（数えたトークンと、そのあいだに増えた割合）。spent：前の利用枠の記録から数えたトークン
 // burn：実施中でないセッションが使ったトークン（{ at（ミリ秒）, tok } の直近 BURN 分。計画の側の減り方）
 export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], notices: [], undo: null, settings: defaults(), call: CALL, k2: [], quota: null, links: [], room: null, rooms: [], history: [],
   mode: { plan: true, run: false }, calib: [], rate: { tok: 0, pct: 0 }, spent: 0, burn: [] });
-const CALIB = 40;
+
+// 実施の実際を残す（実施が済んだ done・終えずに止まった back・人が計画へ戻した plan のどれでも。ひとつも捨てない）
+//   { session, name, at（始めた時刻）, end, out, est（最後の見込み）, first（最初の見込み）, act: { min, tok }, five: [始めた時の割合, 終わりの割合] }
+function keepAct(state, x, at, out) {
+  const act = { min: Math.max(1, Math.round((Date.parse(at) - Date.parse(x.go.at)) / 60000)), tok: x.go.tok };
+  state.calib = [...(state.calib ?? []), { session: x.id, name: x.name, at: x.go.at, end: at, out,
+    ...(x.ready ? { est: { min: x.ready.min, tok: x.ready.tok }, first: x.ready.first ?? { min: x.ready.min, tok: x.ready.tok } } : {}),
+    act, five: [x.go.five ?? null, state.quota?.five ?? null] }];
+  return act;
+}
 
 // 一覧に出ているセッション
 export const AGENT_KINDS = ["agent", "bgagent", "shell"];
@@ -641,9 +650,8 @@ export function step(state, r) {
       if (x.stage === "run" && x.go) {
         if (x.status === "done") {
           x.stage = "done";
-          x.act = { min: Math.max(1, Math.round((Date.parse(r.at) - Date.parse(x.go.at)) / 60000)), tok: x.go.tok };
-          if (x.ready) state.calib = [...(state.calib ?? []), { session: x.id, est: { min: x.ready.min, tok: x.ready.tok }, act: x.act }].slice(-CALIB);
-        } else if (!held(x)) x.stage = "back";
+          x.act = keepAct(state, x, r.at, "done");
+        } else if (!held(x)) { keepAct(state, x, r.at, "back"); x.stage = "back"; }
       }
       // 畳み待ち：仕上げて done で終えたら畳む。done なしで終えたら（閉じない理由を答えた）開いたまま
       if (x.closing) {
@@ -689,6 +697,8 @@ export function step(state, r) {
     case "stage": {
       const x = ses(r.session);
       if (!x) break;
+      // 実施中に計画へ戻したときも、そこまでの実際を残す
+      if (x.stage === "run" && x.go) keepAct(state, x, r.at, "plan");
       if (r.to === "run") { x.stage = "prep"; delete x.ready; delete x.go; delete x.act; }
       else { delete x.stage; delete x.ready; delete x.go; }
       break;
@@ -697,7 +707,8 @@ export function step(state, r) {
       const x = ses(r.session);
       // やるだけにできるのは、人が実施に移したものだけ（実施中に見込みを直したときは、段階はそのまま）
       if (!x?.stage || x.stage === "done") break;
-      x.ready = { min: r.min, tok: r.tok, after: r.after, ...(r.note ? { note: r.note } : {}), seq: r.seq, at: r.at };
+      // first：この準備で最初に出した見込み（実施中に直しても残す。見込みの直し方も実績にするため）
+      x.ready = { min: r.min, tok: r.tok, after: r.after, ...(r.note ? { note: r.note } : {}), seq: r.seq, at: r.at, first: x.ready?.first ?? { min: r.min, tok: r.tok } };
       if (x.stage !== "run") x.stage = "ready";
       break;
     }

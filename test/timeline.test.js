@@ -75,7 +75,7 @@ test("並べ方：前のものの後ろに置き、人の出番が残るもの�
   assert.ok(!later.order.includes(2));
 });
 
-test("実施：done で終えたら済みで実際が残り、終えずに止まったら戻る。外を待つだけなら実施のまま", () => {
+test("実施：done で終えたら済み、終えずに止まったら戻る（どちらも実際を残す）。外を待つだけなら実施のまま", () => {
   const log = board(3);
   for (const i of [1, 2, 3]) {
     log.add("stage", { session: i, to: "run" });
@@ -90,7 +90,10 @@ test("実施：done で終えたら済みで実際が残り、終えずに止ま
   log.add("end", { session: 3, result: "待っている" });
   const [a, b, c] = log.state.sessions;
   assert.equal(a.stage, "done");
-  assert.deepEqual(log.state.calib.map((k) => [k.session, k.est, k.act.tok]), [[1, { min: 10, tok: 500 }, 300]]);
+  assert.deepEqual(log.state.calib.map((k) => [k.session, k.out, k.est, k.act.tok]), [[1, "done", { min: 10, tok: 500 }, 300], [2, "back", { min: 10, tok: 500 }, 0]]);
+  assert.deepEqual(log.state.calib[0].five, [0.2, null]);
+  // 比に使うのは済んだものだけ
+  assert.match(calibText(log.state), /直近 1 件/);
   assert.equal(b.stage, "back");
   assert.equal(c.stage, "run");
 });
@@ -159,4 +162,28 @@ test("流してよいか：いまの割合と、動いているもの・流す�
   // 線がなければ流してよい。実績がなければ、いまの割合だけ
   assert.equal(fits(log.state, l, [1, 2], null), true);
   assert.equal(fits({ ...log.state, rate: { tok: 0, pct: 0 } }, l, [1, 2], 75), true);
+});
+
+test("実績は捨てない：実施中に計画へ戻しても残し、最初の見込みも残す。比は済んだものの直近 40 件", () => {
+  const log = board(1);
+  log.add("stage", { session: 1, to: "run" });
+  log.add("ready", { session: 1, min: 10, tok: 500 });
+  log.add("go", { session: 1 });
+  log.add("ready", { session: 1, min: 30, tok: 900 });
+  log.add("stage", { session: 1, to: "plan" });
+  const k = log.state.calib.at(-1);
+  assert.equal(k.out, "plan");
+  assert.deepEqual(k.est, { min: 30, tok: 900 });
+  assert.deepEqual(k.first, { min: 10, tok: 500 });
+  // 50 件済ませても全部残る（比は直近 40 件）
+  for (let i = 0; i < 50; i++) {
+    log.add("stage", { session: 1, to: "run" });
+    log.add("ready", { session: 1, min: 10, tok: 100 });
+    log.add("go", { session: 1 });
+    log.add("turn", { session: 1, says: [] });
+    log.add("done", { session: 1 });
+    log.add("end", { session: 1, result: "済んだ", tok: { in: 0, out: i < 10 ? 1000 : 100, cr: 0, cw: 0 } });
+  }
+  assert.equal(log.state.calib.length, 51);
+  assert.equal(ratio(log.state.calib, "tok"), 1);
 });

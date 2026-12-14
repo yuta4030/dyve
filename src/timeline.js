@@ -7,9 +7,13 @@
 // 数えるトークン：入力・出力・キャッシュに書いた分（キャッシュから読んだ分は数えない。軽く、枠の減り方にほとんど効かないため）
 export const spent = (t) => (t ? (t.in ?? 0) + (t.out ?? 0) + (t.cw ?? 0) : 0);
 
+// 比に使う実績：実施が済んだもの（done）の直近 CALIB 件（戻った・計画に戻したものは、途中までなので使わないが、記録には残す）
+export const CALIB = 40;
+const recent = (calib) => (calib ?? []).filter((c) => !c.out || c.out === "done").slice(-CALIB);
+
 // 見込みに掛ける比（実際 ÷ 見込み）。直近の実施から中央値を取る（まだなければ 1）
 export function ratio(calib, k) {
-  const rs = (calib ?? []).filter((c) => c.est?.[k] > 0 && c.act?.[k] > 0).map((c) => c.act[k] / c.est[k]).sort((a, b) => a - b);
+  const rs = recent(calib).filter((c) => c.est?.[k] > 0 && c.act?.[k] > 0).map((c) => c.act[k] / c.est[k]).sort((a, b) => a - b);
   if (!rs.length) return 1;
   const m = rs.length >> 1;
   return rs.length % 2 ? rs[m] : (rs[m - 1] + rs[m]) / 2;
@@ -17,7 +21,7 @@ export function ratio(calib, k) {
 
 // 見込みの比を一行にする（セッションが次の見積もりに使う）
 export function calibText(state) {
-  const n = (state.calib ?? []).length;
+  const n = recent(state.calib).length;
   if (!n) return "まだ実績がない";
   const f = (k) => `×${(Math.round(ratio(state.calib, k) * 10) / 10).toFixed(1)}`;
   return `直近 ${n} 件の実施では、実際は見込みの時間 ${f("min")}・トークン ${f("tok")} だった`;
