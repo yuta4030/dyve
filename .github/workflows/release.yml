@@ -1,10 +1,11 @@
 name: Release
 
-# main の版（package.json）にまだタグがなければ、v<版> のタグと GitHub Release を作る。
+# main か 1.x の版（package.json）にまだタグがなければ、v<版> のタグと GitHub Release を作る。
 # リリースの手順は README の「リリース」を参照。版を上げて CHANGELOG を書いた PR をマージすれば、ここが動く。
+# 版に - が入っていれば（2.0.0-alpha.1 など）先行版、1.x の版は「最新」にしない（main の版を最新に保つ）。
 on:
   push:
-    branches: [main]
+    branches: [main, 1.x]
 
 permissions:
   contents: write
@@ -47,4 +48,7 @@ jobs:
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git tag -a "v$version" -m "dyve $version"
           git push origin "v$version"
-          gh release create "v$version" --title "dyve $version" --notes-file notes.md
+          flags=()
+          case "$version" in *-*) flags+=(--prerelease) ;; esac
+          [ "${{ github.ref_name }}" = main ] || flags+=(--latest=false)
+          gh release create "v$version" --title "dyve $version" --notes-file notes.md "${flags[@]}"
