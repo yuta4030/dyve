@@ -10,7 +10,7 @@ import { withUser, userPart } from "./user.js";
 import { rulesPart, k2Of, k2Proposal } from "./k2down.js";
 import { callIn } from "./kakari.js";
 import { Outputs, diffOf, resultText, clipOut } from "./outputs.js";
-import { lay, calibText } from "./timeline.js";
+import { lay, calibText, capOf, fits } from "./timeline.js";
 
 // 門番が見直す記録の種類（スイッチ・見込み・人の出番の片づけ・計画・利用枠・ターンの終わり・設定）
 const GATE_KINDS = new Set(["mode", "ready", "stage", "asks", "check", "plan", "quota", "end", "set"]);
@@ -274,16 +274,17 @@ export class Sessions {
   }
 
   // 門番：実施が ON なら、やるだけのパネルをタイムラインの順に、slots が空いていれば動かす。
-  // 計画が ON のときは、5h 枠が線を越えていれば新しく流さない
+  // 計画が ON のときは、5h 枠が線を越えている、または流すと見込みで線を越えるなら新しく流さない（越えないものは先に流す）
   gate(now = Date.now()) {
     const st = this.log.state;
     if (!st.mode?.run) return [];
-    const cap = st.settings?.cap ?? 75;
-    if (st.mode.plan && st.quota?.five != null && st.quota.five * 100 >= cap) return [];
+    const cap = st.mode.plan ? capOf(st.settings) : null;
+    const line = lay(st, now, this.slots, cap);
     const went = [];
-    for (const id of lay(st, now, this.slots).order) {
+    for (const id of line.order) {
       if (this.busy() >= this.slots) break;
       if (this.procs.get(id)?.busy || this.pending.has(id)) continue;
+      if (!fits(st, line, [...went, id], cap)) continue;
       this.log.add("go", { session: id, five: st.quota?.five ?? null });
       this.finish(id, GO_NOTE);
       went.push(id);

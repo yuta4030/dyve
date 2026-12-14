@@ -26,10 +26,18 @@ export function calibText(state) {
 // 1% あたりのトークン（5h 枠の減り方の実績から。まだなければ null）
 export const perPct = (rate) => (rate?.pct > 0 && rate.tok > 0 ? rate.tok / (rate.pct * 100) : null);
 
+// 枠の線（5h 枠の使った割合 %）：設定の keep（計画に残す割合）の残り
+export const capOf = (settings) => 100 - (settings?.keep ?? 25);
+
+// 実施の外（計画の側）の減り方：直近 BURN 分に、実施中でないセッションが使ったトークン（1 分あたり）
+export const BURN = 30;
+export const burnRate = (state, now) => (state.burn ?? []).filter((b) => b.at > now - BURN * MIN && b.at <= now).reduce((a, b) => a + b.tok, 0) / BURN;
+
+const MIN = 60000;
+
 // 人の出番が残っているか：画面に質問が出ている・計画の人がやる項目が残っている
 export const blocked = (x) => !!x.asks || (x.plan ?? []).some((it) => it.who === "human" && it.status !== "done");
 
-const MIN = 60000;
 // 実施中のものが見込みを過ぎたら、少し先に終わるとみなす
 const OVER = 5;
 
@@ -90,15 +98,19 @@ export function lay(state, now = Date.now(), slots = 3, capPct = null) {
   return { now, slots: free.length, blocks, pins, order, reset, cap: capAt(state, blocks, now, reset, capPct) };
 }
 
-// 線を越える見込みの時刻：いまの割合から、ブロックのトークンを時間に均して足していく（戻る時刻を過ぎたら見ない）
+// 線を越える見込みの時刻：いまの割合に、実施のブロックの見込みのトークン（見込み × 実績の比）を時間に均したものと、
+// 計画の側の減り方の実績を、1 分ずつ足していく（戻る時刻を過ぎたら見ない）。トークンを割合に直すのは 5h 枠の減り方の実績
 function capAt(state, blocks, now, reset, capPct) {
   const per = perPct(state.rate), five = state.quota?.five;
-  if (!per || five == null || capPct == null) return null;
+  if (five == null || capPct == null) return null;
   const line = capPct / 100;
   if (five >= line) return now;
+  if (!per) return null;
+  const burn = burnRate(state, now);
   const end = Math.min(reset ?? Infinity, now + 12 * 60 * MIN, Math.max(now, ...blocks.map((b) => b.e)));
   let used = five;
   for (let t = now; t < end; t += MIN) {
+    used += burn / per / 100;
     for (const b of blocks) {
       const s = Math.max(b.s, now);
       if (t < s || t >= b.e || b.e <= s) continue;
@@ -107,4 +119,15 @@ function capAt(state, blocks, now, reset, capPct) {
     if (used >= line) return t + MIN;
   }
   return null;
+}
+
+// 門番が新しく流してよいか：いま動いているものと、流すもの（ids。いま始めるとして）の見込みと、計画の側の減り方を足して、
+// 流すものが終わるまでに線を越えないか。線がない（計画が OFF）なら流してよい。減り方の実績がまだなければ、いまの割合だけで決める
+export function fits(state, line, ids, capPct) {
+  if (capPct == null) return true;
+  const five = state.quota?.five;
+  if (five == null) return true;
+  const bs = line.blocks.filter((b) => b.kind === "run" || ids.includes(b.session))
+    .map((b) => (b.kind === "run" ? b : { ...b, s: line.now, e: line.now + b.min * MIN }));
+  return capAt(state, bs, line.now, line.reset, capPct) == null;
 }

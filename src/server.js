@@ -12,7 +12,7 @@ import { answer as mcpAnswer, answerKakari } from "./mcp.js";
 import { saveImage, readImage } from "./images.js";
 import { review } from "./review.js";
 import { HANDOFF_NOTE } from "./sessions.js";
-import { lay } from "./timeline.js";
+import { lay, capOf } from "./timeline.js";
 
 const UI = new URL("./ui.html", import.meta.url);
 // 画面は一枚。外のものを読まず、ほかのページに埋め込ませない
@@ -41,7 +41,7 @@ export function createServer({ log, sessions = null, room = null, shell = proces
   // 画面に渡す状態：記録から作った状態に、いまのタイムライン（line）を添える（門番と同じ計算。時刻で変わるので記録には入れない）
   const view = () => {
     const st = log.state;
-    return { ...st, line: lay(st, Date.now(), sessions?.slots ?? 3, st.mode?.plan ? st.settings?.cap ?? 75 : null) };
+    return { ...st, line: lay(st, Date.now(), sessions?.slots ?? 3, st.mode?.plan ? capOf(st.settings) : null) };
   };
   const push = () => {
     timer = null;
