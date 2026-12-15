@@ -77,7 +77,7 @@
 //   go    { session, five }                門番が、やるだけのパネルを動かした（five はそのときの 5h 枠の割合）。
 //                                          そのあと done で終えたら実施は済み（実際の時間とトークンを見込みと並べて calib に残す）、終えずに止まったら戻った
 import { IMAGE_NAME } from "./images.js";
-import { spent } from "./timeline.js";
+import { spent, BURN } from "./timeline.js";
 
 // 記号：A〜Z、そのあと AA, AB…
 export function symOf(n) {
@@ -92,8 +92,8 @@ export function symOf(n) {
 //   close：人が畳むとき（finish は、やり残しがありそうならセッションに仕上げてもらってから畳む。now はすぐ畳む）
 //   pair：質問が出ているカード（side は幅があれば二枚分で左に答え・右に質問、stack は一枚分で答えの下に質問）
 //   diff・out・think・subtext：覗いた画面に出すもの（書き換えの差分・道具の結果・考え・サブエージェントの文）
-//   cap：枠の線（5h 枠の使った割合 %。計画が ON のとき、越えたら門番は新しく流さない）
-export const SETTINGS = { cap: [75, 50, 60, 90], send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [false, true], opener: ["os", "vscode"], keys: ["plain", "vim"], pair: ["side", "stack"], close: ["finish", "now"],
+//   keep：計画に残す割合（5h 枠の %）。計画が ON のとき、使った割合が 100 − keep の線を越える見込みなら、門番は新しく流さない
+export const SETTINGS = { keep: [25, 10, 15, 20, 30, 40, 50], send: ["pause", "each"], pause: [2, 1, 3, 5], fair: [false, true], opener: ["os", "vscode"], keys: ["plain", "vim"], pair: ["side", "stack"], close: ["finish", "now"],
   diff: [true, false], out: [true, false], think: [true, false], subtext: [true, false] };
 const defaults = () => Object.fromEntries(Object.entries(SETTINGS).map(([k, v]) => [k, v[0]]));
 
@@ -138,11 +138,34 @@ function useRoom(state, p) {
   state.rooms = [p, ...state.rooms.filter((q) => q !== p)].slice(0, ROOMS);
 }
 
-// mode：二つのスイッチ。calib：実施の見込みと実際（{ est: { min, tok }, act: { min, tok } } の直近 CALIB 件）
+// mode：二つのスイッチ。calib：実施の見込みと実際（keepAct）。予測を良くするために捨てずに全部持つ（比に使うのは done の直近 CALIB 件）
 // rate：5h 枠の減り方の実績（数えたトークンと、そのあいだに増えた割合）。spent：前の利用枠の記録から数えたトークン
+// burn：実施中でないセッションが使ったトークン（{ at（ミリ秒）, tok } の直近 BURN 分。計画の側の減り方）
 export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], notices: [], undo: null, settings: defaults(), call: CALL, k2: [], quota: null, links: [], room: null, rooms: [], history: [],
-  mode: { plan: true, run: false }, calib: [], rate: { tok: 0, pct: 0 }, spent: 0 });
-const CALIB = 40;
+  mode: { plan: true, run: false }, calib: [], rate: { tok: 0, pct: 0 }, spent: 0, burn: [] });
+
+// 実施の実際を残す（実施が済んだ done・終えずに止まった back・人が計画へ戻した plan のどれでも。ひとつも捨てない）
+//   { session, name, at（始めた時刻）, end, out, est（最後の見込み）, first（最初の見込み）, act: { min, tok }, five: [始めた時の割合, 終わりの割合],
+//     surprise（done でセッションが書いた予想外のこと。空ならなかった）, stop（終えずに止まったわけ：ask は止めた問いの題、human は人がやる項目、error、stopped は人が止めた） }
+// 実施で終えずに止まったわけ（予想外のことの手がかり）
+function stopOf(x, r) {
+  if (x.asks) return { ask: x.asks.questions.map((q) => String(q.title ?? "")) };
+  const human = (x.plan ?? []).filter((it) => it.who === "human" && it.status !== "done").map((it) => it.text);
+  if (human.length) return { human };
+  if (r.error) return { error: String(r.error).slice(0, 300) };
+  if (r.stopped) return { stopped: true };
+  return { result: String(r.result ?? "").slice(0, 300) };
+}
+
+function keepAct(state, x, at, out, r = {}) {
+  const act = { min: Math.max(1, Math.round((Date.parse(at) - Date.parse(x.go.at)) / 60000)), tok: x.go.tok };
+  state.calib = [...(state.calib ?? []), { session: x.id, name: x.name, at: x.go.at, end: at, out,
+    ...(x.ready ? { est: { min: x.ready.min, tok: x.ready.tok }, first: x.ready.first ?? { min: x.ready.min, tok: x.ready.tok } } : {}),
+    act, five: [x.go.five ?? null, state.quota?.five ?? null],
+    ...(typeof x.go.surprise === "string" ? { surprise: x.go.surprise } : {}),
+    ...(out === "back" ? { stop: stopOf(x, r) } : {}) }];
+  return act;
+}
 
 // 一覧に出ているセッション
 export const AGENT_KINDS = ["agent", "bgagent", "shell"];
@@ -260,7 +283,7 @@ export const KINDS = {
     ...(Array.isArray(b.answers) && b.answers.length ? { answers: b.answers.map((a) => ({ ...(a?.id ? { id: String(a.id) } : {}), title: String(a?.title ?? ""), answer: String(a?.answer ?? "") })) } : {}) }),
   plan: (b) => ({ session: need(b.session, "セッション"), items: Array.isArray(b.items) ? b.items : [] }),
   tree: (b) => ({ session: need(b.session, "セッション"), groups: Array.isArray(b.groups) ? b.groups : [] }),
-  done: (b) => ({ session: need(b.session, "セッション") }),
+  done: (b) => ({ session: need(b.session, "セッション"), ...(typeof b.surprise === "string" ? { surprise: b.surprise.trim().slice(0, 2000) } : {}) }),
   hush: (b) => ({ session: need(b.session, "セッション") }),
   // 人が、計画の「人がやる」項目を済みにした（done が false なら戻した）
   check: (b) => ({ session: need(b.session, "セッション"), index: need(Number.isInteger(b.index) && b.index >= 0 ? b.index : null, "項目"), text: String(b.text ?? ""), done: !!b.done, ...(b.by === "dyve" ? { by: "dyve" } : {}) }),
@@ -481,6 +504,8 @@ export function step(state, r) {
     case "done": {
       const x = ses(r.session);
       if (x) x.finished = true;
+      // 実施中なら、予想外だったことを実際と並べて残す（空ならなかった）
+      if (x?.go && typeof r.surprise === "string") x.go.surprise = r.surprise;
       break;
     }
     case "hush": {
@@ -599,6 +624,10 @@ export function step(state, r) {
       const used = spent(r.tok);
       state.spent = (state.spent ?? 0) + used;
       if (x.stage === "run" && x.go) x.go.tok += used;
+      else if (used > 0) {
+        const at = Date.parse(r.at);
+        state.burn = [...(state.burn ?? []).filter((b) => b.at > at - BURN * 60000), { at, tok: used }];
+      }
       if (r.claude) x.claude = r.claude;
       if (r.cum) x.cum = r.cum;
       if (r.mark && x.turns?.length) x.turns.at(-1).mark = r.mark;
@@ -636,9 +665,8 @@ export function step(state, r) {
       if (x.stage === "run" && x.go) {
         if (x.status === "done") {
           x.stage = "done";
-          x.act = { min: Math.max(1, Math.round((Date.parse(r.at) - Date.parse(x.go.at)) / 60000)), tok: x.go.tok };
-          if (x.ready) state.calib = [...(state.calib ?? []), { session: x.id, est: { min: x.ready.min, tok: x.ready.tok }, act: x.act }].slice(-CALIB);
-        } else if (!held(x)) x.stage = "back";
+          x.act = keepAct(state, x, r.at, "done");
+        } else if (!held(x)) { keepAct(state, x, r.at, "back", r); x.stage = "back"; }
       }
       // 畳み待ち：仕上げて done で終えたら畳む。done なしで終えたら（閉じない理由を答えた）開いたまま
       if (x.closing) {
@@ -684,6 +712,8 @@ export function step(state, r) {
     case "stage": {
       const x = ses(r.session);
       if (!x) break;
+      // 実施中に計画へ戻したときも、そこまでの実際を残す
+      if (x.stage === "run" && x.go) keepAct(state, x, r.at, "plan");
       if (r.to === "run") { x.stage = "prep"; delete x.ready; delete x.go; delete x.act; }
       else { delete x.stage; delete x.ready; delete x.go; }
       break;
@@ -692,7 +722,8 @@ export function step(state, r) {
       const x = ses(r.session);
       // やるだけにできるのは、人が実施に移したものだけ（実施中に見込みを直したときは、段階はそのまま）
       if (!x?.stage || x.stage === "done") break;
-      x.ready = { min: r.min, tok: r.tok, after: r.after, ...(r.note ? { note: r.note } : {}), seq: r.seq, at: r.at };
+      // first：この準備で最初に出した見込み（実施中に直しても残す。見込みの直し方も実績にするため）
+      x.ready = { min: r.min, tok: r.tok, after: r.after, ...(r.note ? { note: r.note } : {}), seq: r.seq, at: r.at, first: x.ready?.first ?? { min: r.min, tok: r.tok } };
       if (x.stage !== "run") x.stage = "ready";
       break;
     }
@@ -730,10 +761,13 @@ export function step(state, r) {
     case "k2":
       state.k2 = [...state.k2, { session: r.session, act: r.act, rules: r.rules, ...(r.decision ? { decision: r.decision } : {}), ...(r.proposal ? { proposal: r.proposal } : {}), at: r.at }].slice(-K2KEEP);
       break;
-    case "set":
+    case "set": {
+      // 前の版の枠の線（cap：使ってよい割合）は、計画に残す割合（keep）に読み替える
+      const [key, value] = r.key === "cap" ? ["keep", 100 - r.value] : [r.key, r.value];
       // 今はもうない値（前の版で選んだもの）は、既定に戻す
-      state.settings[r.key] = SETTINGS[r.key]?.includes(r.value) ? r.value : SETTINGS[r.key]?.[0];
+      state.settings[key] = SETTINGS[key]?.includes(value) ? value : SETTINGS[key]?.[0];
       break;
+    }
     case "reset": {
       const before = { since: state.since, chat: state.chat, notices: state.notices ?? [] };
       state.undo = { ...before, hidden: shelve(state, r), seq: r.seq };

@@ -10,7 +10,7 @@ import { withUser, userPart } from "./user.js";
 import { rulesPart, k2Of, k2Proposal } from "./k2down.js";
 import { callIn } from "./kakari.js";
 import { Outputs, diffOf, resultText, clipOut } from "./outputs.js";
-import { lay, calibText } from "./timeline.js";
+import { lay, calibText, capOf, fits } from "./timeline.js";
 
 // 門番が見直す記録の種類（スイッチ・見込み・人の出番の片づけ・計画・利用枠・ターンの終わり・設定）
 const GATE_KINDS = new Set(["mode", "ready", "stage", "asks", "check", "plan", "quota", "end", "set"]);
@@ -38,7 +38,7 @@ export const HANDOFF_NOTE = "［dyve：人が、このパネルを新しいセ�
 // 人がパネルを実施に移した：やるだけまで準備してもらう（見込みの参考は calib から添える）
 export const prepNote = (calib) => `［dyve：人がこのパネルを「実施に移す」にした。人がいないあいだに、止まらずにやり切れる形（やるだけ）にする。次の順でやる。1. やり切るまでに人に決めてもらうこと・人にしかできないこと（鍵・ログイン・外に届くことの許し）を洗い出し、まとめて一度に ask で出す（人がやることは plan の人がやる項目にする）。手元で確かめられることは聞かずに確かめる。2. plan を、実施でそのまま進める順と大きさに書き直す。3. dyve の ready で、見込み（かかる時間とトークン）と、先に済んでいてほしいほかのセッションを知らせる（見込みの参考：${calib}）。4. 実施はまだ始めない（dyve が順番と利用枠を見て頼む）。準備できたことを一言で答えて終える］`;
 // 門番が動かす：やるだけの計画を、人がいないものとして進めてもらう
-export const GO_NOTE = "［dyve：実施の番が来た。ready で知らせた計画を、人がいないものとして進める。決めずに済むことはおすすめで進め、決めたことと理由は plan の note に書く（人があとで見る）。予定になかった問いで止めない。外に届くこと・取り消せないことは、頼まれていなければやらず、やり残しとして書く。頼まれたことを終えたら dyve の done を呼んで終える。外のものを待つなら見張りを裏で回して wait にする。どうしても人が要って進めないときだけ、何が要るかを ask で出して終える（パネルは人の手に戻る）］";
+export const GO_NOTE = "［dyve：実施の番が来た。ready で知らせた計画を、人がいないものとして進める。決めずに済むことはおすすめで進め、決めたことと理由は plan の note に書く（人があとで見る）。予定になかった問いで止めない。外に届くこと・取り消せないことは、頼まれていなければやらず、やり残しとして書く。頼まれたことを終えたら dyve の done を呼んで終える（surprise に、準備の段階で見込んでいなかったことを一行ずつ書く。なければ空）。外のものを待つなら見張りを裏で回して wait にする。どうしても人が要って進めないときだけ、何が要るかを ask で出して終える（パネルは人の手に戻る）］";
 export const FINISH_NOTE = "［dyve：人がこのパネルを閉じようとしている（一覧で畳む）。閉じる前に仕上げる：計画に残っているあなたの項目・書きかけのファイル・裏で回している見張りやサブエージェントがあれば片付け、plan を今に合わせる。外に届くこと（push・投稿・デプロイ・送る）は頼まれていなければやらず、やり残しとして答えに書く。仕上げて閉じてよければ dyve の done を呼び、何を片付けたかを一言で答える（パネルは畳まれ、また話しかければ続きから動く）。閉じるべきでない理由（外のものを待っている・人に決めてもらうことがある・頼まれたことが終わっていない）があれば、done を呼ばずにその理由を一言で答える（パネルは開いたまま残る）］";
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
@@ -274,16 +274,17 @@ export class Sessions {
   }
 
   // 門番：実施が ON なら、やるだけのパネルをタイムラインの順に、slots が空いていれば動かす。
-  // 計画が ON のときは、5h 枠が線を越えていれば新しく流さない
+  // 計画が ON のときは、5h 枠が線を越えている、または流すと見込みで線を越えるなら新しく流さない（越えないものは先に流す）
   gate(now = Date.now()) {
     const st = this.log.state;
     if (!st.mode?.run) return [];
-    const cap = st.settings?.cap ?? 75;
-    if (st.mode.plan && st.quota?.five != null && st.quota.five * 100 >= cap) return [];
+    const cap = st.mode.plan ? capOf(st.settings) : null;
+    const line = lay(st, now, this.slots, cap);
     const went = [];
-    for (const id of lay(st, now, this.slots).order) {
+    for (const id of line.order) {
       if (this.busy() >= this.slots) break;
       if (this.procs.get(id)?.busy || this.pending.has(id)) continue;
+      if (!fits(st, line, [...went, id], cap)) continue;
       this.log.add("go", { session: id, five: st.quota?.five ?? null });
       this.finish(id, GO_NOTE);
       went.push(id);

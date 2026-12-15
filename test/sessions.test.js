@@ -1065,14 +1065,40 @@ test("門番：実施が ON のときだけ、やるだけを slots まで動か
   log.add("quota", { five: 0.8, fiveAt: 2000000000 });
   await tick();
   assert.deepEqual(sessions.gate(), []);
-  log.add("set", { key: "cap", value: 90 });
+  log.add("set", { key: "keep", value: 10 });
   await tick();
   assert.equal(log.state.sessions[0].stage, "run");
   assert.equal(log.state.sessions[1].stage, "ready");
   assert.match(procs[0].writes.at(-1), /実施の番が来た/);
   // 計画を OFF にすれば線を外す（slots が埋まっているので二つ目は待つ）
-  log.add("set", { key: "cap", value: 50 });
+  log.add("set", { key: "keep", value: 50 });
   log.add("mode", { plan: false });
   assert.deepEqual(sessions.gate(), []);
   assert.equal(procs.length, 1);
+});
+
+test("門番：計画が ON なら、流すと見込みで線を越えるものは流さず、越えないものを先に流す", async () => {
+  const { log, sessions, procs, tick } = setup({ slots: 2 });
+  // 減り方の実績：1% = 1000 トークン
+  log.add("open", { session: 9, name: "前の仕事" });
+  log.add("quota", { five: 0.5, fiveAt: 2000000000 });
+  log.add("turn", { session: 9, says: [] });
+  log.add("end", { session: 9, result: "x", tok: { in: 0, out: 10000, cr: 0, cw: 0 } });
+  log.add("quota", { five: 0.6, fiveAt: 2000000000 });
+  // 線は 75%。大きいほう（20% 分）は越え、小さいほう（5% 分）は越えない
+  for (const [i, tok] of [[1, 20000], [2, 5000]]) {
+    log.add("open", { session: i, name: `仕事${i}` });
+    log.add("stage", { session: i, to: "run" });
+    log.add("ready", { session: i, min: 10, tok });
+  }
+  log.add("mode", { run: true });
+  await tick();
+  assert.equal(log.state.sessions.find((x) => x.id === 2).stage, "run");
+  assert.equal(log.state.sessions.find((x) => x.id === 1).stage, "ready");
+  assert.deepEqual(sessions.gate(), []);
+  // 計画を OFF にすれば線を外し、見込みでも止めない
+  log.add("mode", { plan: false });
+  await tick();
+  assert.equal(log.state.sessions.find((x) => x.id === 1).stage, "run");
+  assert.equal(procs.length >= 2, true);
 });

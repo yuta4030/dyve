@@ -1,7 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { Log } from "../src/log.js";
-import { lay, ratio, calibText, spent } from "../src/timeline.js";
+import { lay, ratio, calibText, spent, fits, capOf } from "../src/timeline.js";
 import { answer } from "../src/mcp.js";
 
 const M = 60000;
@@ -72,7 +75,7 @@ test("並べ方：前のものの後ろに置き、人の出番が残るもの�
   assert.ok(!later.order.includes(2));
 });
 
-test("実施：done で終えたら済みで実際が残り、終えずに止まったら戻る。外を待つだけなら実施のまま", () => {
+test("実施：done で終えたら済み、終えずに止まったら戻る（どちらも実際を残す）。外を待つだけなら実施のまま", () => {
   const log = board(3);
   for (const i of [1, 2, 3]) {
     log.add("stage", { session: i, to: "run" });
@@ -87,7 +90,10 @@ test("実施：done で終えたら済みで実際が残り、終えずに止ま
   log.add("end", { session: 3, result: "待っている" });
   const [a, b, c] = log.state.sessions;
   assert.equal(a.stage, "done");
-  assert.deepEqual(log.state.calib.map((k) => [k.session, k.est, k.act.tok]), [[1, { min: 10, tok: 500 }, 300]]);
+  assert.deepEqual(log.state.calib.map((k) => [k.session, k.out, k.est, k.act.tok]), [[1, "done", { min: 10, tok: 500 }, 300], [2, "back", { min: 10, tok: 500 }, 0]]);
+  assert.deepEqual(log.state.calib[0].five, [0.2, null]);
+  // 比に使うのは済んだものだけ
+  assert.match(calibText(log.state), /直近 1 件/);
   assert.equal(b.stage, "back");
   assert.equal(c.stage, "run");
 });
@@ -101,10 +107,105 @@ test("5h 枠の減り方：同じ枠のあいだに増えた割合を、その�
   assert.deepEqual(log.state.rate, { tok: 10000, pct: 0.1 });
   log.add("stage", { session: 1, to: "run" });
   log.add("ready", { session: 1, min: 60, tok: 60000 });
-  const now = Date.parse("2026-12-14T04:00:00Z");
+  // 計画の側の減り方（直近 30 分）が入らないよう、記録より後の時刻で見る
+  const now = Date.now() + 60 * M;
   // 1% = 1000 トークン、1 分 1000 トークンなので、20% → 75% は 55 分
   const l = lay(log.state, now, 3, 75);
   assert.equal(l.cap, now + 55 * M);
   assert.equal(l.reset, 2000000000 * 1000);
   assert.equal(lay(log.state, now, 3, null).cap, null);
+});
+
+test("線を越える見込みに、計画の側（実施中でないセッション）の直近の減り方も足す", () => {
+  const log = board(2);
+  log.add("quota", { five: 0.1, fiveAt: 2000000000 });
+  log.add("turn", { session: 2, says: [] });
+  log.add("end", { session: 2, result: "x", tok: { in: 0, out: 30000, cr: 0, cw: 0 } });
+  log.add("quota", { five: 0.4, fiveAt: 2000000000 });
+  // 1% = 1000 トークン。計画の側は 30 分で 30000、1 分 1000 トークン = 1 分 1%
+  log.add("stage", { session: 1, to: "run" });
+  log.add("ready", { session: 1, min: 60, tok: 60000 });
+  const now = Date.now();
+  // 実施の 1 分 1% と計画の側の 1 分 1% で、40% → 75% は 18 分（実施だけなら 35 分）
+  assert.equal(lay(log.state, now, 3, 75).cap, now + 18 * M);
+  assert.equal(lay(log.state, now + 60 * M, 3, 75).cap, now + 60 * M + 35 * M);
+});
+
+test("計画に残す割合：線は 100 − keep。前の版の枠の線（cap）は読み替える", () => {
+  const log = new Log();
+  assert.equal(capOf(log.state.settings), 75);
+  log.add("set", { key: "keep", value: 40 });
+  assert.equal(capOf(log.state.settings), 60);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-keep-"));
+  const file = path.join(dir, "log.jsonl");
+  fs.writeFileSync(file, JSON.stringify({ seq: 1, at: new Date().toISOString(), kind: "set", key: "cap", value: 90 }) + "\n");
+  assert.equal(new Log(file).state.settings.keep, 10);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test("流してよいか：いまの割合と、動いているもの・流すものの見込みで線を越えないか", () => {
+  const log = board(2);
+  log.add("quota", { five: 0.1, fiveAt: 2000000000 });
+  log.add("turn", { session: 1, says: [] });
+  log.add("end", { session: 1, result: "x", tok: { in: 0, out: 10000, cr: 0, cw: 0 } });
+  log.add("quota", { five: 0.2, fiveAt: 2000000000 });
+  for (const [i, tok] of [[1, 50000], [2, 10000]]) {
+    log.add("stage", { session: i, to: "run" });
+    log.add("ready", { session: i, min: 10, tok });
+  }
+  const now = Date.now() + 60 * M;
+  const l = lay(log.state, now, 3, 75);
+  assert.equal(fits(log.state, l, [2], 75), true);
+  assert.equal(fits(log.state, l, [1], 75), true);
+  // 二つ合わせると 20% + 60% で越える
+  assert.equal(fits(log.state, l, [1, 2], 75), false);
+  // 線がなければ流してよい。実績がなければ、いまの割合だけ
+  assert.equal(fits(log.state, l, [1, 2], null), true);
+  assert.equal(fits({ ...log.state, rate: { tok: 0, pct: 0 } }, l, [1, 2], 75), true);
+});
+
+test("実績は捨てない：実施中に計画へ戻しても残し、最初の見込みも残す。比は済んだものの直近 40 件", () => {
+  const log = board(1);
+  log.add("stage", { session: 1, to: "run" });
+  log.add("ready", { session: 1, min: 10, tok: 500 });
+  log.add("go", { session: 1 });
+  log.add("ready", { session: 1, min: 30, tok: 900 });
+  log.add("stage", { session: 1, to: "plan" });
+  const k = log.state.calib.at(-1);
+  assert.equal(k.out, "plan");
+  assert.deepEqual(k.est, { min: 30, tok: 900 });
+  assert.deepEqual(k.first, { min: 10, tok: 500 });
+  // 50 件済ませても全部残る（比は直近 40 件）
+  for (let i = 0; i < 50; i++) {
+    log.add("stage", { session: 1, to: "run" });
+    log.add("ready", { session: 1, min: 10, tok: 100 });
+    log.add("go", { session: 1 });
+    log.add("turn", { session: 1, says: [] });
+    log.add("done", { session: 1 });
+    log.add("end", { session: 1, result: "済んだ", tok: { in: 0, out: i < 10 ? 1000 : 100, cr: 0, cw: 0 } });
+  }
+  assert.equal(log.state.calib.length, 51);
+  assert.equal(ratio(log.state.calib, "tok"), 1);
+});
+
+test("予想外のこと：実施を終える done は surprise がないと断り、書けば実際と並べて残す。終えずに止まったらわけを残す", () => {
+  const log = board(2);
+  for (const i of [1, 2]) {
+    log.add("stage", { session: i, to: "run" });
+    log.add("ready", { session: i, min: 10, tok: 500 });
+    log.add("go", { session: i });
+    log.add("turn", { session: i, says: [] });
+  }
+  assert.equal(tool(log, 1, "done", {}).isError, true);
+  assert.ok(!log.state.sessions[0].finished);
+  assert.ok(!tool(log, 1, "done", { surprise: "テストが遅かった" }).isError);
+  log.add("end", { session: 1, result: "済んだ" });
+  tool(log, 2, "ask", { questions: [{ title: "どちらの API？", options: [{ label: "A" }, { label: "B" }] }] });
+  log.add("end", { session: 2, result: "聞きたい" });
+  const [a, b] = log.state.calib;
+  assert.equal(a.surprise, "テストが遅かった");
+  assert.deepEqual(b.stop, { ask: ["どちらの API？"] });
+  // 実施でなければ surprise は要らない
+  log.add("open", { session: 3, name: "ふつう" });
+  assert.ok(!tool(log, 3, "done", {}).isError);
 });
