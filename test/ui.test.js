@@ -492,3 +492,9 @@ test("計画の項目の名前：run の塊を書いたいちばん新しい答�
   assert.equal(runSrc(x, { who: "human", run: "other" }), null);
   assert.equal(runSrc(x, { run: "make key" }), null);
 });
+
+test("振り返りの段（.rv-tl .lane）に、ほかの CSS の素の .lane が当たらない", () => {
+  const css = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
+  const bare = css.split("\n").filter((l) => /(^|[\s,}])\.lane\b/.test(l) && !/\.rv-tl \.lane/.test(l));
+  assert.deepEqual(bare, []);
+});

@@ -1142,3 +1142,24 @@ test("門番：線で止めたものが変わったら、計画のエージェ�
   sessions.gate();
   assert.equal(told, 1);
 });
+
+test("実施が済んだ・戻ったら、パネルに結果（最後の答え・予想外・やり残し）を送って起こす", async () => {
+  const { log, sessions, procs, tick } = setup({ slots: 2 });
+  log.add("open", { session: 1, name: "仕事1" });
+  log.add("stage", { session: 1, to: "run" });
+  log.add("ready", { session: 1, min: 10, tok: 100, spec: "表を作る" });
+  log.add("mode", { run: true });
+  await tick();
+  const e = log.state.sessions.find((x) => x.exec === 1);
+  log.add("plan", { session: e.id, items: [{ text: "列を足す", status: "done" }, { text: "テストを書く", status: "plan" }] });
+  log.add("done", { session: e.id, surprise: "列が多かった" });
+  log.add("end", { session: e.id, result: "列を足した" });
+  await tick();
+  assert.equal(log.state.sessions[0].stage, "done");
+  const r = log.state.said.at(-1);
+  assert.deepEqual([r.session, r.by, r.result], [1, e.id, true]);
+  assert.match(r.text, /実施が済んだ[\s\S]*列を足した[\s\S]*列が多かった[\s\S]*テストを書く/);
+  const panel = procs.find((p) => p.writes.some((w) => /このパネルを実施した/.test(w)));
+  assert.ok(panel);
+  assert.match(panel.writes.at(-1), /足りているかを[\s\S]*確かめる/);
+});

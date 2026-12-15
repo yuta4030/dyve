@@ -15,7 +15,7 @@
 // 鍵は起動ごとに作る（ほかのプロセスから書かれないように）
 
 import { shown } from "./state.js";
-import { calibText } from "./timeline.js";
+import { calibText, unstaged } from "./timeline.js";
 
 // ask の題の長さ（画面で切れずに読める）・伝言の長さ
 const TITLE_MAX = 24;
@@ -200,7 +200,7 @@ export const TOOLS = [
       properties: {
         minutes: { type: "integer", description: "やり切るまでにかかる見込みの時間（分）" },
         tokens: { type: "integer", description: "使う見込みのトークン（入力・出力・キャッシュに書いた分。キャッシュから読んだ分は数えない。サブエージェントも込み）" },
-        after: { type: "array", items: { type: "string" }, description: "先に済んでいてほしいセッションの記号（なければ空）" },
+        after: { type: "array", items: { type: "string" }, description: "先に実施が済んでいてほしいパネルの記号（なければ空）。待つのは実施に移ったパネルだけ。実施に移っていないパネルや外のことは待たない" },
         note: { type: "string", description: "見込みの根拠や、実施で気をつけること（一行）" },
         spec: { type: "string", description: `実施のセッションに渡す頼み文（${SPEC_MAX} 字まで）。目的・場所・決まったことと理由・やる順・終わりの形・やってよい外に届くこと・触らないもの` },
       },
@@ -436,7 +436,10 @@ export function answer(log, session, m, send = null, pass = null, spawn = null) 
       log.add("ready", { session, min, tok: Number.isFinite(tok) ? tok : 0, after: after.map((x) => x.id), ...(args.note ? { note: clip(args.note, 200) } : {}), ...(spec ? { spec } : {}) });
       const now = log.state.sessions.find((x) => x.id === session);
       const left = now?.asks ? "。画面の質問に人が答えるまでは、番が来ても動かさない" : "";
-      return ok({ content: [{ type: "text", text: `${now?.stage === "run" ? `実施中の見込みを直した${spec ? "（spec の直しは、動いている実施のセッションには届かない。要るところは、問いが来たときに reply で伝える）" : ""}` : "やるだけにした。タイムラインに並べ、実施が ON で番が来たら、dyve が spec で実施のセッションを起こす。あなたは実施を始めず、一言で答えて終える"}${left}。見込みの参考：${calibText(log.state)}` }] });
+      // after のうち実施に移っていないものは待たない（黙って受けると、待っていると読まれる）
+      const loose = unstaged(log.state, after.map((x) => x.id)).map((id) => after.find((x) => x.id === id).sym);
+      const nowait = loose.length ? `。after の ${loose.join("・")} は実施に移っていないので待たない（待つのは実施に移ったパネルが済むまでだけ）。そのパネルの仕事や外のこと（PR のマージなど）を待つなら、ready を出すのをそれが済むまで延ばす（待つ項目を wait にして見張る）` : "";
+      return ok({ content: [{ type: "text", text: `${now?.stage === "run" ? `実施中の見込みを直した${spec ? "（spec の直しは、動いている実施のセッションには届かない。要るところは、問いが来たときに reply で伝える）" : ""}` : "やるだけにした。タイムラインに並べ、実施が ON で番が来たら、dyve が spec で実施のセッションを起こす。あなたは実施を始めず、一言で答えて終える"}${left}${nowait}。見込みの参考：${calibText(log.state)}` }] });
     }
     if (name === "reply") {
       const state = log.state;

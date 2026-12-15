@@ -41,6 +41,19 @@ export const burnRate = (state, now) => (state.burn ?? []).filter((b) => b.at > 
 const MIN = 60000;
 
 // 人の出番が残っているか：画面に質問が出ている・計画の人がやる項目が残っている
+// 前後で待たないもの：実施に移っていない（stage がない）パネル。タイムラインは実施に移ったものしか並べないので、待つ先にならない
+export const unstaged = (state, ids) => (ids ?? []).filter((id) => { const y = state.sessions.find((z) => z.id === id); return y && !y.hidden && !y.stage; });
+// 戻ったものを残す長さ（分）
+const BACK = 6 * 60;
+// 止まったわけを一行に
+export function stopText(stop) {
+  if (!stop) return "";
+  if (stop.ask) return `${stop.panel ? "パネルに聞いた" : "人に聞いた"}：${stop.ask.join("・")}`;
+  if (stop.human) return `人の出番：${stop.human.join("・")}`;
+  if (stop.error) return `失敗：${stop.error}`;
+  if (stop.stopped) return "止めた";
+  return String(stop.result ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
+}
 export const blocked = (x) => !!x.asks || (x.plan ?? []).some((it) => it.who === "human" && it.status !== "done");
 
 // 実施中のものが見込みを過ぎたら、少し先に終わるとみなす
@@ -104,6 +117,16 @@ export function lay(state, now = Date.now(), slots = 3, capPct = null) {
     if (human) pins.push({ session: x.id, sym: x.sym, at: now, kind: x.asks ? "ask" : "human" });
     // いま始められるか：人の出番がなく、前のものが（タイムラインの上で）残っていない
     if (!human && !hold(x) && !waits(x).length) order.push(x.id);
+  }
+  // 戻ったもの：実施した時間を、止まったわけと一緒に薄く残す（見込みが黙って消えたように見えないように）。
+  // 重ならない枠のうちいちばん左に置く（入らなければ出さない）
+  for (const x of shownS.filter((y) => y.stage === "back")) {
+    const c = (state.calib ?? []).findLast((k) => k.session === x.id);
+    const s = Date.parse(c?.at ?? ""), e = Date.parse(c?.end ?? "");
+    if (c?.out !== "back" || !(e > now - BACK * MIN)) continue;
+    const i = free.findIndex((_, j) => !blocks.some((b) => b.slot === j && b.s < Math.max(e, s + MIN) && s < b.e));
+    if (i < 0) continue;
+    blocks.push({ session: x.id, sym: x.sym, name: x.name, slot: i, s, e: Math.max(e, s + MIN), kind: "back", min: c.act?.min ?? 0, tok: c.act?.tok ?? 0, left: 0, why: stopText(c.stop) });
   }
   // 門番の順は、始まる時刻の順（同じなら計画のエージェントの順。いま流すものは先に）
   order.sort((a, b) => (lu?.now?.includes(b) ?? false) - (lu?.now?.includes(a) ?? false) || placed.get(a).s - placed.get(b).s);

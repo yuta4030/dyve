@@ -274,3 +274,53 @@ test("パネルが人に聞かないと答えられないとしたら、実施�
   assert.equal(log.state.sessions[0].stage, "back");
   assert.deepEqual(log.state.calib.at(-1).stop, { ask: ["鍵"], panel: true });
 });
+
+test("実施のセッションが裏のものに任せてターンを終えても実施のまま。裏が終わって done なら済み、続けずに閉じたら戻った", () => {
+  {
+    const { log, call } = execBoard();
+    log.add("agents", { session: 2, live: ["実装"], kinds: ["bgagent"] });
+    log.add("end", { session: 2, result: "任せて進めています", tok: { in: 0, out: 100, cr: 0, cw: 0 } });
+    assert.equal(log.state.sessions[0].stage, "run");
+    log.add("agents", { session: 2, live: [] });
+    log.add("turn", { session: 2, says: [] });
+    call(2, "done", { surprise: "なし" });
+    log.add("end", { session: 2, result: "済んだ", tok: { in: 0, out: 100, cr: 0, cw: 0 } });
+    assert.equal(log.state.sessions[0].stage, "done");
+    assert.equal(log.state.calib.at(-1).out, "done");
+  }
+  {
+    const { log } = execBoard();
+    log.add("agents", { session: 2, live: ["実装"], kinds: ["bgagent"] });
+    log.add("end", { session: 2, result: "任せて進めています" });
+    log.add("agents", { session: 2, live: [] });
+    log.add("rest", { session: 2 });
+    assert.equal(log.state.sessions[0].stage, "back");
+    assert.match(log.state.calib.at(-1).stop.result, /続けずに止まった/);
+  }
+});
+
+test("after に実施に移っていないパネルを書いたら、待たないと返し、計画のエージェントにもそう渡す", async () => {
+  const { boardText } = await import("../src/planner.js");
+  const log = board(2);
+  log.add("stage", { session: 2, to: "run" });
+  const r = tool(log, 2, "ready", { minutes: 20, tokens: 1000, spec: "表を作る", after: ["A"] });
+  assert.match(r.content[0].text, /A は実施に移っていないので待たない/);
+  assert.match(boardText(log.state), /先にと言ったもの：A（A は実施に移っていないので待たない）/);
+  // 待たないので、すぐ流せる
+  const line = lay(log.state);
+  assert.ok(line.order.includes(2));
+  // 実施に移ったパネルなら、待つと読める（書き添えない）
+  log.add("stage", { session: 1, to: "run" });
+  assert.doesNotMatch(tool(log, 2, "ready", { minutes: 20, tokens: 1000, after: ["A"] }).content[0].text, /待たない/);
+});
+
+test("戻った実施は、止まったわけを添えた薄いブロックでタイムラインに残る", () => {
+  const { log } = execBoard();
+  log.add("end", { session: 2, result: "途中で止まった" });
+  assert.equal(log.state.sessions[0].stage, "back");
+  const b = lay(log.state).blocks.find((x) => x.session === 1);
+  assert.equal(b.kind, "back");
+  assert.match(b.why, /途中で止まった/);
+  // 6 時間より前のものは出さない
+  assert.equal(lay(log.state, Date.now() + 7 * 60 * M).blocks.length, 0);
+});

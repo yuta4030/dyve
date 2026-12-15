@@ -3,7 +3,7 @@
 // 見込みは書き換えない。直してほしければ、わけを添えてパネルに頼む（revise）。仕事の形を組み直すときは、人に一度にまとめて聞く（ask）
 // 起きるのは：やるだけになった・済んだ・戻った・予想外のことが書かれた・見込みが線を越えそう・線で止めた・人がスイッチを切り替えた・人が問いに答えた
 import { shown } from "./state.js";
-import { lay, calibText, capOf, blocked } from "./timeline.js";
+import { lay, calibText, capOf, blocked, unstaged } from "./timeline.js";
 import { questionsOf } from "./mcp.js";
 import { fileURLToPath } from "node:url";
 
@@ -52,6 +52,8 @@ export function boardText(state, now = Date.now(), slots = 3, why = []) {
   const live = shown(state).filter((x) => x.exec == null);
   const bl = (x) => line.blocks.find((b) => b.session === x.id);
   const syms = (ids) => (ids ?? []).map((id) => state.sessions.find((y) => y.id === id)?.sym).filter(Boolean).join("・");
+  // 前後の先：実施に移っていないものは待たないので、そう書き添える
+  const afters = (ids) => { const loose = unstaged(state, ids); return `${syms(ids)}${loose.length ? `（${syms(loose)} は実施に移っていないので待たない）` : ""}`; };
   const q = state.quota;
   const lu = state.lineup;
   const ready = live.filter((x) => x.stage === "ready");
@@ -69,7 +71,7 @@ export function boardText(state, now = Date.now(), slots = 3, why = []) {
     "",
     "やるだけ（流す順を決めるもの）：",
     ...(ready.length ? ready.flatMap((x) => [
-      `- ${x.sym}「${x.name}」見込み ${x.ready?.min} 分・${x.ready?.tok ?? 0} トークン${x.ready?.after?.length ? `・パネルが先にと言ったもの：${syms(x.ready.after)}` : ""}${blocked(x) ? "・人の出番が残っている（答えが来るまで流れない）" : ""}${x.room ? `・場所：${x.room}` : ""}`,
+      `- ${x.sym}「${x.name}」見込み ${x.ready?.min} 分・${x.ready?.tok ?? 0} トークン${x.ready?.after?.length ? `・パネルが先にと言ったもの：${afters(x.ready.after)}` : ""}${blocked(x) ? "・人の出番が残っている（答えが来るまで流れない）" : ""}${x.room ? `・場所：${x.room}` : ""}`,
       ...(x.ready?.note ? [`  見込みの根拠：${clip(oneLine(x.ready.note), 200)}`] : []),
       `  spec：${clip(oneLine(x.ready?.spec ?? ""), SPEC_SHOW) || "（なし）"}`,
     ]) : ["（なし）"]),
@@ -84,7 +86,7 @@ export function boardText(state, now = Date.now(), slots = 3, why = []) {
     ...(lu ? [
       `- 順：${syms(lu.order) || "（なし）"}`,
       ...(lu.why ?? []).map((w) => `  - ${syms([w.session])}：${w.text}`),
-      ...(lu.after ?? []).map((a) => `- ${syms([a.session])} は ${syms(a.after)} が済んでから${a.why ? `（${a.why}）` : ""}`),
+      ...(lu.after ?? []).map((a) => `- ${syms([a.session])} は ${afters(a.after)} が済んでから${a.why ? `（${a.why}）` : ""}`),
       ...(lu.hold?.length ? [`- 人が戻るまで流さない：${syms(lu.hold)}`] : []),
       ...(lu.now?.length ? [`- いま流す：${syms(lu.now)}`] : []),
       ...(lu.reserve?.n ? [`- ${lu.reserve.n} 枠を空けておく${lu.reserve.for?.length ? `（${syms(lu.reserve.for)} のため）` : ""}`] : []),
