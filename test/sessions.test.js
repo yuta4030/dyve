@@ -64,7 +64,7 @@ test("起こしっぱなしで発言を流し込む形。道具を絞らず、�
   // dyve の道具の口を足すときは、その道具だけ聞かずに使える
   const c = claudeArgs({ prompt: "P", mcp: "http://127.0.0.1:1/mcp/k/3" });
   assert.deepEqual(JSON.parse(c[c.indexOf("--mcp-config") + 1]), { mcpServers: { dyve: { type: "http", url: "http://127.0.0.1:1/mcp/k/3" } } });
-  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet", "mcp__dyve__open"]);
+  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet", "mcp__dyve__open", "mcp__dyve__ready", "mcp__dyve__reply"]);
 });
 
 test("一ターン：出来事を記録し、結果で待ちになる。中で呼ばれたものは出さない。プロセスは起きたまま", async () => {
@@ -1069,7 +1069,12 @@ test("門番：実施が ON のときだけ、やるだけを slots まで動か
   await tick();
   assert.equal(log.state.sessions[0].stage, "run");
   assert.equal(log.state.sessions[1].stage, "ready");
-  assert.match(procs[0].writes.at(-1), /実施の番が来た/);
+  // パネルではなく、spec を持ったまっさらな実施のセッションを起こす（同じ場所・同じ名前）
+  const e = log.state.sessions.find((x) => x.exec === 1);
+  assert.equal(e.name, "仕事1");
+  assert.equal(log.state.sessions[0].go.exec, e.id);
+  assert.equal(procs.length, 1);
+  assert.match(procs[0].writes.at(-1), /あなたは実施のセッション。パネル A「仕事1」の頼み文/);
   // 計画を OFF にすれば線を外す（slots が埋まっているので二つ目は待つ）
   log.add("set", { key: "keep", value: 50 });
   log.add("mode", { plan: false });
@@ -1101,4 +1106,39 @@ test("門番：計画が ON なら、流すと見込みで線を越えるもの�
   await tick();
   assert.equal(log.state.sessions.find((x) => x.id === 1).stage, "run");
   assert.equal(procs.length >= 2, true);
+});
+
+test("門番：計画のエージェントの順で流し、空けておく枠は使ってよいものだけが使う。線で止めたら知らせる", async () => {
+  const { log, sessions, tick } = setup({ slots: 2 });
+  for (const i of [1, 2, 3]) {
+    log.add("open", { session: i, name: `仕事${i}` });
+    log.add("stage", { session: i, to: "run" });
+    log.add("ready", { session: i, min: 10, tok: 100, spec: `spec${i}` });
+  }
+  // C を先に。1 枠は B のために空けておく
+  log.add("lineup", { order: [3, 1, 2], reserve: { n: 1, for: [2] } });
+  let told = 0;
+  sessions.onCap = () => told++;
+  log.add("mode", { run: true });
+  await tick();
+  const stage = (id) => log.state.sessions.find((x) => x.id === id).stage;
+  assert.deepEqual([stage(3), stage(1), stage(2)], ["run", "ready", "run"]);
+  assert.equal(told, 0);
+});
+
+test("門番：線で止めたものが変わったら、計画のエージェントに知らせる", async () => {
+  const { log, sessions, tick } = setup({ slots: 2 });
+  let told = 0;
+  sessions.onCap = () => told++;
+  log.add("quota", { five: 0.9, fiveAt: 2000000000 });
+  log.add("open", { session: 1, name: "仕事1" });
+  log.add("stage", { session: 1, to: "run" });
+  log.add("ready", { session: 1, min: 10, tok: 100, spec: "s" });
+  log.add("mode", { run: true });
+  await tick();
+  assert.deepEqual(sessions.capped, [1]);
+  assert.equal(told, 1);
+  // 同じなら知らせ直さない
+  sessions.gate();
+  assert.equal(told, 1);
 });

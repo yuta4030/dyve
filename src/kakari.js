@@ -220,11 +220,12 @@ export function boardPrompt(state, p, now = Date.now()) {
 // dirs()：係が読んでよい場所（セッションが起きる場所）。係は空のフォルダで起き、ここを --add-dir で足す
 // 許しは聞かない（dontAsk）。持たせた道具と dyve の道具だけを許し、ほかは断られる
 // dyve：dyve が貸す道具のうち許すもの
-export function claudeAsk({ cmd = "claude", model = "haiku", cwd, timeout = TIMEOUT, prompt = PROMPT, schema = SCHEMA, key = "says", user = null, call = () => CALL, tools = KAKARI_TOOLS, dyve = DYVE_TOOLS, mcp = () => null, dirs = () => [] }) {
+// own：係でない者（計画のエージェントなど）の名前。指示の「係」は読み替えず、利用者の書き足しは <own>.md を読む
+export function claudeAsk({ cmd = "claude", model = "haiku", cwd, timeout = TIMEOUT, prompt = PROMPT, schema = SCHEMA, key = "says", user = null, call = () => CALL, tools = KAKARI_TOOLS, dyve = DYVE_TOOLS, mcp = () => null, dirs = () => [], own = null }) {
   const base = fs.readFileSync(prompt, "utf8").trim();
   const argsOf = () => [
     ...kakariArgs({ tools, dyve, mcp: mcp(), dirs: dirs() }),
-    "--system-prompt", withUser(callAs(base, call()), user, call(), CALL),
+    "--system-prompt", own ? withUser(base, user, own) : withUser(callAs(base, call()), user, call(), CALL),
     "--json-schema", JSON.stringify(schema),
     ...(model ? ["--model", model] : []),
   ];

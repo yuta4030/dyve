@@ -233,7 +233,7 @@ test("止めるとターンだけが止まり、続きは同じ会話で動く�
   await stop();
 });
 
-test("実施に移すと、セッションがやるだけにして見込みを出し、実施を ON にすると門番が順に動かし、済むと実際が残る", async () => {
+test("実施に移すと、パネルが spec と見込みを出し、実施を ON にすると門番が spec で実施のセッションを起こし、済むと実際が残る", async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dyve-e2e-"));
   const { base, stop } = await serve(dir);
   const post = (url, body) => fetch(`${base}${url}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
@@ -245,9 +245,18 @@ test("実施に移すと、セッションがやるだけにして見込みを�
   // 実施が OFF のあいだは動かさないが、タイムラインには乗る
   assert.equal(s.line.blocks[0].kind, "ready");
   assert.deepEqual(s.line.order, [1]);
+  // 計画のエージェントが起きて、順番と理由を書く
+  s = await until(base, (s) => s.lineup?.order?.[0] === 1);
+  assert.equal(s.lineNotes.at(-1).text, "順：A");
+  assert.equal(s.line.blocks[0].why, "後から来た");
   assert.ok((await post("/api/mode", { run: true })).ok);
   s = await until(base, (s) => s.sessions[0].stage === "done");
-  assert.equal(s.sessions[0].status, "done");
+  // 実施は、spec だけを持ったまっさらな実施のセッションがやり、済んだら畳む
+  const e = s.sessions.find((x) => x.exec === 1);
+  assert.equal(e.status, "done");
+  assert.equal(e.folded, true);
+  assert.equal(e.go, undefined);
+  assert.equal(s.sessions[0].go.exec, e.id);
   assert.equal(s.calib.length, 1);
   assert.deepEqual(s.calib[0].est, { min: 40, tok: 50000 });
   assert.ok(s.calib[0].act.min >= 1);

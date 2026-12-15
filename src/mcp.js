@@ -8,6 +8,8 @@
 //          宛先を all にすると掲示になり、いまのボードのセッションの次のターンの頭に載る（あとから起こすものにも。リセットで消える）
 //   open：新しいセッションを、自分で書いた頼み文で起こす（人に頼まれた・人が決めた仕事を手分けするとき。チャットに起こした印が出て、人が取り消せる）
 //   pass：受け持ちでない人の発言を、受け持つセッションへ回す（人が付け替えるのと同じ。宛先には人の発言として届く。チャットでは回した印が付き、人が戻せる）
+//   ready：実施に移したパネルが、やるだけの頼み文（spec）と見込みを知らせる。reply：実施のセッションからの問いに、パネルが答える
+//   （実施のセッションの ask は、人ではなくパネルに回る）
 //   quiet：人の発言なしで起きたターン（裏の見張りが時間切れで終わったなど）で、見張りを張り直しただけと言う。答えはチャットに流さず、カードも前のまま
 // 係には /mcp/<鍵>/kakari を渡す（session：セッションのやり取りを読む。ask：届け先を人に聞く）
 // 鍵は起動ごとに作る（ほかのプロセスから書かれないように）
@@ -18,6 +20,8 @@ import { calibText } from "./timeline.js";
 // ask の題の長さ（画面で切れずに読める）・伝言の長さ
 const TITLE_MAX = 24;
 const RELAY_MAX = 4000;
+// spec の長さ
+const SPEC_MAX = 12000;
 // open で一度に起こせる数
 const OPEN_MAX = 5;
 const clip = (s, n) => { s = String(s ?? "").trim(); return s.length > n ? s.slice(0, n - 1) + "…" : s; };
@@ -187,9 +191,9 @@ export const TOOLS = [
   {
     name: "ready",
     description: [
-      "人がこのパネルを実施に移したあと、人がいなくても止まらずにやり切れる形（やるだけ）にできたら呼ぶ。見込み（かかる時間とトークン）と、先に済んでいてほしいほかのセッションを知らせる。",
-      "dyve は見込みと前後から、いつどの枠で動かすかを計算してタイムラインに並べ、実施が ON で番が来たら「やって」と頼む。それまで実施は始めない。",
-      "人に決めてもらうことが残っていれば、先に ask で出しておく（答えが来るまでは順番が来ても動かさない）。見通しが変わったら、また呼んで直してよい。",
+      "人がこのパネルを実施に移したあと、人がいなくても止まらずにやり切れる頼み文（spec）を書けたら呼ぶ。spec と、見込み（かかる時間とトークン）と、先に済んでいてほしいほかのセッションを知らせる。",
+      "dyve は見込みと前後から、いつどの枠で動かすかを計算してタイムラインに並べ、実施が ON で番が来たら、spec だけを持ったまっさらな実施のセッションを起こしてやらせる（この会話は読めない）。あなたは実施を始めない。",
+      "人に決めてもらうことが残っていれば、先に ask で出しておく（答えが来るまでは順番が来ても動かさない）。見通しや spec が変わったら、また呼んで直してよい（spec を書かなければ前のまま）。",
     ].join(""),
     inputSchema: {
       type: "object",
@@ -198,11 +202,34 @@ export const TOOLS = [
         tokens: { type: "integer", description: "使う見込みのトークン（入力・出力・キャッシュに書いた分。キャッシュから読んだ分は数えない。サブエージェントも込み）" },
         after: { type: "array", items: { type: "string" }, description: "先に済んでいてほしいセッションの記号（なければ空）" },
         note: { type: "string", description: "見込みの根拠や、実施で気をつけること（一行）" },
+        spec: { type: "string", description: `実施のセッションに渡す頼み文（${SPEC_MAX} 字まで）。目的・場所・決まったことと理由・やる順・終わりの形・やってよい外に届くこと・触らないもの` },
       },
-      required: ["minutes", "tokens"],
+      required: ["minutes", "tokens", "spec"],
+    },
+  },
+  {
+    name: "reply",
+    description: [
+      "このパネルを実施している実施のセッションから問いが届いたら、答える。答えは実施のセッションの次の発言として届き、実施が続く。",
+      "人と決めたこと・spec・手元で確かめられることから答える。人に聞かないと答えられないときは、stop を true にして呼ぶ（text には、なぜ止めるかを一行）。実施は止まり、パネルは「戻った」になる。そのあと人に ask で聞き、決まったら spec を直して ready で出し直す。",
+    ].join(""),
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "問いへの答え（stop なら止めるわけ）" },
+        stop: { type: "boolean", description: "人に聞かないと答えられないので、実施を止める" },
+      },
+      required: ["text"],
     },
   },
 ];
+
+// 実施のセッションなら、実施しているパネル（いま実施中のもの）。ほかは null
+const panelOf = (state, session) => {
+  const me = state.sessions.find((x) => x.id === session);
+  const p = me?.exec != null ? state.sessions.find((x) => x.id === me.exec) : null;
+  return p?.stage === "run" && p.go?.exec === session ? p : null;
+};
 
 
 
@@ -266,6 +293,22 @@ export function answer(log, session, m, send = null, pass = null, spawn = null) 
   return rpc(m, TOOLS, (name, args, ok, fail) => {
     if (!log.state.sessions.some((x) => x.id === session)) return fail(-32602, "そのセッションはない");
     if (name === "ask") {
+      // 実施のセッションの問いは、人ではなく、実施しているパネルのセッションに回す
+      const panel = panelOf(log.state, session);
+      if (panel) {
+        if (!Array.isArray(args.questions) || !args.questions.length) {
+          log.add("query", { session, questions: [] });
+          return ok({ content: [{ type: "text", text: "パネルへの問いを下げた" }] });
+        }
+        const questions = questionsOf(args);
+        if (!questions.length) return ok({ content: [{ type: "text", text: "問いが読めなかった。title と、2 つ以上の options（label）を書いて呼び直して" }], isError: true });
+        if (!send) return ok({ content: [{ type: "text", text: "いまは聞けない" }], isError: true });
+        log.add("query", { session, questions });
+        const text = questions.map((q, i) => [`${i + 1}. ${q.title}${q.why ? `：${q.why}` : ""}`, ...q.options.map((o) => `   - ${o.label}${o.recommended ? "（おすすめ）" : ""}${o.effect ? `：${o.effect}` : ""}`)].join("\n")).join("\n");
+        const r = log.add("say", { text, to: panel.id, by: session, query: true });
+        send(panel.id, r.seq);
+        return ok({ content: [{ type: "text", text: `人ではなく、パネル ${panel.sym}「${panel.name}」に聞いた。答えは次の発言で届く。答えを待たずに進められることがあれば進め、なければ一言で答えてターンを終える（答えを待つあいだは実施のまま）` }] });
+      }
       // 空の ask は、質問を下げる
       if (!Array.isArray(args.questions) || !args.questions.length) {
         log.add("asks", { session, questions: [], by: "session" });
@@ -298,7 +341,7 @@ export function answer(log, session, m, send = null, pass = null, spawn = null) 
     }
     if (name === "done") {
       const me = log.state.sessions.find((x) => x.id === session);
-      if (me?.stage === "run" && typeof args.surprise !== "string") return ok({ content: [{ type: "text", text: "実施を終える done には surprise を書いて呼び直す。準備の段階で見込んでいなかったことを一行ずつ。なければ空の文字" }], isError: true });
+      if ((panelOf(log.state, session) || (me?.stage === "run" && me.go?.exec == null)) && typeof args.surprise !== "string") return ok({ content: [{ type: "text", text: "実施を終える done には surprise を書いて呼び直す。準備の段階で見込んでいなかったことを一行ずつ。なければ空の文字" }], isError: true });
       log.add("done", { session, ...(typeof args.surprise === "string" ? { surprise: args.surprise } : {}) });
       // 計画を閉じ忘れたまま終えると、カードが作業中に見える。あなたの項目が残っていれば、書き直してもらう
       const left = (log.state.sessions.find((x) => x.id === session)?.plan ?? []).filter((it) => it.who !== "human" && (it.status === "plan" || it.status === "doing"));
@@ -382,15 +425,36 @@ export function answer(log, session, m, send = null, pass = null, spawn = null) 
       if (!me?.stage || me.stage === "done") return fail("人がこのパネルを実施に移していないので、やるだけにはしない。人に頼まれたことをふつうに進める");
       const min = Number(args.minutes), tok = Number(args.tokens ?? 0);
       if (!Number.isFinite(min) || min <= 0) return fail("minutes に、かかる見込みの時間（分、1 以上）を書いて呼び直して");
+      const spec = String(args.spec ?? "").trim();
+      if (!spec && !me.ready?.spec) return fail("spec に、実施のセッションに渡す頼み文を書いて呼び直して（実施のセッションはこの会話を読めないので、それだけ読んでやり切れるように）");
+      if (spec.length > SPEC_MAX) return fail(`spec が長すぎる（${SPEC_MAX} 字まで）。調べた中身は写さず、ファイルや URL の場所で指して呼び直して`);
       const syms = (Array.isArray(args.after) ? args.after : typeof args.after === "string" && args.after.trim() ? args.after.split(/[,、\s]+/) : []).map((v) => String(v).normalize("NFKC").trim().toUpperCase()).filter(Boolean);
       const after = syms.map((sym) => shown(state).find((x) => x.sym === sym));
       const unknown = syms.filter((_, i) => !after[i]);
       if (unknown.length) return fail(`その記号のセッションは一覧にない：${unknown.join("・")}。ターンの頭の［dyve：…］の一覧から選んで`);
       if (after.some((x) => x.id === session)) return fail("after に自分が入っている");
-      log.add("ready", { session, min, tok: Number.isFinite(tok) ? tok : 0, after: after.map((x) => x.id), ...(args.note ? { note: clip(args.note, 200) } : {}) });
+      log.add("ready", { session, min, tok: Number.isFinite(tok) ? tok : 0, after: after.map((x) => x.id), ...(args.note ? { note: clip(args.note, 200) } : {}), ...(spec ? { spec } : {}) });
       const now = log.state.sessions.find((x) => x.id === session);
       const left = now?.asks ? "。画面の質問に人が答えるまでは、番が来ても動かさない" : "";
-      return ok({ content: [{ type: "text", text: `${now?.stage === "run" ? "実施中の見込みを直した" : "やるだけにした。タイムラインに並べ、実施が ON で番が来たら dyve が頼む。それまで実施は始めず、一言で答えて終える"}${left}。見込みの参考：${calibText(log.state)}` }] });
+      return ok({ content: [{ type: "text", text: `${now?.stage === "run" ? `実施中の見込みを直した${spec ? "（spec の直しは、動いている実施のセッションには届かない。要るところは、問いが来たときに reply で伝える）" : ""}` : "やるだけにした。タイムラインに並べ、実施が ON で番が来たら、dyve が spec で実施のセッションを起こす。あなたは実施を始めず、一言で答えて終える"}${left}。見込みの参考：${calibText(log.state)}` }] });
+    }
+    if (name === "reply") {
+      const state = log.state;
+      const me = state.sessions.find((x) => x.id === session);
+      const fail = (text) => ok({ content: [{ type: "text", text }], isError: true });
+      const exec = me?.stage === "run" && me.go?.exec != null ? state.sessions.find((x) => x.id === me.go.exec) : null;
+      if (!exec) return fail("このパネルを実施しているセッションがない");
+      if (!exec.query) return fail(`${exec.sym} から答えを待っている問いがない。伝えることがあれば relay で送って`);
+      const text = String(args.text ?? "").trim();
+      if (!text) return fail("text が空。答え（stop なら止めるわけ）を書いて呼び直して");
+      if (text.length > RELAY_MAX) return fail(`長すぎる（${RELAY_MAX} 字まで）。要るところに絞って呼び直して`);
+      if (!send) return fail("いまは答えられない");
+      const stop = args.stop === true;
+      log.add("query", { session: exec.id, questions: [], ...(stop ? { stop: true } : {}) });
+      const body = stop ? `［dyve：パネルが、この問いは人に聞かないと答えられないとした。ここで止まる：やったところまでを plan に書き、done は呼ばずに、やり残しを一言で答えて終える］\n${text}` : text;
+      const r = log.add("say", { text: body, to: exec.id, by: session, reply: true });
+      send(exec.id, r.seq);
+      return ok({ content: [{ type: "text", text: stop ? `${exec.sym} に止まってもらう（パネルは戻った になる）。人に ask で聞き、決まったら spec を直して ready で出し直す` : `${exec.sym} に答えた。実施が続く` }] });
     }
     if (name === "quiet") {
       const me = log.state.sessions.find((x) => x.id === session);
