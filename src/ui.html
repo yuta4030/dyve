@@ -1012,6 +1012,7 @@ const L = {
   tokOf: (n) => (n >= 10000 ? `${(n / 10000).toFixed(1)} 万トークン` : `${n} トークン`),
   tlHuman: "人の出番",
   tlSlot: (n) => `枠 ${n}`,
+  tlSlots: (n) => `同時 ${n} まで`,
   tlNow: "今",
   tlReset: "5h ↺",
   tlResetTip: "5h 枠が戻る",
@@ -1859,11 +1860,13 @@ function renderTl() {
     ticks += `<div class="tick${full ? " h" : ""}" style="top:${y(t)}px"></div>`;
   }
   const blk = (b) => `<div class="blk k-${b.kind}" data-go="${b.session}" style="top:${y(b.s) + 1}px;height:${Math.max(14, y(b.e) - y(b.s) - 2)}px" title="${esc(L.stageAt(`${b.sym}「${b.name}」${L.stageNames[b.kind]}`, hm(b.s), hm(b.e), b.min, b.tok ? L.tokOf(b.tok) : "") + (b.why ? `\n${b.why}` : ""))}"><b>${esc(b.sym)}</b>${esc(b.name)}<span class="t">${esc(hm(b.s))}–${esc(hm(b.e))}</span></div>`;
-  const cols = Array.from({ length: line.slots }, (_, i) => `<div class="col" style="height:${H}px">${line.blocks.filter((b) => b.slot === i).map(blk).join("")}</div>`).join("");
+  // 列は、ブロックのある枠まで ＋ 空き 1 列（slots が多くても列が潰れないように）。上限は左上に出す
+  const n = Math.min(line.slots, Math.max(0, ...line.blocks.map((b) => b.slot + 1)) + 1);
+  const cols = Array.from({ length: n }, (_, i) => `<div class="col" style="height:${H}px">${line.blocks.filter((b) => b.slot === i).map(blk).join("")}</div>`).join("");
   const pins = line.pins.map((p, i) => `<div class="pin" data-go="${p.session}" style="top:${y(p.at) - 8 + i * 20}px" title="${esc(L.tlPin[p.kind])}">${esc(p.sym)}</div>`).join("");
   const mark = (cls, t, label, tip) => (t != null && t >= t0 && t <= t1 ? `<div class="hl ${cls}" style="top:${y(t)}px" title="${esc(tip)}">${label ? `<em>${esc(label)}</em>` : ""}</div>` : "");
-  const head = `<div class="tlh" style="--slots:${line.slots}"><span></span>${Array.from({ length: line.slots }, (_, i) => `<span>${esc(L.tlSlot(i + 1))}</span>`).join("")}<span title="${esc(L.tlHuman)}">${ICON.person}</span></div>`;
-  const body = `<div class="tlb"><div class="tlg" style="--slots:${line.slots};height:${H}px"><div class="hrs" style="height:${H}px">${hrs}</div>${cols}<div class="col hum" style="height:${H}px">${pins}</div>${ticks}
+  const head = `<div class="tlh" style="--slots:${n}"><span class="cap" title="${esc(L.tlSlots(line.slots))}">≤${line.slots}</span>${Array.from({ length: n }, (_, i) => `<span title="${esc(L.tlSlot(i + 1))}">${i + 1}</span>`).join("")}<span title="${esc(L.tlHuman)}">${ICON.person}</span></div>`;
+  const body = `<div class="tlb"><div class="tlg" style="--slots:${n};height:${H}px"><div class="hrs" style="height:${H}px">${hrs}</div>${cols}<div class="col hum" style="height:${H}px">${pins}</div>${ticks}
     <div class="past" style="height:${y(line.now)}px"></div>${mark("now", line.now, "", L.tlNow)}${mark("reset", line.reset, L.tlReset, L.tlResetTip)}${line.cap != null ? mark("cap", line.cap, L.tlCap(100 - (state.settings?.keep ?? 25)), L.tlCapTip) : ""}</div>
     ${line.blocks.length ? "" : `<div class="none">${esc(L.tlNone)}</div>`}</div>`;
   // 計画のエージェント：人への問い（押して答える）と、変えたところと理由の流れ（新しいものを上に 3 行）
