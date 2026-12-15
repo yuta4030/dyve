@@ -772,6 +772,10 @@ const L = {
   relayFrom: (sym, name) => `${sym} ${name} からの伝言`,
   spawned: "セッションが起こして頼んだこと",
   spawnFrom: (sym, name) => `${sym} ${name} が起こした`,
+  execSpec: "実施のセッションに渡した spec",
+  execQuery: "実施のセッションからパネルへの問い",
+  execReply: "パネルから実施のセッションへの答え",
+  execOf: (sym, name) => `${sym} ${name} の実施のセッション（spec だけを持って、人がいないものとしてやる）`,
   notice: "掲示（全員への取り決め。いまのボードのセッションの次のターンと、あとから起こすセッションに届く）",
   move: "送り先を変える",
   rewind: "ここから戻す",
@@ -1719,8 +1723,10 @@ function renderChat() {
       // セッションからの伝言：送り手 → 宛先のチップと本文
       if (s.by != null) {
         const by = ses(s.by);
-        const head = by ? chipBtn(`data-go="${by.id}"`, `<b>${esc(by.sym)}</b>`, by.name, s.spawn ? L.spawnFrom(by.sym, by.name) : L.relayFrom(by.sym, by.name), "small") + `<span class="to">${s.spawn ? ICON.plus : ICON.arrow}</span>` : "";
-        return `<div class="say relay${s.canceled ? " canceled" : ""}" title="${esc(s.spawn ? L.spawned : L.relay)}"><p>${linkify(esc(s.text), LINK_RULES)}</p>${actsOf(s, head)}</div>`;
+        // 種類：spec を渡した・実施からパネルへの問い・パネルからの答え・起こした・伝言
+        const [icon, tip] = s.exec ? [ICON.modeRun, L.execSpec] : s.query ? [ICON.kask, L.execQuery] : s.reply ? [ICON.arrow, L.execReply] : s.spawn ? [ICON.plus, L.spawned] : [ICON.arrow, L.relay];
+        const head = by ? chipBtn(`data-go="${by.id}"`, `<b>${esc(by.sym)}</b>`, by.name, s.spawn ? L.spawnFrom(by.sym, by.name) : L.relayFrom(by.sym, by.name), "small") + `<span class="to">${icon}</span>` : "";
+        return `<div class="say relay${s.canceled ? " canceled" : ""}" title="${esc(tip)}"><p>${linkify(esc(s.text), LINK_RULES)}</p>${actsOf(s, head)}</div>`;
       }
       return `<div class="say${s.canceled && copies.every((r) => r.canceled) ? " canceled" : ""}"><p${s.fair ? ` title="${esc(L.original(s.text))}"` : ""}>${linkify(esc(s.fair ?? s.text), LINK_RULES)}</p>${imgsOf(s)}${[s, ...copies].map((r) => actsOf(r, passOf(r))).join("")}</div>`;
     }
@@ -1780,12 +1786,17 @@ new ResizeObserver(recountCards).observe($("#cards"));
 // 実施に移したもの（タイムラインに乗っている・乗せるところ）
 const staged = (x) => x.stage === "prep" || x.stage === "ready" || x.stage === "run";
 const blockOf = (x) => state.line?.blocks?.find((b) => b.session === x.id) ?? null;
-// 実施に移す・計画に戻す（畳むの横）
-const stageBtn = (x) => (staged(x)
+// 実施に移す・計画に戻す（畳むの横）。実施のセッションは移さない
+const stageBtn = (x) => (x.exec != null ? "" : staged(x)
   ? iconBtn(`data-stage="${x.id}" data-to="plan"`, ICON.stageBack, L.stageBack, "act")
   : iconBtn(`data-stage="${x.id}" data-to="run"`, ICON.stageGo, L.stageGo, "act go"));
 // 段階の印：やるだけ・実施中は始まる時刻を添える
 function stageOf(x) {
+  // 実施のセッション：どのパネルの実施か（押すとパネルを覗く）
+  if (x.exec != null) {
+    const p = ses(x.exec);
+    return p ? chipBtn(`data-go="${p.id}"`, ICON.modeRun, p.sym, L.execOf(p.sym, p.name), "small") : "";
+  }
   // 済んだものは、状態のアイコン（終了）で足りる
   if (!x.stage || x.stage === "done") return "";
   const b = blockOf(x), k = b?.kind === "wait" ? "wait" : x.stage;

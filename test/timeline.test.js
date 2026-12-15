@@ -36,12 +36,18 @@ test("ready は人が実施に移したパネルだけ受け、記号で前後�
   log.add("stage", { session: 2, to: "run" });
   assert.equal(log.state.sessions[0].stage, "prep");
   assert.ok(tool(log, 2, "ready", { minutes: 0, tokens: 1 }).isError);
-  assert.match(tool(log, 2, "ready", { minutes: 20, tokens: 1, after: ["Z"] }).content[0].text, /Z/);
-  assert.ok(tool(log, 2, "ready", { minutes: 20, tokens: 1, after: ["B"] }).isError);
-  const ok = tool(log, 2, "ready", { minutes: 20, tokens: 1000, after: ["A"] });
+  // spec がなければ断る（実施のセッションはこの会話を読めない）
+  assert.match(tool(log, 2, "ready", { minutes: 20, tokens: 1 }).content[0].text, /spec/);
+  assert.match(tool(log, 2, "ready", { minutes: 20, tokens: 1, spec: "x", after: ["Z"] }).content[0].text, /Z/);
+  assert.ok(tool(log, 2, "ready", { minutes: 20, tokens: 1, spec: "x", after: ["B"] }).isError);
+  const ok = tool(log, 2, "ready", { minutes: 20, tokens: 1000, spec: "表を作る", after: ["A"] });
   assert.ok(!ok.isError);
   assert.match(ok.content[0].text, /まだ実績がない/);
   assert.deepEqual(log.state.sessions[1].ready.after, [1]);
+  assert.equal(log.state.sessions[1].ready.spec, "表を作る");
+  // 見込みだけを直すときは、spec は前のまま
+  tool(log, 2, "ready", { minutes: 30, tokens: 1000, after: ["A"] });
+  assert.equal(log.state.sessions[1].ready.spec, "表を作る");
   assert.equal(log.state.sessions[1].stage, "ready");
   // 計画に戻すと外れる
   log.add("stage", { session: 2, to: "plan" });
@@ -208,4 +214,63 @@ test("予想外のこと：実施を終える done は surprise がないと断�
   // 実施でなければ surprise は要らない
   log.add("open", { session: 3, name: "ふつう" });
   assert.ok(!tool(log, 3, "done", {}).isError);
+});
+
+// パネル 1 を実施に移し、spec で実施のセッション 2 を起こしたところまで。sent：dyve が渡した発言（宛先と記録の番号）
+function execBoard() {
+  const log = board(1), sent = [];
+  const call = (session, name, args) => answer(log, session, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, (to, say) => sent.push([to, say])).result;
+  log.add("stage", { session: 1, to: "run" });
+  call(1, "ready", { minutes: 10, tokens: 500, spec: "表を作る" });
+  log.add("open", { session: 2, name: "仕事1", exec: 1 });
+  log.add("go", { session: 1, exec: 2, five: 0.2 });
+  log.add("say", { text: "表を作る", to: 2, by: 1, exec: true });
+  log.add("turn", { session: 2, says: [log.state.seq] });
+  return { log, sent, call };
+}
+
+test("実施のセッションの問いは人ではなくパネルに回り、パネルの reply で答えが返る。待つあいだは実施のまま", () => {
+  const { log, sent, call } = execBoard();
+  // パネルが自分で答える問いはない
+  assert.ok(call(1, "reply", { text: "x" }).isError);
+  const r = call(2, "ask", { questions: [{ title: "列の順", options: [{ label: "日付", recommended: true }, { label: "金額" }] }] });
+  assert.match(r.content[0].text, /パネル A/);
+  // 人の画面には出さない
+  assert.equal(log.state.sessions[1].asks ?? null, null);
+  assert.equal(log.state.sessions[1].query.questions[0].title, "列の順");
+  const q = log.state.said.at(-1);
+  assert.deepEqual([q.session, q.by, q.query], [1, 2, true]);
+  assert.match(q.text, /列の順[\s\S]*日付（おすすめ）/);
+  assert.deepEqual(sent.at(-1), [1, q.id]);
+  // 答えを待ってターンを終えても、戻ったにはしない
+  log.add("end", { session: 2, result: "待つ", tok: { in: 100, out: 100, cr: 0, cw: 0 } });
+  assert.equal(log.state.sessions[0].stage, "run");
+  // 実施のセッションのトークンは、パネルの実施に数える（計画の側の減り方には入れない）
+  assert.equal(log.state.sessions[0].go.tok, 200);
+  assert.deepEqual(log.state.burn, []);
+  assert.ok(!call(1, "reply", { text: "日付で" }).isError);
+  assert.equal(log.state.sessions[1].query, null);
+  const a = log.state.said.at(-1);
+  assert.deepEqual([a.session, a.by, a.reply, a.text], [2, 1, true, "日付で"]);
+  // 実施のセッションの done には surprise が要る。終えたらパネルは済み、実施のセッションは畳む
+  log.add("turn", { session: 2, says: [a.id] });
+  assert.ok(call(2, "done", {}).isError);
+  call(2, "done", { surprise: "列が多かった" });
+  log.add("end", { session: 2, result: "済んだ", tok: { in: 0, out: 100, cr: 0, cw: 0 } });
+  assert.equal(log.state.sessions[0].stage, "done");
+  assert.equal(log.state.sessions[1].folded, true);
+  const k = log.state.calib.at(-1);
+  assert.deepEqual([k.session, k.out, k.surprise, k.act.tok], [1, "done", "列が多かった", 300]);
+});
+
+test("パネルが人に聞かないと答えられないとしたら、実施のセッションに止まってもらい、パネルは戻った", () => {
+  const { log, call } = execBoard();
+  call(2, "ask", { questions: [{ title: "鍵", options: [{ label: "ある" }, { label: "ない" }] }] });
+  assert.match(call(1, "reply", { text: "鍵は人に聞く", stop: true }).content[0].text, /戻った/);
+  const a = log.state.said.at(-1);
+  assert.match(a.text, /ここで止まる[\s\S]*鍵は人に聞く/);
+  log.add("turn", { session: 2, says: [a.id] });
+  log.add("end", { session: 2, result: "止まった" });
+  assert.equal(log.state.sessions[0].stage, "back");
+  assert.deepEqual(log.state.calib.at(-1).stop, { ask: ["鍵"], panel: true });
 });

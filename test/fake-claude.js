@@ -105,9 +105,9 @@ async function session() {
       // 道具の合間に届いた発言は、このターンで一緒に答える
       asked.push(...take());
       const first = asked[0].split("\n")[0];
-      // 実施に移された：見込みを知らせる。番が来た：終えたと言う
-      if (/「実施に移す」にした/.test(raw)) await callTool("ready", { minutes: 40, tokens: 50000 });
-      if (/実施の番が来た/.test(raw)) await callTool("done", { surprise: "思ったより表が多かった" });
+      // 実施に移された：spec と見込みを知らせる。実施のセッションとして起こされた：終えたと言う
+      if (/「実施に移す」にした/.test(raw)) await callTool("ready", { minutes: 40, tokens: 50000, spec: "料金表を三社分まとめる" });
+      if (/あなたは実施のセッション/.test(raw)) await callTool("done", { surprise: "思ったより表が多かった" });
       // 「選ばせて」と頼まれたら、dyve の道具で質問と木を出す
       if (/選ばせて/.test(first)) {
         out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "t2", name: "mcp__dyve__ask", input: {} }] }, parent_tool_use_id: null, session_id: id });

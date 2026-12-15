@@ -242,13 +242,16 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const b = await readJson(req);
         return json(200, { ok: true, record: log.add("mode", { plan: b.plan, run: b.run }) });
       }
-      // パネルを実施に移す（セッションにやるだけまで準備してもらう）・計画に戻す
+      // パネルを実施に移す（パネルのセッションに spec と見込みを書いてもらう）・計画に戻す（実施中なら実施のセッションを止める）
       if (route === "POST /api/stage") {
         const b = await readJson(req);
         const x = log.state.sessions.find((y) => y.id === b.session && !y.hidden);
         if (!x) return json(404, { ok: false, message: "そのセッションはない" });
+        // 実施中に計画へ戻したら、実施のセッションを止める
+        const exec = x.stage === "run" ? x.go?.exec : null;
         const record = log.add("stage", { session: x.id, to: b.to });
         if (b.to === "run") sessions?.prep?.(x.id);
+        else if (exec != null) sessions?.stop?.(exec);
         return json(200, { ok: true, record });
       }
       // 人が新しいセッションに引き継いで起こし直す：セッションに引き継ぎを書いて open で起こしてもらい、done で畳む（畳み待ちと同じ道）

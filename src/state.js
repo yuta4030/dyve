@@ -1,7 +1,9 @@
 // 状態：記録を頭から一件ずつ当てて作る。データに持つのは記録だけで、状態はいつも作り直せる
-//   say   { id, text, peek, to, images, of, by } 人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
+//   say   { id, text, peek, to, images, of, by, exec, query, reply } 人の発言（to は、人が選択肢を押して届け先を決めて言ったもの。images は貼った画像の名前）
 //                                          by は、セッションからの伝言（relay）のとき、送ったセッション。人の発言ではない
 //                                          spawn は、セッションが dyve の open で新しく起こしたときの頼み（by が起こしたセッション）
+//                                          exec は門番が実施のセッションに渡した spec（by がパネル）。query は実施のセッションからパネルへの問い（by が実施）、
+//                                          reply はパネルから実施のセッションへの答え（by がパネル）
 //                                          of は、係が分けて届けた発言の写し（元の発言の id）。チャットには元の発言の下に並ぶ
 //   route { say, session | null, error, fair, ref, from, quote, part, self, by, pass } 届け先（null はどこにも届けない。self は係が答える問い）。もう届け先がある発言なら、人が付け替えた
 //     pass：受け持ちでないとして、セッションが dyve の pass で回した（回したセッション）
@@ -47,7 +49,8 @@
 //                                          そのターンの答えはチャットに流さず、カードの答えも前のままにする
 //   check { session, index, text, done, by } 人が、計画の「人がやる」項目を押して済みにした（done が false なら戻した）。セッションには次に伝える。
 //                                          by が dyve なら、項目の run を人が押して終了コード 0 で終わったので dyve が済みにした
-//   open  { session, name, room, temp }    新しいセッション（room はそのセッションが起きる場所。temp は名前が仮：発言の頭から付けた）
+//   open  { session, name, room, temp, exec } 新しいセッション（room はそのセッションが起きる場所。temp は名前が仮：発言の頭から付けた。
+//                                          exec は、門番がそのパネルの spec で起こした実施のセッション）
 //   room  { path }                         人が、既定の場所を変えた（扱う場所にも足す）
 //   turn  { session, says }                セッションに発言を渡した（答えている途中なら差し込み）。says が空なら、差し込まれた発言でまた動きだした
 //   bind  { session, claude }              Claude Code の会話の ID が届いた（立て直しても続きを頼めるように、すぐ書く）
@@ -72,10 +75,13 @@
 //                                          session があれば、そのセッション一枚だけをいまのボードに戻す（いまの画面とチャットはそのまま）
 //   undo  {}                               直前のリセットを戻す（リセットのあと、まだ何も話していないときだけ）
 //   mode  { plan, run }                    人が二つのスイッチを押した（計画：人がいる・実施：やるだけを流す。書いたほうだけ変える）
-//   stage { session, to }                  人が、パネルを実施に移した（to が run。セッションがやるだけまで準備する）・計画に戻した（plan）
-//   ready { session, min, tok, after, note } セッションが dyve の ready で、やるだけになったと知らせた（見込みの分とトークン、先に済んでいてほしいセッションの番号）
-//   go    { session, five }                門番が、やるだけのパネルを動かした（five はそのときの 5h 枠の割合）。
-//                                          そのあと done で終えたら実施は済み（実際の時間とトークンを見込みと並べて calib に残す）、終えずに止まったら戻った
+//   stage { session, to }                  人が、パネルを実施に移した（to が run。パネルのセッションがやるだけの頼み文 spec を書く）・計画に戻した（plan）
+//   ready { session, min, tok, after, note, spec } パネルのセッションが dyve の ready で、やるだけになったと知らせた（見込みの分とトークン、
+//                                          先に済んでいてほしいセッションの番号、実施のセッションに渡す頼み文）
+//   go    { session, exec, five }          門番が、やるだけのパネルを動かした（exec は spec で起こした実施のセッション。five はそのときの 5h 枠の割合）。
+//                                          実施のセッションが done で終えたら実施は済み（実際の時間とトークンを見込みと並べて calib に残す）、終えずに止まったら戻った
+//   query { session, questions, stop }     実施のセッションが ask で聞いた問い（人ではなくパネルのセッションに回す）。空なら答えが来た。
+//                                          stop は、パネルが人に聞かないと答えられないとして、実施を止めてもらった
 import { IMAGE_NAME } from "./images.js";
 import { spent, BURN } from "./timeline.js";
 
@@ -149,6 +155,7 @@ export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: []
 //     surprise（done でセッションが書いた予想外のこと。空ならなかった）, stop（終えずに止まったわけ：ask は止めた問いの題、human は人がやる項目、error、stopped は人が止めた） }
 // 実施で終えずに止まったわけ（予想外のことの手がかり）
 function stopOf(x, r) {
+  if (x.queryStop) return { ask: x.queryStop, panel: true };
   if (x.asks) return { ask: x.asks.questions.map((q) => String(q.title ?? "")) };
   const human = (x.plan ?? []).filter((it) => it.who === "human" && it.status !== "done").map((it) => it.text);
   if (human.length) return { human };
@@ -157,13 +164,14 @@ function stopOf(x, r) {
   return { result: String(r.result ?? "").slice(0, 300) };
 }
 
-function keepAct(state, x, at, out, r = {}) {
+// e：実施のセッション（止まったわけは、そのセッションから読む。前の版のように、パネルが自分で実施したものなら x と同じ）
+function keepAct(state, x, at, out, r = {}, e = x) {
   const act = { min: Math.max(1, Math.round((Date.parse(at) - Date.parse(x.go.at)) / 60000)), tok: x.go.tok };
   state.calib = [...(state.calib ?? []), { session: x.id, name: x.name, at: x.go.at, end: at, out,
     ...(x.ready ? { est: { min: x.ready.min, tok: x.ready.tok }, first: x.ready.first ?? { min: x.ready.min, tok: x.ready.tok } } : {}),
     act, five: [x.go.five ?? null, state.quota?.five ?? null],
     ...(typeof x.go.surprise === "string" ? { surprise: x.go.surprise } : {}),
-    ...(out === "back" ? { stop: stopOf(x, r) } : {}) }];
+    ...(out === "back" ? { stop: stopOf(e, r) } : {}) }];
   return act;
 }
 
@@ -223,7 +231,8 @@ export const KINDS = {
   say: (b) => {
     const images = (Array.isArray(b.images) ? b.images : []).filter((n) => IMAGE_NAME.test(n)).slice(0, 10);
     const text = String(b.text ?? "").trim() || (images.length ? "（画像）" : "");
-    return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}), ...(Number.isInteger(b.of) ? { of: b.of } : {}), ...(Number.isInteger(b.by) ? { by: b.by } : {}), ...(Number.isInteger(b.by) && b.spawn ? { spawn: true } : {}) };
+    return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}), ...(Number.isInteger(b.of) ? { of: b.of } : {}), ...(Number.isInteger(b.by) ? { by: b.by } : {}), ...(Number.isInteger(b.by) && b.spawn ? { spawn: true } : {}),
+      ...(Number.isInteger(b.by) && b.exec ? { exec: true } : {}), ...(Number.isInteger(b.by) && b.query ? { query: true } : {}), ...(Number.isInteger(b.by) && b.reply ? { reply: true } : {}) };
   },
   notice: (b) => ({ session: need(b.session, "セッション"), text: need(String(b.text ?? "").trim(), "掲示") }),
   route: (b) => ({ say: need(b.say, "発言"), session: b.session ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.fair ? { fair: String(b.fair).trim() } : {}),
@@ -244,7 +253,7 @@ export const KINDS = {
   k2: (b) => ({ session: need(b.session, "セッション"), act: need(K2ACTS.includes(b.act) ? b.act : null, "k2down の記録の種類"),
     rules: (Array.isArray(b.rules) ? b.rules : []).map(String).filter((id) => /^R(-[0-9a-z]{5}|\d{3,})$/.test(id)).slice(0, 20),
     ...(b.decision ? { decision: String(b.decision).slice(0, 80) } : {}), ...(b.proposal && /^P-[0-9a-z]{5}$/.test(b.proposal) ? { proposal: String(b.proposal) } : {}) }),
-  open: (b) => ({ session: need(b.session, "セッション"), name: String(b.name ?? "").trim() || "頼まれたこと", ...(b.room ? { room: String(b.room) } : {}), ...(b.temp ? { temp: true } : {}) }),
+  open: (b) => ({ session: need(b.session, "セッション"), name: String(b.name ?? "").trim() || "頼まれたこと", ...(b.room ? { room: String(b.room) } : {}), ...(b.temp ? { temp: true } : {}), ...(Number.isInteger(b.exec) ? { exec: b.exec } : {}) }),
   name: (b) => b.by === "human"
     ? { session: need(b.session, "セッション"), name: String(b.name ?? "").replace(/\s+/g, " ").trim().slice(0, 30), by: "human" }
     : { session: need(b.session, "セッション"), name: need(String(b.name ?? "").trim().slice(0, 30), "名前") },
@@ -294,8 +303,9 @@ export const KINDS = {
   mode: (b) => ({ ...(typeof b.plan === "boolean" ? { plan: b.plan } : {}), ...(typeof b.run === "boolean" ? { run: b.run } : {}) }),
   stage: (b) => ({ session: need(b.session, "セッション"), to: need(["run", "plan"].includes(b.to) ? b.to : null, "移す先") }),
   ready: (b) => ({ session: need(b.session, "セッション"), min: need(Number.isFinite(b.min) && b.min > 0 ? Math.round(b.min) : null, "見込みの分"),
-    tok: Number.isFinite(b.tok) && b.tok > 0 ? Math.round(b.tok) : 0, after: (Array.isArray(b.after) ? b.after : []).filter(Number.isInteger), ...(b.note ? { note: String(b.note) } : {}) }),
-  go: (b) => ({ session: need(b.session, "セッション"), five: Number.isFinite(b.five) ? b.five : null }),
+    tok: Number.isFinite(b.tok) && b.tok > 0 ? Math.round(b.tok) : 0, after: (Array.isArray(b.after) ? b.after : []).filter(Number.isInteger), ...(b.note ? { note: String(b.note) } : {}), ...(b.spec ? { spec: String(b.spec) } : {}) }),
+  go: (b) => ({ session: need(b.session, "セッション"), ...(Number.isInteger(b.exec) ? { exec: b.exec } : {}), five: Number.isFinite(b.five) ? b.five : null }),
+  query: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(b.stop ? { stop: true } : {}) }),
   shadow: (b) => ({ say: need(b.say, "発言"), ...(b.by && typeof b.by === "object" && Array.isArray(b.by.says) ? { by: b.by } : {}), ...(b.error ? { error: String(b.error) } : {}) }),
 };
 
@@ -345,7 +355,8 @@ export function step(state, r) {
   };
   switch (r.kind) {
     case "say": {
-      const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}), ...(r.of != null ? { of: r.of } : {}), ...(r.by != null ? { by: r.by } : {}), ...(r.spawn ? { spawn: true } : {}) };
+      const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}), ...(r.of != null ? { of: r.of } : {}), ...(r.by != null ? { by: r.by } : {}), ...(r.spawn ? { spawn: true } : {}),
+        ...(r.exec ? { exec: true } : {}), ...(r.query ? { query: true } : {}), ...(r.reply ? { reply: true } : {}) };
       state.said.push(s);
       // 分けて届けた写しは、チャットでは元の発言の下に並べる
       if (r.of == null) state.chat.push({ say: s.id });
@@ -506,6 +517,7 @@ export function step(state, r) {
       if (x) x.finished = true;
       // 実施中なら、予想外だったことを実際と並べて残す（空ならなかった）
       if (x?.go && typeof r.surprise === "string") x.go.surprise = r.surprise;
+      if (x?.exec != null && typeof r.surprise === "string") x.surprise = r.surprise;
       break;
     }
     case "hush": {
@@ -562,7 +574,7 @@ export function step(state, r) {
       break;
     }
     case "open":
-      state.sessions.push({ id: r.session, sym: freeSym(state), name: r.name, at: r.at, opened: r.seq, status: "idle", claude: null, flow: [], last: "", room: r.room ?? null, ...(r.temp ? { temp: true } : {}) });
+      state.sessions.push({ id: r.session, sym: freeSym(state), name: r.name, at: r.at, opened: r.seq, status: "idle", claude: null, flow: [], last: "", room: r.room ?? null, ...(r.temp ? { temp: true } : {}), ...(r.exec != null ? { exec: r.exec } : {}) });
       break;
     case "turn": {
       const x = ses(r.session);
@@ -623,7 +635,10 @@ export function step(state, r) {
       // 数えたトークン：5h 枠の減り方の実績と、実施の実際に足す
       const used = spent(r.tok);
       state.spent = (state.spent ?? 0) + used;
-      if (x.stage === "run" && x.go) x.go.tok += used;
+      // 実施のセッションなら、そのパネルの実施に数える（パネル自身のターンは計画の側）
+      const panel = x.exec != null ? ses(x.exec) : null;
+      const runs = panel?.stage === "run" && panel.go?.exec === x.id ? panel : x.stage === "run" && x.go && x.go.exec == null ? x : null;
+      if (runs) runs.go.tok += used;
       else if (used > 0) {
         const at = Date.parse(r.at);
         state.burn = [...(state.burn ?? []).filter((b) => b.at > at - BURN * 60000), { at, tok: used }];
@@ -645,7 +660,8 @@ export function step(state, r) {
         x.flow.push({ who: "note", text: `止めた${r.lost?.length ? `。裏で動いていた ${r.lost.join("・")} も止まった` : ""}${r.kept?.length ? `。裏の ${r.kept.join("・")} は動いたまま` : ""}${x.asks ? "。質問は画面に残してある" : ""}` });
         // ターンだけを止めたときは、裏のものは動いたまま
         if (!r.kept?.length) { x.agents = []; x.agentKeys = []; x.agentKinds = []; x.agentSince = []; }
-        if (x.stage === "run") x.stage = "back";
+        if (runs && runs !== x) { keepAct(state, runs, r.at, "back", r, x); runs.stage = "back"; }
+        else if (runs) runs.stage = "back";
         break;
       }
       // 見張りを張り直しただけのターン：答えはチャットに流さず、カードの答えと状態も前のまま（流れには一行残す）
@@ -662,11 +678,15 @@ export function step(state, r) {
       // 終えたと言ったターンは「終了」、ほかは人を「待ち」
       x.status = r.error ? "fail" : x.finished ? "done" : "wait";
       // 実施中：終えたら済み（実際を見込みと並べて残す）。外のものを待って止まっただけなら実施のまま。ほかは戻った
-      if (x.stage === "run" && x.go) {
+      // 実施のセッションの問いにパネルの答えを待っているあいだも、実施のまま
+      if (runs) {
         if (x.status === "done") {
-          x.stage = "done";
-          x.act = keepAct(state, x, r.at, "done");
-        } else if (!held(x)) { keepAct(state, x, r.at, "back", r); x.stage = "back"; }
+          if (x !== runs && typeof x.surprise === "string") runs.go.surprise = x.surprise;
+          runs.stage = "done";
+          runs.act = keepAct(state, runs, r.at, "done", r, x);
+          // 済んだ実施のセッションは畳む（中身はパネルから覗ける）
+          if (x !== runs) x.folded = true;
+        } else if (!held(x) && !x.query) { keepAct(state, runs, r.at, "back", r, x); runs.stage = "back"; }
       }
       // 畳み待ち：仕上げて done で終えたら畳む。done なしで終えたら（閉じない理由を答えた）開いたまま
       if (x.closing) {
@@ -723,7 +743,9 @@ export function step(state, r) {
       // やるだけにできるのは、人が実施に移したものだけ（実施中に見込みを直したときは、段階はそのまま）
       if (!x?.stage || x.stage === "done") break;
       // first：この準備で最初に出した見込み（実施中に直しても残す。見込みの直し方も実績にするため）
-      x.ready = { min: r.min, tok: r.tok, after: r.after, ...(r.note ? { note: r.note } : {}), seq: r.seq, at: r.at, first: x.ready?.first ?? { min: r.min, tok: r.tok } };
+      // spec は書き直さなければ前のまま
+      const spec = r.spec ?? x.ready?.spec;
+      x.ready = { min: r.min, tok: r.tok, after: r.after, ...(r.note ? { note: r.note } : {}), ...(spec ? { spec } : {}), seq: r.seq, at: r.at, first: x.ready?.first ?? { min: r.min, tok: r.tok } };
       if (x.stage !== "run") x.stage = "ready";
       break;
     }
@@ -731,7 +753,15 @@ export function step(state, r) {
       const x = ses(r.session);
       if (!x || x.stage !== "ready") break;
       x.stage = "run";
-      x.go = { at: r.at, seq: r.seq, five: r.five, tok: 0 };
+      x.go = { at: r.at, seq: r.seq, five: r.five, tok: 0, ...(r.exec != null ? { exec: r.exec } : {}) };
+      break;
+    }
+    case "query": {
+      const x = ses(r.session);
+      if (!x) break;
+      // 答えずに止めてもらった問いは、止まったわけに残す
+      if (r.stop && x.query) x.queryStop = x.query.questions.map((q) => String(q.title ?? ""));
+      x.query = r.questions.length ? { questions: r.questions, at: r.at, seq: r.seq } : null;
       break;
     }
     case "notice":

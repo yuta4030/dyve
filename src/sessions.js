@@ -35,10 +35,10 @@ const clip = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 // 人が新しいセッションに引き継いで起こし直したい（文脈が大きくなった・区切りがいい）：引き継ぎを書いて open で起こし、done で畳む
 export const HANDOFF_NOTE = "［dyve：人が、このパネルを新しいセッションに引き継いで起こし直したい（文脈が大きくなった・区切りがいいなど）。次の順でやる。1. 答えている途中のことは、区切りのいいところまで進めるか、やり残しにする。裏で回している見張りやサブエージェントは、止めてから引き継ぐ（新しいセッションで張り直せるように、何を待っていたかを書く）。2. 引き継ぎの頼み文を書く：この仕事の頼み（何を達成するか）・決めたことと理由・いまどこまで来たか・次にやること（plan の残り）・触っているファイルやブランチ・人に聞いて答えを待っていること・人の好みや言われた注意。新しいセッションはこの会話を読めないので、それだけで続きから進められるように書く。ただし調べた中身を写し直さず、ファイルや URL の場所で指す。3. dyve の open で、その頼み文と今と同じ名前の新しいセッションを一つ起こす。4. dyve の done を呼び、起こした記号を一言で答える（このパネルは畳まれる。話しかけなければ起きない）。いま止めると壊れる作業の途中など、引き継ぐべきでない理由があれば、open も done も呼ばずにその理由を一言で答える（パネルは開いたまま残る）］";
 
-// 人がパネルを実施に移した：やるだけまで準備してもらう（見込みの参考は calib から添える）
-export const prepNote = (calib) => `［dyve：人がこのパネルを「実施に移す」にした。人がいないあいだに、止まらずにやり切れる形（やるだけ）にする。次の順でやる。1. やり切るまでに人に決めてもらうこと・人にしかできないこと（鍵・ログイン・外に届くことの許し）を洗い出し、まとめて一度に ask で出す（人がやることは plan の人がやる項目にする）。手元で確かめられることは聞かずに確かめる。2. plan を、実施でそのまま進める順と大きさに書き直す。3. dyve の ready で、見込み（かかる時間とトークン）と、先に済んでいてほしいほかのセッションを知らせる（見込みの参考：${calib}）。4. 実施はまだ始めない（dyve が順番と利用枠を見て頼む）。準備できたことを一言で答えて終える］`;
-// 門番が動かす：やるだけの計画を、人がいないものとして進めてもらう
-export const GO_NOTE = "［dyve：実施の番が来た。ready で知らせた計画を、人がいないものとして進める。決めずに済むことはおすすめで進め、決めたことと理由は plan の note に書く（人があとで見る）。予定になかった問いで止めない。外に届くこと・取り消せないことは、頼まれていなければやらず、やり残しとして書く。頼まれたことを終えたら dyve の done を呼んで終える（surprise に、準備の段階で見込んでいなかったことを一行ずつ書く。なければ空）。外のものを待つなら見張りを裏で回して wait にする。どうしても人が要って進めないときだけ、何が要るかを ask で出して終える（パネルは人の手に戻る）］";
+// 人がパネルを実施に移した：やるだけの頼み文（spec）と見込みを書いてもらう（見込みの参考は calib から添える）
+export const prepNote = (calib) => `［dyve：人がこのパネルを「実施に移す」にした。実施は、あなたではなく、dyve がまっさらに起こす実施のセッションが、あなたの書く頼み文（spec）だけを持ってやる（この会話は読めない）。人がいなくても止まらずにやり切れる spec にする。次の順でやる。1. やり切るまでに人に決めてもらうこと・人にしかできないこと（鍵・ログイン・外に届くことの許し）を洗い出し、まとめて一度に ask で出す（人がやることは plan の人がやる項目にする）。手元で確かめられることは聞かずに確かめる。2. spec を書く：目的・場所（ディレクトリ・ブランチ）・決まったことと理由・やる順・終わりの形（何ができたら終わりか）・やってよい外に届くこと（push など、人が許したものだけ）・触らないもの。実施のセッションがそれだけ読んで始められるように、調べた中身は写さずファイルや URL の場所で指す。3. dyve の ready で、spec と見込み（かかる時間とトークン）と、先に済んでいてほしいほかのセッションを知らせる（見込みの参考：${calib}）。4. 実施は自分で始めない（dyve が順番と利用枠を見て、実施のセッションを起こす）。準備できたことを一言で答えて終える。実施のセッションから問いが届いたら、dyve の reply で答える］`;
+// 実施のセッションに渡す spec の頭：人がいないものとしてやり切ってもらう
+export const execNote = (panel) => `［dyve：あなたは実施のセッション。パネル ${panel.sym}「${panel.name}」の頼み文（spec）を、人がいないものとしてやり切る。人はこの頼み文を書いたパネルのセッションと相談済みで、いまはいない。決めずに済むことはおすすめで進め、決めたことと理由は plan の note に書く。予定になかった問いは dyve の ask で出す（人ではなくパネル ${panel.sym} に届き、答えは次の発言で届く。答えを待たずに進められることは進めておく）。外に届くこと・取り消せないことは、spec で許されていなければやらず、やり残しとして書く。やり切ったら dyve の done を呼んで終える（surprise に、spec で見込んでいなかったことを一行ずつ書く。なければ空）。外のものを待つなら見張りを裏で回して wait にする。spec は次のとおり］`;
 export const FINISH_NOTE = "［dyve：人がこのパネルを閉じようとしている（一覧で畳む）。閉じる前に仕上げる：計画に残っているあなたの項目・書きかけのファイル・裏で回している見張りやサブエージェントがあれば片付け、plan を今に合わせる。外に届くこと（push・投稿・デプロイ・送る）は頼まれていなければやらず、やり残しとして答えに書く。仕上げて閉じてよければ dyve の done を呼び、何を片付けたかを一言で答える（パネルは畳まれ、また話しかければ続きから動く）。閉じるべきでない理由（外のものを待っている・人に決めてもらうことがある・頼まれたことが終わっていない）があれば、done を呼ばずにその理由を一言で答える（パネルは開いたまま残る）］";
 const oneLine = (s) => String(s ?? "").replace(/\s+/g, " ").trim();
 
@@ -68,7 +68,7 @@ export function claudeArgs({ prompt, resume = null, resumeAt = null, model = nul
     ...(model ? ["--model", model] : []),
     ...(effort ? ["--effort", effort] : []),
     "--permission-mode", "auto",
-    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet", "mcp__dyve__open"] : []),
+    ...(mcp ? ["--mcp-config", JSON.stringify({ mcpServers: { dyve: { type: "http", url: mcp } } }), "--allowedTools", "mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet", "mcp__dyve__open", "mcp__dyve__ready", "mcp__dyve__reply"] : []),
   ];
 }
 
@@ -230,6 +230,9 @@ export function withPointed(state, q) {
   // ほかのセッションからの伝言（relay）。人の発言ではないと添える
   if (q.by != null) {
     const by = state.sessions.find((x) => x.id === q.by);
+    if (q.exec) return `${execNote(by ?? { sym: "?", name: "" })}\n${q.text}`;
+    if (q.query) return `［dyve：次は人ではなく、このパネルを実施している ${by ? `${by.sym}「${by.name}」` : "実施のセッション"}からの問い。人と決めたこと・spec から答えられるなら、dyve の reply で答える（答えは実施のセッションに届く）。人に聞かないと答えられないなら、reply を stop にして呼び（実施は止まり、パネルは戻った）、人に ask で聞く］\n${q.text}`;
+    if (q.reply) return `［dyve：次は、パネル ${by ? `${by.sym}「${by.name}」` : ""}からの、あなたの問いへの答え。これで進める］\n${q.text}`;
     if (q.spawn) return `［dyve：次は人ではなく、${by ? `${by.sym}「${by.name}」` : "ほかのセッション"}があなたを起こして頼んだこと（dyve の open）。人の頼みと同じに進める。決めてもらうことは人に聞く（ask）］\n${q.text}`;
     return `［dyve：次は人ではなく、${by ? `${by.sym}「${by.name}」` : "ほかのセッション"}からの伝言（dyve の relay）。あなたの仕事に効くところを取り込む。${by?.sym ?? "送り手"}には relay で返さない（答えは人が見る）］\n${q.text}`;
   }
@@ -283,13 +286,22 @@ export class Sessions {
     const went = [];
     for (const id of line.order) {
       if (this.busy() >= this.slots) break;
-      if (this.procs.get(id)?.busy || this.pending.has(id)) continue;
       if (!fits(st, line, [...went, id], cap)) continue;
-      this.log.add("go", { session: id, five: st.quota?.five ?? null });
-      this.finish(id, GO_NOTE);
+      this.execute(id);
       went.push(id);
     }
     return went;
+  }
+
+  // 実施のセッションを、パネルの spec でまっさらに起こす（パネルと同じ場所・同じ名前）。返すもの：起こしたセッションの番号
+  execute(panel) {
+    const x = this.log.state.sessions.find((y) => y.id === panel);
+    if (!x || x.stage !== "ready") return null;
+    const id = this.open(x.name, false, x.room ?? null, panel);
+    this.log.add("go", { session: panel, exec: id, five: this.log.state.quota?.five ?? null });
+    const r = this.log.add("say", { text: x.ready?.spec || x.goal || x.name, to: id, by: panel, exec: true });
+    this.send(id, r.seq);
+    return id;
   }
 
   // 人がパネルを実施に移した：やるだけまで準備してもらう
@@ -300,10 +312,11 @@ export class Sessions {
   // 新しいセッション。返すのはその番号
   // temp：名前が仮（発言の頭から付けた）。セッションに、中身から付け直すよう頼む
   // room：起きる場所（係が決めた場所。なければ既定の場所）
-  open(name, temp = false, room = null) {
+  // exec：門番がそのパネルの spec で起こす実施のセッション
+  open(name, temp = false, room = null, exec = null) {
     const id = Math.max(0, ...this.log.state.sessions.map((x) => x.id)) + 1;
     // 起きる場所は、開いたときの場所で決める（あとで既定が変わっても、続きは同じ場所で）
-    this.log.add("open", { session: id, name, room: room ?? this.log.state.room ?? this.room, ...(temp ? { temp: true } : {}) });
+    this.log.add("open", { session: id, name, room: room ?? this.log.state.room ?? this.room, ...(temp ? { temp: true } : {}), ...(exec != null ? { exec } : {}) });
     return id;
   }
 
