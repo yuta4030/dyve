@@ -2,7 +2,8 @@
 //   セッションの段階（stage）：prep（人が実施に移し、セッションがやるだけまで準備している）・ready（やるだけ。見込みがある）・
 //   run（門番が動かした）・back（実施で、終えずに止まった）・done（実施で終えた）
 //   見込み（ready）：{ min（分）, tok（トークン）, after（先に済んでいてほしいセッションの番号）}
-//   順番は、見込みと前後だけから決める（AI に決めさせると、並べ直すたびに揺れるため）
+//   順番と条件は計画のエージェントが書いたもの（lineup）に従い、時刻と枠に詰めるのは計算でする（並べ直すたびに揺れないように）。
+//   lineup がなければ、やるだけになった順と、パネルが知らせた前後だけで並べる
 
 // 数えるトークン：入力・出力・キャッシュに書いた分（キャッシュから読んだ分は数えない。軽く、枠の減り方にほとんど効かないため）
 export const spent = (t) => (t ? (t.in ?? 0) + (t.out ?? 0) + (t.cw ?? 0) : 0);
@@ -47,10 +48,11 @@ const OVER = 5;
 
 // 並べる。now はミリ秒、slots は同時に動かせる数
 // 返すもの：{ now, slots, blocks, pins, order, reset, cap }
-//   blocks：{ session, sym, name, slot, s, e, kind（run・ready・wait）, min, tok }（s・e はミリ秒）
+//   blocks：{ session, sym, name, slot, s, e, kind（run・ready・wait・hold）, min, tok, why }（s・e はミリ秒。hold は人が戻るまで流さないもの。why は計画のエージェントの理由）
 //   pins：人の出番 { session, sym, at, kind（ask・human） }
 //   order：門番が動かしてよい順（やるだけで、人の出番も前のものも片づいていて、いま始められるもの）
 //   reset：5h 枠の戻る時刻（ミリ秒）。cap：線を越える見込みの時刻（ミリ秒。実績がないか、越えなければ null）
+//   reserve：計画のエージェントが空けておく枠 { n, for }（なければ null）
 export function lay(state, now = Date.now(), slots = 3, capPct = null) {
   const shownS = state.sessions.filter((x) => !x.hidden);
   const rt = ratio(state.calib, "min"), rk = ratio(state.calib, "tok");
@@ -66,11 +68,18 @@ export function lay(state, now = Date.now(), slots = 3, capPct = null) {
     free[i] = e;
     blocks.push({ session: x.id, sym: x.sym, name: x.name, slot: i, s, e, kind: "run", min, tok, left: Math.max(0, tok - (x.go?.tok ?? 0)) });
   }
-  // やるだけ：前のものが済む順（前後の輪は、記録の順で切る）
-  const ready = shownS.filter((y) => y.stage === "ready").sort((a, b) => (a.ready?.seq ?? 0) - (b.ready?.seq ?? 0));
+  // やるだけ：計画のエージェントの順（いま流すものを先に）、なければやるだけになった順。前のものが済む順に置く（前後の輪は、この順で切る）
+  const lu = state.lineup;
+  const pos = (x) => { const i = lu?.order?.indexOf(x.id) ?? -1; return (lu?.now?.includes(x.id) ? -1e6 : 0) + (i < 0 ? 1e5 + (x.ready?.seq ?? 0) : i); };
+  const ready = shownS.filter((y) => y.stage === "ready").sort((a, b) => pos(a) - pos(b) || (a.ready?.seq ?? 0) - (b.ready?.seq ?? 0));
   const ids = new Set(ready.map((x) => x.id));
   const placed = new Map(blocks.map((b) => [b.session, b]));
-  const waits = (x) => (x.ready?.after ?? []).filter((id) => id !== x.id && shownS.some((y) => y.id === id && y.stage && y.stage !== "done" && y.stage !== "back"));
+  // 前後：パネルが知らせたものと、計画のエージェントが書いたもの
+  const extra = (x) => (lu?.after ?? []).filter((a) => a.session === x.id).flatMap((a) => a.after);
+  const waits = (x) => [...new Set([...(x.ready?.after ?? []), ...extra(x)])].filter((id) => id !== x.id && shownS.some((y) => y.id === id && y.stage && y.stage !== "done" && y.stage !== "back"));
+  // 人が戻るまで流さない（計画が OFF のあいだ）
+  const hold = (x) => !state.mode?.plan && !!lu?.hold?.includes(x.id);
+  const whyOf = (x) => lu?.why?.find((w) => w.session === x.id)?.text ?? "";
   const order = [];
   let rest = [...ready];
   while (rest.length) {
@@ -89,17 +98,17 @@ export function lay(state, now = Date.now(), slots = 3, capPct = null) {
     const s = Math.max(free[i], after), e = s + min * MIN;
     free[i] = e;
     const human = blocked(x);
-    const b = { session: x.id, sym: x.sym, name: x.name, slot: i, s, e, kind: human ? "wait" : "ready", min, tok, left: tok };
+    const b = { session: x.id, sym: x.sym, name: x.name, slot: i, s, e, kind: human ? "wait" : hold(x) ? "hold" : "ready", min, tok, left: tok, ...(whyOf(x) ? { why: whyOf(x) } : {}) };
     blocks.push(b);
     placed.set(x.id, b);
     if (human) pins.push({ session: x.id, sym: x.sym, at: now, kind: x.asks ? "ask" : "human" });
     // いま始められるか：人の出番がなく、前のものが（タイムラインの上で）残っていない
-    if (!human && !waits(x).length) order.push(x.id);
+    if (!human && !hold(x) && !waits(x).length) order.push(x.id);
   }
-  // 門番の順は、始まる時刻の順
-  order.sort((a, b) => placed.get(a).s - placed.get(b).s);
+  // 門番の順は、始まる時刻の順（同じなら計画のエージェントの順。いま流すものは先に）
+  order.sort((a, b) => (lu?.now?.includes(b) ?? false) - (lu?.now?.includes(a) ?? false) || placed.get(a).s - placed.get(b).s);
   const reset = Number.isFinite(state.quota?.fiveAt) ? state.quota.fiveAt * 1000 : null;
-  return { now, slots: free.length, blocks, pins, order, reset, cap: capAt(state, blocks, now, reset, capPct) };
+  return { now, slots: free.length, blocks, pins, order, reset, cap: capAt(state, blocks, now, reset, capPct), reserve: lu?.reserve ?? null };
 }
 
 // 線を越える見込みの時刻：いまの割合に、実施のブロックの見込みのトークン（見込み × 実績の比）を時間に均したものと、

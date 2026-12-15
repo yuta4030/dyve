@@ -1107,3 +1107,38 @@ test("門番：計画が ON なら、流すと見込みで線を越えるもの�
   assert.equal(log.state.sessions.find((x) => x.id === 1).stage, "run");
   assert.equal(procs.length >= 2, true);
 });
+
+test("門番：計画のエージェントの順で流し、空けておく枠は使ってよいものだけが使う。線で止めたら知らせる", async () => {
+  const { log, sessions, tick } = setup({ slots: 2 });
+  for (const i of [1, 2, 3]) {
+    log.add("open", { session: i, name: `仕事${i}` });
+    log.add("stage", { session: i, to: "run" });
+    log.add("ready", { session: i, min: 10, tok: 100, spec: `spec${i}` });
+  }
+  // C を先に。1 枠は B のために空けておく
+  log.add("lineup", { order: [3, 1, 2], reserve: { n: 1, for: [2] } });
+  let told = 0;
+  sessions.onCap = () => told++;
+  log.add("mode", { run: true });
+  await tick();
+  const stage = (id) => log.state.sessions.find((x) => x.id === id).stage;
+  assert.deepEqual([stage(3), stage(1), stage(2)], ["run", "ready", "run"]);
+  assert.equal(told, 0);
+});
+
+test("門番：線で止めたものが変わったら、計画のエージェントに知らせる", async () => {
+  const { log, sessions, tick } = setup({ slots: 2 });
+  let told = 0;
+  sessions.onCap = () => told++;
+  log.add("quota", { five: 0.9, fiveAt: 2000000000 });
+  log.add("open", { session: 1, name: "仕事1" });
+  log.add("stage", { session: 1, to: "run" });
+  log.add("ready", { session: 1, min: 10, tok: 100, spec: "s" });
+  log.add("mode", { run: true });
+  await tick();
+  assert.deepEqual(sessions.capped, [1]);
+  assert.equal(told, 1);
+  // 同じなら知らせ直さない
+  sessions.gate();
+  assert.equal(told, 1);
+});

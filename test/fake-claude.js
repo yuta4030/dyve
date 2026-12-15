@@ -6,6 +6,7 @@
 //     「新規…それ」は new で、直前の発言を ref に（「A の答え」を含めば A を from に）
 //     「それぞれ」を含めば、dyve の ask で分けるかを人に聞いて ask を返す。人の答えが付いていれば、それが「一つで」なら new 一つ、ほかは「／」で分ける
 //     「係」で始まるか「どうなってる」を含めば self（係が答える）
+//   --json-schema が order の形：計画のエージェント。やるだけのパネルを並んでいる順の逆に流す
 //   --json-schema が answer の形：係の答え。渡されたセッションの記号ごとに「- A：<状態>」を並べ、最後に問いを添える
 //   それ以外：セッション。発言は標準入力に stream-json で届く（下の session を見る）。答えには uuid を付ける。
 //     --resume-session-at で起きたら、最初の答えに「（<ID> から）」と付ける。--replay-user-messages なら、渡された発言を ID 付きで返す
@@ -171,6 +172,17 @@ async function answer() {
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(json), structured_output: json }));
 }
 
-if (args.includes("--json-schema") && JSON.parse(after("--json-schema")).properties?.answer) answer();
+// 計画のエージェント：やるだけのパネルを、並んでいる順の逆に流す（順番が効いたかを見分けられるように）。理由は「後から来た」
+async function planner() {
+  const prompt = await readAll();
+  const ready = (prompt.split("やるだけ（流す順を決めるもの）：\n")[1] ?? "").split("\n\n")[0];
+  const syms = [...ready.matchAll(/^- ([A-Z]+)「/gm)].map((m) => m[1]).reverse();
+  const json = { order: syms.map((sym) => ({ sym, why: "後から来た" })), note: syms.length ? `順：${syms.join("→")}` : "" };
+  process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(json), structured_output: json }));
+}
+
+const schema = args.includes("--json-schema") ? JSON.parse(after("--json-schema")) : null;
+if (schema?.properties?.answer) answer();
+else if (schema?.properties?.order) planner();
 else if (args.includes("--json-schema")) kakari();
 else session();

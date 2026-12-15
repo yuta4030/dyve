@@ -80,10 +80,20 @@
 //                                          先に済んでいてほしいセッションの番号、実施のセッションに渡す頼み文）
 //   go    { session, exec, five }          門番が、やるだけのパネルを動かした（exec は spec で起こした実施のセッション。five はそのときの 5h 枠の割合）。
 //                                          実施のセッションが done で終えたら実施は済み（実際の時間とトークンを見込みと並べて calib に残す）、終えずに止まったら戻った
+//   lineup { order, why, after, hold, now, reserve, note, error } 計画のエージェントが書いた、やるだけのパネルを流す順番と条件（理由つき）。
+//                                          order：流す順（番号）。why：{ session, text } パネルごとの理由。after：{ session, after, why } 前後（after がみな済んでから）。
+//                                          hold：人が戻るまで（計画が OFF のあいだ）流さない。now：順番を飛ばしていま流す。reserve：{ n, for } 空けておく枠と、使ってよいもの。
+//                                          note：変えたところと理由（流れに一行残す）。error：起きたが読めなかった（順番と条件は前のまま）
+//   pask  { questions }                    計画のエージェントが人に聞いた（タイムラインに出る）。前の問いは置き換わる
+//   panswer { index, answer }              人が計画のエージェントの問いに答えた（その問いは下がり、答えは次に起きたときに渡す）
 //   query { session, questions, stop }     実施のセッションが ask で聞いた問い（人ではなくパネルのセッションに回す）。空なら答えが来た。
 //                                          stop は、パネルが人に聞かないと答えられないとして、実施を止めてもらった
 import { IMAGE_NAME } from "./images.js";
 import { spent, BURN } from "./timeline.js";
+
+// 計画のエージェントの流れに残す行の数・人の答えを残す数
+const NOTES = 30;
+const ANSWERS = 10;
 
 // 記号：A〜Z、そのあと AA, AB…
 export function symOf(n) {
@@ -148,7 +158,7 @@ function useRoom(state, p) {
 // rate：5h 枠の減り方の実績（数えたトークンと、そのあいだに増えた割合）。spent：前の利用枠の記録から数えたトークン
 // burn：実施中でないセッションが使ったトークン（{ at（ミリ秒）, tok } の直近 BURN 分。計画の側の減り方）
 export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], notices: [], undo: null, settings: defaults(), call: CALL, k2: [], quota: null, links: [], room: null, rooms: [], history: [],
-  mode: { plan: true, run: false }, calib: [], rate: { tok: 0, pct: 0 }, spent: 0, burn: [] });
+  mode: { plan: true, run: false }, calib: [], rate: { tok: 0, pct: 0 }, spent: 0, burn: [], lineup: null, lineNotes: [], pask: null, panswers: [] });
 
 // 実施の実際を残す（実施が済んだ done・終えずに止まった back・人が計画へ戻した plan のどれでも。ひとつも捨てない）
 //   { session, name, at（始めた時刻）, end, out, est（最後の見込み）, first（最初の見込み）, act: { min, tok }, five: [始めた時の割合, 終わりの割合],
@@ -232,7 +242,7 @@ export const KINDS = {
     const images = (Array.isArray(b.images) ? b.images : []).filter((n) => IMAGE_NAME.test(n)).slice(0, 10);
     const text = String(b.text ?? "").trim() || (images.length ? "（画像）" : "");
     return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}), ...(Number.isInteger(b.of) ? { of: b.of } : {}), ...(Number.isInteger(b.by) ? { by: b.by } : {}), ...(Number.isInteger(b.by) && b.spawn ? { spawn: true } : {}),
-      ...(Number.isInteger(b.by) && b.exec ? { exec: true } : {}), ...(Number.isInteger(b.by) && b.query ? { query: true } : {}), ...(Number.isInteger(b.by) && b.reply ? { reply: true } : {}) };
+      ...(Number.isInteger(b.by) && b.exec ? { exec: true } : {}), ...(Number.isInteger(b.by) && b.query ? { query: true } : {}), ...(Number.isInteger(b.by) && b.reply ? { reply: true } : {}), ...(b.planner ? { planner: true } : {}) };
   },
   notice: (b) => ({ session: need(b.session, "セッション"), text: need(String(b.text ?? "").trim(), "掲示") }),
   route: (b) => ({ say: need(b.say, "発言"), session: b.session ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.fair ? { fair: String(b.fair).trim() } : {}),
@@ -305,6 +315,15 @@ export const KINDS = {
   ready: (b) => ({ session: need(b.session, "セッション"), min: need(Number.isFinite(b.min) && b.min > 0 ? Math.round(b.min) : null, "見込みの分"),
     tok: Number.isFinite(b.tok) && b.tok > 0 ? Math.round(b.tok) : 0, after: (Array.isArray(b.after) ? b.after : []).filter(Number.isInteger), ...(b.note ? { note: String(b.note) } : {}), ...(b.spec ? { spec: String(b.spec) } : {}) }),
   go: (b) => ({ session: need(b.session, "セッション"), ...(Number.isInteger(b.exec) ? { exec: b.exec } : {}), five: Number.isFinite(b.five) ? b.five : null }),
+  lineup: (b) => {
+    const ids = (a) => (Array.isArray(a) ? a : []).filter(Number.isInteger);
+    return { order: ids(b.order), why: (Array.isArray(b.why) ? b.why : []).filter((w) => Number.isInteger(w?.session)).map((w) => ({ session: w.session, text: String(w.text ?? "") })),
+      after: (Array.isArray(b.after) ? b.after : []).filter((a) => Number.isInteger(a?.session)).map((a) => ({ session: a.session, after: ids(a.after), ...(a.why ? { why: String(a.why) } : {}) })),
+      hold: ids(b.hold), now: ids(b.now), ...(Number.isInteger(b.reserve?.n) && b.reserve.n > 0 ? { reserve: { n: b.reserve.n, for: ids(b.reserve.for) } } : {}),
+      note: String(b.note ?? ""), ...(b.error ? { error: String(b.error) } : {}) };
+  },
+  pask: (b) => ({ questions: Array.isArray(b.questions) ? b.questions : [] }),
+  panswer: (b) => ({ index: need(Number.isInteger(b.index) && b.index >= 0 ? b.index : null, "問い"), answer: String(b.answer ?? "").trim() }),
   query: (b) => ({ session: need(b.session, "セッション"), questions: Array.isArray(b.questions) ? b.questions : [], ...(b.stop ? { stop: true } : {}) }),
   shadow: (b) => ({ say: need(b.say, "発言"), ...(b.by && typeof b.by === "object" && Array.isArray(b.by.says) ? { by: b.by } : {}), ...(b.error ? { error: String(b.error) } : {}) }),
 };
@@ -356,7 +375,7 @@ export function step(state, r) {
   switch (r.kind) {
     case "say": {
       const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}), ...(r.of != null ? { of: r.of } : {}), ...(r.by != null ? { by: r.by } : {}), ...(r.spawn ? { spawn: true } : {}),
-        ...(r.exec ? { exec: true } : {}), ...(r.query ? { query: true } : {}), ...(r.reply ? { reply: true } : {}) };
+        ...(r.exec ? { exec: true } : {}), ...(r.query ? { query: true } : {}), ...(r.reply ? { reply: true } : {}), ...(r.planner ? { planner: true } : {}) };
       state.said.push(s);
       // 分けて届けた写しは、チャットでは元の発言の下に並べる
       if (r.of == null) state.chat.push({ say: s.id });
@@ -605,7 +624,7 @@ export function step(state, r) {
       if (r.says.some((id) => state.said.find((p) => p.id === id)?.by == null)) delete x.closing;
       for (const id of r.says) {
         const s = state.said.find((p) => p.id === id);
-        if (s) x.flow.push({ who: "human", text: s.fair ?? s.text, say: id, ...(s.by != null ? { by: s.by } : {}) });
+        if (s) x.flow.push({ who: "human", text: s.fair ?? s.text, say: id, ...(s.by != null ? { by: s.by } : {}), ...(s.planner ? { planner: true } : {}) });
       }
       break;
     }
@@ -754,6 +773,23 @@ export function step(state, r) {
       if (!x || x.stage !== "ready") break;
       x.stage = "run";
       x.go = { at: r.at, seq: r.seq, five: r.five, tok: 0, ...(r.exec != null ? { exec: r.exec } : {}) };
+      break;
+    }
+    case "lineup": {
+      // 読めなかったときは、順番と条件は前のまま、読めなかったことだけを流れに残す
+      if (!r.error) state.lineup = { order: r.order, why: r.why, after: r.after, hold: r.hold, now: r.now, ...(r.reserve ? { reserve: r.reserve } : {}), note: r.note, at: r.at, seq: r.seq };
+      if (r.note || r.error) state.lineNotes = [...(state.lineNotes ?? []), { at: r.at, seq: r.seq, text: r.note || r.error, ...(r.error ? { error: true } : {}) }].slice(-NOTES);
+      break;
+    }
+    case "pask":
+      state.pask = r.questions.length ? { questions: r.questions, at: r.at, seq: r.seq } : null;
+      break;
+    case "panswer": {
+      const q = state.pask?.questions?.[r.index];
+      if (!q) break;
+      state.panswers = [...(state.panswers ?? []), { title: q.title, answer: r.answer, at: r.at }].slice(-ANSWERS);
+      const rest = state.pask.questions.filter((_, i) => i !== r.index);
+      state.pask = rest.length ? { ...state.pask, questions: rest } : null;
       break;
     }
     case "query": {

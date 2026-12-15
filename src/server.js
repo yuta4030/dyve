@@ -254,6 +254,12 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         else if (exec != null) sessions?.stop?.(exec);
         return json(200, { ok: true, record });
       }
+      // 計画のエージェントの問いに答える（その問いは下がり、答えは次に起きたときに渡す）
+      if (route === "POST /api/panswer") {
+        const b = await readJson(req);
+        if (!log.state.pask?.questions?.[b.index]) return json(404, { ok: false, message: "その問いはない" });
+        return json(200, { ok: true, record: log.add("panswer", { index: b.index, answer: b.answer }) });
+      }
       // 人が新しいセッションに引き継いで起こし直す：セッションに引き継ぎを書いて open で起こしてもらい、done で畳む（畳み待ちと同じ道）
       if (route === "POST /api/handoff") {
         const b = await readJson(req);

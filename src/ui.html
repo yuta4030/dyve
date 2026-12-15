@@ -674,7 +674,16 @@ body.tl { grid-template-columns: minmax(min(280px, var(--chat, 340px)), var(--ch
 #tl .blk .t { display: block; color: var(--sub); font-size: 10.5px; font-variant-numeric: tabular-nums; }
 #tl .blk.k-run { border-color: var(--run); background: color-mix(in srgb, var(--run) 10%, var(--panel)); }
 #tl .blk.k-ready { border-color: var(--wait); background: color-mix(in srgb, var(--wait) 8%, var(--panel)); }
-#tl .blk.k-wait { border-style: dashed; color: var(--sub); }
+#tl .blk.k-wait, #tl .blk.k-hold { border-style: dashed; color: var(--sub); }
+#tl .tlp { flex: none; max-height: 40%; overflow-y: auto; border-top: 1px solid var(--line); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+#tl .tlp .pq { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--mark); border-radius: 8px; }
+#tl .tlp .pq .opts { display: flex; flex-wrap: wrap; gap: 4px; }
+#tl .tlp .pq .best { border-color: var(--run); }
+#tl .tlp .pn { display: flex; gap: 6px; align-items: baseline; color: var(--sub); }
+#tl .tlp .pn .k { display: inline-flex; flex: none; color: var(--sub); }
+#tl .tlp .pn .k svg { width: 12px; height: 12px; }
+#tl .tlp .pn time { flex: none; font-variant-numeric: tabular-nums; }
+#tl .tlp .pn.err { color: var(--fail); }
 #tl.off .blk.k-ready, #tl.off .blk.k-wait { opacity: .45; }
 #tl .pin { position: absolute; left: 2px; right: 2px; padding: 1px 0; border: 1px solid var(--mark); border-radius: 5px; background: color-mix(in srgb, var(--mark) 12%, var(--panel)); color: var(--mark); font-size: 11px; font-weight: 700; text-align: center; cursor: pointer; }
 #tl .hl { position: absolute; left: 40px; right: 0; pointer-events: none; }
@@ -992,7 +1001,7 @@ const L = {
   modeRun: (on) => (on ? "実施：ON（やるだけのパネルを、タイムラインの順に流す）" : "実施：OFF（やるだけのパネルを待たせる）"),
   stageGo: "実施に移す（やるだけまで準備してもらい、タイムラインに乗せる）",
   stageBack: "計画に戻す（タイムラインから外す）",
-  stageNames: { prep: "やるだけにしている", ready: "やるだけ", wait: "やるだけ（人の出番が残っている）", run: "実施中", back: "戻った（実施で、終えずに止まった）", done: "実施で済んだ" },
+  stageNames: { prep: "やるだけにしている", ready: "やるだけ", wait: "やるだけ（人の出番が残っている）", hold: "やるだけ（人が戻るまで流さない）", run: "実施中", back: "戻った（実施で、終えずに止まった）", done: "実施で済んだ" },
   stageAt: (name, s, e, min, tok) => `${name}：${s}–${e}（見込み ${min} 分${tok ? `・${tok}` : ""}）`,
   tokOf: (n) => (n >= 10000 ? `${(n / 10000).toFixed(1)} 万トークン` : `${n} トークン`),
   tlHuman: "人の出番",
@@ -1003,6 +1012,10 @@ const L = {
   tlCap: (p) => `線 ${p}%`,
   tlCapTip: "実施の見込みのトークンと、計画の側の減り方から、このあたりで 5h 枠の線を越える",
   tlPin: { ask: "答える質問がある", human: "人がやる項目が残っている" },
+  tlPlanner: "計画のエージェント（やるだけのパネルを見比べて、流す順と条件を決める）",
+  tlPask: "計画のエージェントからの問い（押して答える）",
+  tlNoteErr: "計画のエージェントが読めなかった（順番と条件は前のまま）",
+  plannerSay: "計画のエージェントからの頼み",
   tlNone: "実施に移したパネルが、ここに時間の順で並ぶ（カードの ⤵ で移す）",
 };
 
@@ -1265,7 +1278,7 @@ function turnsOf(x, opened, label) {
       out.push(f.who === "ai"
         ? `<div class="ai md" data-f="${i}"><button class="copy icon" data-copy-flow="${x.id}:${i}" title="${esc(L.copy)}" aria-label="${esc(L.copy)}">${ICON.copy}</button>${withSid(x.id, () => md(f.text))}</div>`
         : f.who === "human"
-          ? `<div class="human${f.by != null ? " relay" : ""}" data-f="${i}">${f.by != null ? `<span class="rs" title="${esc(L.relayFrom(ses(f.by)?.sym ?? "?", ses(f.by)?.name ?? ""))}">${esc(ses(f.by)?.sym ?? "?")}</span>` : ""}${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}${imgsOf(state.said.find((s) => s.id === f.say))}</div>` +
+          ? `<div class="human${f.by != null || f.planner ? " relay" : ""}" data-f="${i}">${f.by != null ? `<span class="rs" title="${esc(L.relayFrom(ses(f.by)?.sym ?? "?", ses(f.by)?.name ?? ""))}">${esc(ses(f.by)?.sym ?? "?")}</span>` : f.planner ? `<span class="rs" title="${esc(L.plannerSay)}">${ICON.brain}</span>` : ""}${rewindable(x, f.say) ? `<button class="rewind icon" data-rewind="${x.id}:${f.say}" title="${esc(L.rewind)}" aria-label="${esc(L.rewind)}">${ICON.rewind}</button>` : ""}${linkify(esc(f.text), LINK_RULES)}${imgsOf(state.said.find((s) => s.id === f.say))}</div>` +
             (rewinding === `${x.id}:${f.say}` ? rewindAsk(x, f.say) : "")
           : f.who === "think"
             // 考え：頭の一行だけ。開くと中身を読む（設定で出さないこともできる）
@@ -1721,6 +1734,12 @@ function renderChat() {
       // 係が分けて届けた写しは、届け先ごとに元の発言の下に並べる（それぞれ付け替え・取り消しができる）
       const copies = state.said.filter((r) => r.of === s.id);
       // セッションからの伝言：送り手 → 宛先のチップと本文
+      // 計画のエージェントからパネルへの直しの頼み
+      if (s.planner) {
+        const to = ses(s.session);
+        const head = `<span class="to" title="${esc(L.tlPlanner)}">${ICON.brain}</span>` + (to ? chipBtn(`data-go="${to.id}"`, `<b>${esc(to.sym)}</b>`, to.name, to.name, "small") : "");
+        return `<div class="say relay" title="${esc(L.plannerSay)}"><p>${linkify(esc(s.text), LINK_RULES)}</p><div class="acts">${head}</div></div>`;
+      }
       if (s.by != null) {
         const by = ses(s.by);
         // 種類：spec を渡した・実施からパネルへの問い・パネルからの答え・起こした・伝言
@@ -1833,7 +1852,7 @@ function renderTl() {
     if (full) hrs += `<span style="top:${y(t)}px">${esc(hm(t))}</span>`;
     ticks += `<div class="tick${full ? " h" : ""}" style="top:${y(t)}px"></div>`;
   }
-  const blk = (b) => `<div class="blk k-${b.kind}" data-go="${b.session}" style="top:${y(b.s) + 1}px;height:${Math.max(14, y(b.e) - y(b.s) - 2)}px" title="${esc(L.stageAt(`${b.sym}「${b.name}」${L.stageNames[b.kind]}`, hm(b.s), hm(b.e), b.min, b.tok ? L.tokOf(b.tok) : ""))}"><b>${esc(b.sym)}</b>${esc(b.name)}<span class="t">${esc(hm(b.s))}–${esc(hm(b.e))}</span></div>`;
+  const blk = (b) => `<div class="blk k-${b.kind}" data-go="${b.session}" style="top:${y(b.s) + 1}px;height:${Math.max(14, y(b.e) - y(b.s) - 2)}px" title="${esc(L.stageAt(`${b.sym}「${b.name}」${L.stageNames[b.kind]}`, hm(b.s), hm(b.e), b.min, b.tok ? L.tokOf(b.tok) : "") + (b.why ? `\n${b.why}` : ""))}"><b>${esc(b.sym)}</b>${esc(b.name)}<span class="t">${esc(hm(b.s))}–${esc(hm(b.e))}</span></div>`;
   const cols = Array.from({ length: line.slots }, (_, i) => `<div class="col" style="height:${H}px">${line.blocks.filter((b) => b.slot === i).map(blk).join("")}</div>`).join("");
   const pins = line.pins.map((p, i) => `<div class="pin" data-go="${p.session}" style="top:${y(p.at) - 8 + i * 20}px" title="${esc(L.tlPin[p.kind])}">${esc(p.sym)}</div>`).join("");
   const mark = (cls, t, label, tip) => (t != null && t >= t0 && t <= t1 ? `<div class="hl ${cls}" style="top:${y(t)}px" title="${esc(tip)}">${label ? `<em>${esc(label)}</em>` : ""}</div>` : "");
@@ -1841,7 +1860,10 @@ function renderTl() {
   const body = `<div class="tlb"><div class="tlg" style="--slots:${line.slots};height:${H}px"><div class="hrs" style="height:${H}px">${hrs}</div>${cols}<div class="col hum" style="height:${H}px">${pins}</div>${ticks}
     <div class="past" style="height:${y(line.now)}px"></div>${mark("now", line.now, "", L.tlNow)}${mark("reset", line.reset, L.tlReset, L.tlResetTip)}${line.cap != null ? mark("cap", line.cap, L.tlCap(100 - (state.settings?.keep ?? 25)), L.tlCapTip) : ""}</div>
     ${line.blocks.length ? "" : `<div class="none">${esc(L.tlNone)}</div>`}</div>`;
-  paint(el, head + body);
+  // 計画のエージェント：人への問い（押して答える）と、変えたところと理由の流れ（新しいものを上に 3 行）
+  const pq = (state.pask?.questions ?? []).map((q, i) => `<div class="pq" title="${esc(L.tlPask)}"><b title="${esc(q.why ?? "")}">${esc(q.title)}</b><div class="opts">${q.options.map((o) => chipBtn(`data-pans="${i}" data-a="${esc(o.label)}"`, o.recommended ? ICON.best : "", o.label, o.effect || o.label, `small${o.recommended ? " best" : ""}`)).join("")}</div></div>`).join("");
+  const pn = (state.lineNotes ?? []).slice(-3).reverse().map((n) => `<div class="pn${n.error ? " err" : ""}" title="${esc(n.error ? L.tlNoteErr : L.tlPlanner)}"><span class="k">${ICON.brain}</span><time>${esc(hm(Date.parse(n.at)))}</time><span>${esc(n.text)}</span></div>`).join("");
+  paint(el, head + body + (pq || pn ? `<div class="tlp">${pq}${pn}</div>` : ""));
   // はじめて出したときは、今が上のほうに来るように送る（あとは人が送った位置を保つ）
   if (!tlScrolled) { const b = el.querySelector(".tlb"); if (b) { b.scrollTop = Math.max(0, y(line.now) - 40); tlScrolled = true; } }
 }
@@ -3241,6 +3263,7 @@ document.addEventListener("click", (e) => {
   if (t("[data-lost-drop]")) { lost.delete(Number(t("[data-lost-drop]").dataset.lostDrop)); return render(); }
   if (t("[data-low]")) { const x = ses(Number(t("[data-low]").dataset.low)); return void (x && post("/api/low", { session: x.id, on: !x.low })); }
   if (t("[data-fold]")) return foldIt(Number(t("[data-fold]").dataset.fold));
+  if (t("[data-pans]")) { const b = t("[data-pans]"); return void post("/api/panswer", { index: Number(b.dataset.pans), answer: b.dataset.a }); }
   if (t("[data-stage]")) { const b = t("[data-stage]"); return void post("/api/stage", { session: Number(b.dataset.stage), to: b.dataset.to }); }
   if (t("[data-mode]")) { const k = t("[data-mode]").dataset.mode; return void post("/api/mode", { [k]: !(state.mode ?? { plan: true })[k] }); }
   if (t("[data-handoff]")) return void post("/api/handoff", { session: Number(t("[data-handoff]").dataset.handoff) });

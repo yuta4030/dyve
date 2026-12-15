@@ -245,6 +245,10 @@ test("実施に移すと、パネルが spec と見込みを出し、実施を O
   // 実施が OFF のあいだは動かさないが、タイムラインには乗る
   assert.equal(s.line.blocks[0].kind, "ready");
   assert.deepEqual(s.line.order, [1]);
+  // 計画のエージェントが起きて、順番と理由を書く
+  s = await until(base, (s) => s.lineup?.order?.[0] === 1);
+  assert.equal(s.lineNotes.at(-1).text, "順：A");
+  assert.equal(s.line.blocks[0].why, "後から来た");
   assert.ok((await post("/api/mode", { run: true })).ok);
   s = await until(base, (s) => s.sessions[0].stage === "done");
   // 実施は、spec だけを持ったまっさらな実施のセッションがやり、済んだら畳む

@@ -13,7 +13,7 @@ import { Outputs, diffOf, resultText, clipOut } from "./outputs.js";
 import { lay, calibText, capOf, fits } from "./timeline.js";
 
 // 門番が見直す記録の種類（スイッチ・見込み・人の出番の片づけ・計画・利用枠・ターンの終わり・設定）
-const GATE_KINDS = new Set(["mode", "ready", "stage", "asks", "check", "plan", "quota", "end", "set"]);
+const GATE_KINDS = new Set(["mode", "ready", "stage", "asks", "check", "plan", "quota", "end", "set", "lineup"]);
 const PROMPT = fileURLToPath(new URL("../prompts/セッション.md", import.meta.url));
 // 答え終えてから、この間だれも話しかけなければ閉じる（ミリ秒）
 const IDLE = 10 * 60 * 1000;
@@ -236,6 +236,8 @@ export function withPointed(state, q) {
     if (q.spawn) return `［dyve：次は人ではなく、${by ? `${by.sym}「${by.name}」` : "ほかのセッション"}があなたを起こして頼んだこと（dyve の open）。人の頼みと同じに進める。決めてもらうことは人に聞く（ask）］\n${q.text}`;
     return `［dyve：次は人ではなく、${by ? `${by.sym}「${by.name}」` : "ほかのセッション"}からの伝言（dyve の relay）。あなたの仕事に効くところを取り込む。${by?.sym ?? "送り手"}には relay で返さない（答えは人が見る）］\n${q.text}`;
   }
+  // 計画のエージェントからの直しの頼み
+  if (q.planner) return `［dyve：次は人ではなく、計画のエージェントからの頼み（やるだけのパネルを見比べて、流す順と条件を決めている）。spec や見込みを直したら ready で出し直す。直さないほうがよければ、わけを人への答えに一行書く］\n${q.text}`;
   // 清書したものは頼みとして渡し、元の文も削らずに添える（貼り付けた材料が清書で落ちても、届くように）
   const text = q.fair && q.fair !== q.text ? `${q.fair}\n\n［dyve：上は${state.call ?? "係"}が清書した文。人が言った・貼った元の文はそのまま次に写す］\n${q.text}` : q.text;
   const refs = (q.ref ?? []).map((id) => state.said.find((r) => r.id === id)).filter((r) => r && !r.canceled);
@@ -283,13 +285,18 @@ export class Sessions {
     if (!st.mode?.run) return [];
     const cap = st.mode.plan ? capOf(st.settings) : null;
     const line = lay(st, now, this.slots, cap);
-    const went = [];
+    const went = [], capped = [];
+    // 計画のエージェントが空けておく枠：その枠は、使ってよいものだけが使う
+    const keep = line.reserve?.n ?? 0, mayUse = new Set(line.reserve?.for ?? []);
     for (const id of line.order) {
       if (this.busy() >= this.slots) break;
-      if (!fits(st, line, [...went, id], cap)) continue;
+      if (keep && !mayUse.has(id) && this.busy() >= this.slots - keep) continue;
+      if (!fits(st, line, [...went, id], cap)) { capped.push(id); continue; }
       this.execute(id);
       went.push(id);
     }
+    // 線で止めたものが変わったら、計画のエージェントに知らせる
+    if (JSON.stringify(capped) !== JSON.stringify(this.capped ?? [])) { this.capped = capped; this.onCap?.(); }
     return went;
   }
 

@@ -13,15 +13,16 @@
 - `src/state.js`：記録の種類と、記録から状態を作るところ
 - `src/log.js`：追記だけの記録
 - `src/kakari.js`：係（発言の届け先を決める）
-- `src/mcp.js`：セッションと係に貸す道具（MCP の口。セッションには ask・plan・done・name・relay・pass・open・quiet・ready、係には session・ask）
-- `src/sessions.js`：セッション（Claude Code を起こし、続きを頼む）と、やるだけのパネルを流す門番
-- `src/timeline.js`：タイムライン（実施に移したパネルを、見込みと前後からいつどの枠で動かすか計算で並べる。門番と画面が同じものを使う）
+- `src/mcp.js`：セッションと係に貸す道具（MCP の口。セッションには ask・plan・done・name・relay・pass・open・quiet・ready・reply、係には session・ask）
+- `src/sessions.js`：セッション（Claude Code を起こし、続きを頼む）と、やるだけのパネルの spec で実施のセッションを起こす門番
+- `src/planner.js`：計画のエージェント（出来事が起きたときだけ起き、流す順番と条件を書く）
+- `src/timeline.js`：タイムライン（実施に移したパネルを、計画のエージェントの順番と条件・見込み・前後から、いつどの枠で動かすか計算で並べる。門番と画面が同じものを使う）
 - `src/images.js`：貼った画像を置く・読む
 - `src/outputs.js`：道具の中身（差分・結果）・考え・サブエージェントの文を置く・読む（記録には入れない）
 - `src/review.js`：振り返り（記録から、ボードごとの動きとトークンを数える）
 - `src/user.js`：利用者の書き足し（用語.md と、係・セッションごとの指示）
 - `src/server.js`・`src/ui.html`：サーバーと画面
-- `prompts/`：係とセッションへの指示
+- `prompts/`：係・セッション・計画のエージェントへの指示
 - `test/`：テスト。`test/fake-claude.js` が Claude Code のふりをする
 
 ## 技術スタック

@@ -11,6 +11,7 @@ import { Sessions, claudeSpawn, claudeRestore, claudeMissing, claudeHas, MCP_WAI
 import { Outputs } from "../src/outputs.js";
 import { Kakari, claudeAsk, places, KAKARI_TOOLS, ANSWER_PROMPT, ANSWER_SCHEMA, ANSWER_DYVE_TOOLS } from "../src/kakari.js";
 import { K2down, k2downMissing } from "../src/k2down.js";
+import { Planner, SCHEMA as PLANNER_SCHEMA, PROMPT as PLANNER_PROMPT } from "../src/planner.js";
 
 const HOME = path.join(os.homedir(), ".dyve");
 const USAGE = `使い方:
@@ -26,6 +27,7 @@ const USAGE = `使い方:
   --kakari-hard NAME  係が迷ったときだけ聞き直すモデル。dyve の様子についての問いに係が答えるときも使う（既定：sonnet。none で聞き直さず、答えは --kakari のモデルで書く）
   --kakari-tools LIST 係に持たせる読む道具（Claude Code の --tools の形。既定：Read,Grep,Glob。"" で持たせない）
   --kakari-shadow on|off  覗いて直に届けた発言も、裏で係に読ませて記録に残す（既定：on。届け先は変えない）
+  --planner NAME  計画のエージェントのモデル（既定：sonnet。none で起こさず、やるだけになった順に流す）
   --slots N       同時に答えていられるセッションの数（既定：3）
   --claude CMD    Claude Code のコマンド（既定：claude）
   --k2down DIR    決断ルール（k2down）の共有の場所。root に k2down の rules.json がない場所で、場所の名前を範囲にして使う
@@ -54,6 +56,7 @@ try {
       "kakari-hard": { type: "string", default: "sonnet" },
       "kakari-tools": { type: "string", default: KAKARI_TOOLS },
       "kakari-shadow": { type: "string", default: "on" },
+      planner: { type: "string", default: "sonnet" },
       slots: { type: "string", default: "3" },
       claude: { type: "string", default: "claude" },
       k2down: { type: "string" },
@@ -142,14 +145,18 @@ const hard = v["kakari-hard"] && v["kakari-hard"] !== "none" ? askOf(v["kakari-h
 const answer = claudeAsk({ cmd: claude, model: hard ? v["kakari-hard"] : v.kakari, cwd: kakariDir, user: place, call: () => log.state.call, tools: v["kakari-tools"], mcp: () => kakariMcp,
   dirs: () => places(log.state), prompt: ANSWER_PROMPT, schema: ANSWER_SCHEMA, key: "answer", dyve: ANSWER_DYVE_TOOLS, timeout: 180 * 1000 });
 const kakari = new Kakari({ log, sessions, ask: askOf(v.kakari), hard, answer, shadow: v["kakari-shadow"] !== "off" });
+// 計画のエージェント：係と同じく記録の隣の空のディレクトリで、読む道具だけを持って一回ごとに起こす（道具の口は貸さない）
+const planner = v.planner && v.planner !== "none" ? new Planner({ log, sessions, slots,
+  ask: claudeAsk({ cmd: claude, model: v.planner, cwd: kakariDir, user: place, own: "計画", tools: v["kakari-tools"], dirs: () => places(log.state), prompt: PLANNER_PROMPT, schema: PLANNER_SCHEMA, key: "order", timeout: 180 * 1000 }) }) : null;
 const server = createServer({ log, sessions, room, mcpKey, runDir: path.join(place, "runs"), imageDir: path.join(place, "images"), k2down,
   // 役の面に出すもの：役ごとのモデルと、利用者の書き足しを置く場所
-  roles: { user: place, kakari: { model: v.kakari, hard: hard ? v["kakari-hard"] : null, tools: v["kakari-tools"] }, session: { model: v.model ?? null, effort: v.effort ?? null } } });
+  roles: { user: place, kakari: { model: v.kakari, hard: hard ? v["kakari-hard"] : null, tools: v["kakari-tools"] }, session: { model: v.model ?? null, effort: v.effort ?? null }, planner: { model: planner ? v.planner : null } } });
 server.on("error", (e) => die(e.code === "EADDRINUSE" ? `ポート ${port} はもう使われている` : e.message));
 server.listen(port, "127.0.0.1", () => {
   sessions.mcpUrl = (id) => `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/${id}`;
   kakariMcp = `http://127.0.0.1:${server.address().port}/mcp/${mcpKey}/kakari`;
   kakari.start();
+  planner?.start();
   // MCP のつながりは、起きているセッションに 1 分ごとに聞き直す（つながっていないものは、つなぎ直しも頼む）
   sessions.watchMcp();
   // 届け先は決まったのに、空きを待っていてまだ渡せていなかった発言は、いま渡す
@@ -163,6 +170,7 @@ server.listen(port, "127.0.0.1", () => {
 });
 const quit = () => {
   kakari.stop();
+  planner?.stop();
   k2down?.stop();
   sessions.stopAll();
   server.closeAll();
