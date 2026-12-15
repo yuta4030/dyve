@@ -41,6 +41,8 @@ export const burnRate = (state, now) => (state.burn ?? []).filter((b) => b.at > 
 const MIN = 60000;
 
 // 人の出番が残っているか：画面に質問が出ている・計画の人がやる項目が残っている
+// 前後で待たないもの：実施に移っていない（stage がない）パネル。タイムラインは実施に移ったものしか並べないので、待つ先にならない
+export const unstaged = (state, ids) => (ids ?? []).filter((id) => { const y = state.sessions.find((z) => z.id === id); return y && !y.hidden && !y.stage; });
 export const blocked = (x) => !!x.asks || (x.plan ?? []).some((it) => it.who === "human" && it.status !== "done");
 
 // 実施中のものが見込みを過ぎたら、少し先に終わるとみなす
