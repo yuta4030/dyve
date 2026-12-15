@@ -243,7 +243,7 @@ export const KINDS = {
     const images = (Array.isArray(b.images) ? b.images : []).filter((n) => IMAGE_NAME.test(n)).slice(0, 10);
     const text = String(b.text ?? "").trim() || (images.length ? "（画像）" : "");
     return { text: need(text, "文"), peek: Number.isInteger(b.peek) ? b.peek : null, ...(Number.isInteger(b.to) ? { to: b.to } : {}), ...(images.length ? { images } : {}), ...(Number.isInteger(b.of) ? { of: b.of } : {}), ...(Number.isInteger(b.by) ? { by: b.by } : {}), ...(Number.isInteger(b.by) && b.spawn ? { spawn: true } : {}),
-      ...(Number.isInteger(b.by) && b.exec ? { exec: true } : {}), ...(Number.isInteger(b.by) && b.query ? { query: true } : {}), ...(Number.isInteger(b.by) && b.reply ? { reply: true } : {}), ...(b.planner ? { planner: true } : {}) };
+      ...(Number.isInteger(b.by) && b.exec ? { exec: true } : {}), ...(Number.isInteger(b.by) && b.query ? { query: true } : {}), ...(Number.isInteger(b.by) && b.reply ? { reply: true } : {}), ...(Number.isInteger(b.by) && b.result ? { result: true } : {}), ...(b.planner ? { planner: true } : {}) };
   },
   notice: (b) => ({ session: need(b.session, "セッション"), text: need(String(b.text ?? "").trim(), "掲示") }),
   route: (b) => ({ say: need(b.say, "発言"), session: b.session ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.fair ? { fair: String(b.fair).trim() } : {}),
@@ -382,7 +382,7 @@ export function step(state, r) {
   switch (r.kind) {
     case "say": {
       const s = { id: r.seq, at: r.at, text: r.text, peek: r.peek, session: r.to ?? undefined, done: false, canceled: false, ...(r.images ? { images: r.images } : {}), ...(r.of != null ? { of: r.of } : {}), ...(r.by != null ? { by: r.by } : {}), ...(r.spawn ? { spawn: true } : {}),
-        ...(r.exec ? { exec: true } : {}), ...(r.query ? { query: true } : {}), ...(r.reply ? { reply: true } : {}), ...(r.planner ? { planner: true } : {}) };
+        ...(r.exec ? { exec: true } : {}), ...(r.query ? { query: true } : {}), ...(r.reply ? { reply: true } : {}), ...(r.result ? { result: true } : {}), ...(r.planner ? { planner: true } : {}) };
       state.said.push(s);
       // 分けて届けた写しは、チャットでは元の発言の下に並べる
       if (r.of == null) state.chat.push({ say: s.id });

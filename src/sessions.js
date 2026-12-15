@@ -10,7 +10,7 @@ import { withUser, userPart } from "./user.js";
 import { rulesPart, k2Of, k2Proposal } from "./k2down.js";
 import { callIn } from "./kakari.js";
 import { Outputs, diffOf, resultText, clipOut } from "./outputs.js";
-import { lay, calibText, capOf, fits } from "./timeline.js";
+import { lay, calibText, capOf, fits, stopText } from "./timeline.js";
 
 // 門番が見直す記録の種類（スイッチ・見込み・人の出番の片づけ・計画・利用枠・ターンの終わり・設定）
 const GATE_KINDS = new Set(["mode", "ready", "stage", "asks", "check", "plan", "quota", "end", "set", "lineup"]);
@@ -232,6 +232,7 @@ export function withPointed(state, q) {
     const by = state.sessions.find((x) => x.id === q.by);
     if (q.exec) return `${execNote(by ?? { sym: "?", name: "" })}\n${q.text}`;
     if (q.query) return `［dyve：次は人ではなく、このパネルを実施している ${by ? `${by.sym}「${by.name}」` : "実施のセッション"}からの問い。人と決めたこと・spec から答えられるなら、dyve の reply で答える（答えは実施のセッションに届く）。人に聞かないと答えられないなら、reply を stop にして呼び（実施は止まり、パネルは戻った）、人に ask で聞く］\n${q.text}`;
+    if (q.result) return `［dyve：次は人ではなく、このパネルを実施した ${by ? `${by.sym}「${by.name}」` : "実施のセッション"}の結果。頼まれたことをやっただけで足りているかを、人と決めたこと・spec の目的に照らして確かめる（変わったものを見て確かめてよい）。plan を書き直し、人に結果を一言で返す。足りないところ・やり残しがあれば、それを書き、直す・人に聞く・もう一度実施に移すのどれがよいかを添える］\n${q.text}`;
     if (q.reply) return `［dyve：次は、パネル ${by ? `${by.sym}「${by.name}」` : ""}からの、あなたの問いへの答え。これで進める］\n${q.text}`;
     if (q.spawn) return `［dyve：次は人ではなく、${by ? `${by.sym}「${by.name}」` : "ほかのセッション"}があなたを起こして頼んだこと（dyve の open）。人の頼みと同じに進める。決めてもらうことは人に聞く（ask）］\n${q.text}`;
     return `［dyve：次は人ではなく、${by ? `${by.sym}「${by.name}」` : "ほかのセッション"}からの伝言（dyve の relay）。あなたの仕事に効くところを取り込む。${by?.sym ?? "送り手"}には relay で返さない（答えは人が見る）］\n${q.text}`;
@@ -271,6 +272,15 @@ export class Sessions {
     this.procs = new Map(); // セッション -> 起きている Claude Code { h, busy, says（いまのターンで渡した発言）, stopped, quiet, timer }
     // 門番：番が来たかもしれない記録が増えたら、まとめて一度見る
     this.gating = false;
+    // 実施の結果：実施が済んだ・戻ったら（実績が増えたら）、パネルに結果を送って起こす（前からある実績は送らない）
+    this.calibN = log.state.calib?.length ?? 0;
+    log.on(() => {
+      const all = this.log.state.calib ?? [];
+      if (all.length <= this.calibN) return;
+      const news = all.slice(this.calibN);
+      this.calibN = all.length;
+      setImmediate(() => { for (const c of news) this.report(c); });
+    });
     log.on((r) => {
       if (!GATE_KINDS.has(r.kind) || this.gating) return;
       this.gating = true;
@@ -333,6 +343,23 @@ export class Sessions {
 
   // 発言を渡す。答えている途中なら、そのまま差し込む。空きがなければ待たせる
   // 止めている途中（interrupt の答えを待っている）なら、止まってから渡す（止めたターンに混ざらないように）
+  // 実施の結果をパネルに送る：実施のセッションの答え・予想外だったこと・やり残した項目・止まったわけ。
+  // パネルが自分で止めたもの（実施の問いに reply の stop で返した）は、パネルが知っているので送らない
+  report(c) {
+    const st = this.log.state, panel = st.sessions.find((x) => x.id === c.session);
+    const exec = panel?.go?.exec != null ? st.sessions.find((x) => x.id === panel.go.exec) : null;
+    if (!panel || panel.hidden || !exec || c.stop?.panel) return;
+    const left = (exec.plan ?? []).filter((it) => it.status !== "done").map((it) => `- ${it.text}${it.status === "wait" ? "（待っている）" : ""}`);
+    const text = [
+      c.out === "done" ? `実施が済んだ（${c.act?.min ?? "?"} 分・見込み ${c.est?.min ?? "?"} 分）。` : `実施が終えずに止まった（戻った）：${stopText(c.stop) || "わけはわからない"}`,
+      `${exec.sym} の最後の答え：`, clip(String(exec.last ?? ""), 3000) || "（なし）",
+      ...(c.surprise ? ["予想外だったこと：", c.surprise] : []),
+      ...(left.length ? ["実施の計画で済んでいない項目：", ...left] : []),
+    ].join("\n");
+    const s = this.log.add("say", { text, to: panel.id, by: exec.id, result: true });
+    this.send(panel.id, s.seq);
+  }
+
   send(session, say) {
     if (!this.log.state.sessions.some((x) => x.id === session)) return false;
     const p = this.procs.get(session);
