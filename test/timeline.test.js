@@ -313,3 +313,14 @@ test("after に実施に移っていないパネルを書いたら、待たな�
   log.add("stage", { session: 1, to: "run" });
   assert.doesNotMatch(tool(log, 2, "ready", { minutes: 20, tokens: 1000, after: ["A"] }).content[0].text, /待たない/);
 });
+
+test("戻った実施は、止まったわけを添えた薄いブロックでタイムラインに残る", () => {
+  const { log } = execBoard();
+  log.add("end", { session: 2, result: "途中で止まった" });
+  assert.equal(log.state.sessions[0].stage, "back");
+  const b = lay(log.state).blocks.find((x) => x.session === 1);
+  assert.equal(b.kind, "back");
+  assert.match(b.why, /途中で止まった/);
+  // 6 時間より前のものは出さない
+  assert.equal(lay(log.state, Date.now() + 7 * 60 * M).blocks.length, 0);
+});

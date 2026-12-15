@@ -200,6 +200,23 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .run-sep { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; color: var(--run); margin-top: 4px; }
 .run-sep::before, .run-sep::after { content: ""; flex: 1; border-top: 2px solid color-mix(in srgb, var(--run) 45%, var(--line)); }
 .run-sep svg { width: 14px; height: 14px; }
+/* 実施の一行：パネルのカードの中に、そのパネルを実施しているセッションを一行で（押すと覗く） */
+.xrow { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 6px; padding: 3px 6px; border-radius: 6px; font-size: 12px; color: var(--run); background: color-mix(in srgb, var(--run) 8%, transparent); cursor: pointer; }
+.xrow.back { color: var(--fail); background: color-mix(in srgb, var(--fail) 7%, transparent); }
+.xrow > svg { flex: none; }
+.xrow .now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.xrow .t { flex: none; color: var(--sub); font-variant-numeric: tabular-nums; }
+.xrow button { flex: none; color: var(--sub); }
+/* 覗いた画面の下の枠：実施のセッションのやりとり（見るだけ。高さは上の境目を引いて変え、頭を押すと一行に畳む） */
+#peek:has(> .inset) { display: flex; flex-direction: column; min-height: 100%; }
+#peek:has(> .inset) > .body { width: 100%; }
+#peek .inset { position: sticky; bottom: -14px; z-index: 1; width: 100%; max-width: var(--w); margin: auto auto -14px; flex: none; display: flex; flex-direction: column; height: var(--inset, 32vh); background: var(--bg); border-top: 2px solid color-mix(in srgb, var(--run) 45%, var(--line)); }
+#peek .inset.back { border-top-color: color-mix(in srgb, var(--fail) 45%, var(--line)); }
+#peek .inset.off { height: auto; }
+#peek .inset > .split { position: absolute; left: 0; right: 0; top: -5px; height: 8px; cursor: row-resize; }
+#peek .inset > .xrow { margin: 6px 0; }
+#peek .inset .iflow { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 4px 10px; }
+#peek .inset.off .iflow, #peek .inset.off > .split { display: none; }
 .card.inrun { border-color: color-mix(in srgb, var(--run) 35%, var(--line)); }
 .shelf { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; border-top: 1px dashed var(--line); }
 .tag { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 4px 2px 10px; background: var(--panel); font-size: 12px; cursor: pointer; max-width: 260px; }
@@ -680,6 +697,7 @@ body.tl { grid-template-columns: minmax(min(280px, var(--chat, 340px)), var(--ch
 #tl .blk.k-run { border-color: var(--run); background: color-mix(in srgb, var(--run) 10%, var(--panel)); }
 #tl .blk.k-ready { border-color: var(--wait); background: color-mix(in srgb, var(--wait) 8%, var(--panel)); }
 #tl .blk.k-wait, #tl .blk.k-hold { border-style: dashed; color: var(--sub); }
+#tl .blk.k-back { border-style: dashed; border-color: color-mix(in srgb, var(--fail) 45%, var(--line)); color: var(--sub); opacity: .6; }
 #tl .tlp { flex: none; max-height: 40%; overflow-y: auto; border-top: 1px solid var(--line); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 #tl .tlp .pq { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--mark); border-radius: 8px; }
 #tl .tlp .pq .opts { display: flex; flex-wrap: wrap; gap: 4px; }
@@ -790,6 +808,9 @@ const L = {
   execQuery: "実施のセッションからパネルへの問い",
   execReply: "パネルから実施のセッションへの答え",
   runLane: "実施：やるだけのパネルと、spec で動いている実施のセッション（上は計画）",
+  execRow: (sym) => `${sym} の実施（押すと覗く）`,
+  execBack: (sym, why) => `${sym} の実施は戻った${why ? `：${why}` : ""}`,
+  insetFold: "実施の枠を畳む・開く（見るだけ。話しかけるとパネルに届く）",
   execOf: (sym, name) => `${sym} ${name} の実施のセッション（spec だけを持って、人がいないものとしてやる）`,
   notice: "掲示（全員への取り決め。いまのボードのセッションの次のターンと、あとから起こすセッションに届く）",
   move: "送り先を変える",
@@ -1562,7 +1583,7 @@ const chipBtn = (attrs, icon, label, title = label, cls = "") => `<button class=
 const layout = (() => { try { return JSON.parse(localStorage.getItem("dyve.layout")) ?? {}; } catch { return {}; } })();
 const saveLayout = () => { try { localStorage.setItem("dyve.layout", JSON.stringify(layout)); } catch {} };
 const applyLayout = () => {
-  for (const k of ["chat", "side", "card"]) layout[k] ? document.documentElement.style.setProperty(`--${k}`, `${layout[k]}px`) : document.documentElement.style.removeProperty(`--${k}`);
+  for (const k of ["chat", "side", "card", "inset"]) layout[k] ? document.documentElement.style.setProperty(`--${k}`, `${layout[k]}px`) : document.documentElement.style.removeProperty(`--${k}`);
   // カードの中身の行の数：幅とともに高さも伸ばすので、面積に合わせて増やす
   layout.card ? document.documentElement.style.setProperty("--lines", linesOf(layout.card)) : document.documentElement.style.removeProperty("--lines");
 };
@@ -1582,11 +1603,18 @@ document.addEventListener("pointerdown", (e) => {
   drag = h.dataset.split;
   // カードは列に合わせて伸びるので、引いた分だけ足す（取っ手を指に合わせない）
   if (drag === "card") { from = { x: e.clientX, w: layout.card ?? CARD }; document.body.classList.add("dragging"); return; }
+  if (drag === "inset") { from = { y: e.clientY, h: h.parentElement.getBoundingClientRect().height }; document.body.classList.add("dragging"); return; }
   layout[drag] = (drag === "chat" ? $("#chat") : h.parentElement).getBoundingClientRect().width;
   document.body.classList.add("dragging");
 });
 addEventListener("pointermove", (e) => {
   if (!drag) return;
+  // 実施の枠：上の境目を引いた分だけ高さを変える
+  if (drag === "inset") {
+    layout.inset = Math.round(Math.min(Math.max(from.h - (e.clientY - from.y), 80), innerHeight * 0.8));
+    applyLayout();
+    return;
+  }
   if (drag === "card") {
     const w = Math.round(Math.min(Math.max(from.w + e.clientX - from.x, MIN.card), MAX.card()));
     if (w === layout.card) return;
@@ -1696,7 +1724,7 @@ function chipOf(s) {
 // 読んでいる所が戻る。同じ HTML なら描かない。描くときは、横や縦に送ってあるもの（コードの塊・表・道具の出力・右の欄）の位置を、
 // 近くの鍵（data-key・data-out・data-go）からの道のりで控えて戻す。中で文字を選んでいるあいだは描かずに、選び終えてから描く
 const painted = new WeakMap();
-const SCROLLS = "pre, table, .out, .run-out, .side, .qw, .livelist, .planlist";
+const SCROLLS = "pre, table, .out, .run-out, .side, .qw, .livelist, .planlist, .iflow";
 const ANCHOR = "[data-key], [data-out], [data-go]";
 let paintLater = false;
 function scrollKey(root, e) {
@@ -1812,6 +1840,20 @@ new ResizeObserver(recountCards).observe($("#cards"));
 // 実施に移したもの（タイムラインに乗っている・乗せるところ）
 const staged = (x) => x.stage === "prep" || x.stage === "ready" || x.stage === "run";
 const blockOf = (x) => state.line?.blocks?.find((b) => b.session === x.id) ?? null;
+// パネルを実施しているセッション（畳んでいないもののうち新しいもの）。実施のあいだは、カードを分けずにパネルの中に出す
+const execOf = (p) => (p.exec == null ? state.sessions.findLast((y) => y.exec === p.id && !y.hidden && !y.folded) ?? null : null);
+// パネルの中に入れる実施のセッションか（パネルが一覧に開いて出ているとき）
+const inPanel = (x) => { const p = x.exec != null ? ses(x.exec) : null; return !!p && !p.hidden && !p.folded && execOf(p) === x; };
+// 実施の一行：アイコン・いまの項目（なければ答えの頭）・経過・計画の札・止める（戻ったら、わけと畳む）
+function execRow(p, e, attrs = `data-go="${p.id}"`, fold = false) {
+  const back = p.stage === "back" && e.status !== "run";
+  const cur = (e.plan ?? []).find((it) => it.status === "doing") ?? (e.plan ?? []).find((it) => it.status === "plan");
+  const why = back ? blockOf(p)?.why ?? "" : "";
+  const now = back ? why || L.stageNames.back : cur?.text ?? headOf(e.last ?? "") ?? "";
+  const tip = back ? L.execBack(p.sym, why) : fold ? L.insetFold : L.execRow(p.sym);
+  const act = stoppable(e) ? stopBtn(e) : back ? iconBtn(`data-fold="${e.id}"`, ICON.fold, L.fold, "act") : "";
+  return `<div class="xrow${back ? " back" : ""}" ${attrs} title="${esc(tip)}">${back ? ICON.stageBack : `${ICON.modeRun}${statusOf(e)}`}<span class="now">${esc(now)}</span>${back ? "" : runFor(p.go?.at)}${planChip(e)}${act}</div>`;
+}
 // 実施に移す・計画に戻す（畳むの横）。実施のセッションは移さない
 const stageBtn = (x) => (x.exec != null ? "" : staged(x)
   ? iconBtn(`data-stage="${x.id}" data-to="plan"`, ICON.stageBack, L.stageBack, "act")
@@ -1881,7 +1923,7 @@ function renderCards() {
   const el = $("#cards");
   // 質問に書き添えているあいだは描き直さない（打っている字が消えないように。欄を離れたら描く）
   if (document.activeElement?.closest?.("#cards [data-qnote]")) return;
-  const live = [...state.sessions.filter((x) => !x.hidden)].reverse();
+  const live = [...state.sessions.filter((x) => !x.hidden && !inPanel(x))].reverse();
   // 後回しにしたものは、開いたまま後ろへ
   const asking = (x) => !!x.asks && !x.low;
   // 答えていた質問が下がった（送った・セッションが下げた）・覗いたら、答えのモードを抜ける
@@ -1911,6 +1953,7 @@ function renderCards() {
       <div class="head">${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${nameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${stageOf(x)}${goneOf(x)}${closingOf(x)}${handoffChip(x)}${roomTag(x)}${lowBtn(x)}${stageBtn(x)}${btn(x)}</div>
       ${cmdsOf(x)}
       ${bodyOf(x, bigCard() || (asking(x) && wide > 1))}
+      ${execOf(x) ? execRow(x, execOf(x)) : ""}
       ${asking(x) ? asksOf(x, answering === x.id) : lostOf(x)}
       <div class="split" data-split="card" title="${esc(L.split)}"></div>
     </div>`;
@@ -2265,16 +2308,23 @@ function lostOf(x) {
 function renderPeek() {
   const el = $("#peek"), x = ses(peek);
   if (!x || x.hidden) { peek = null; return renderCards(); }
+  // パネルの中に入れている実施のセッションは、パネルを開いて下の枠で見る
+  if (inPanel(x)) { peek = x.exec; return renderPeek(); }
   seen.set(x.id, x.endedAt);
   // 名前や頼みを直しているあいだは描き直さない（打っている字が消えないように。決めたら描き直す）
   if (document.activeElement?.closest?.("#peek [data-edit], #peek [data-qnote]")) return;
   const lv = liveList(x), goal = goalBox(x), info = infoGroups(x), aside = !!(x.plan?.length || lv || goal || info.length);
   const main = $("main"), keep = atBottom(main), side = aside && !layout.sideOff;
+  // 下の枠：パネルを実施しているセッションのやりとり（見るだけ）
+  const ex = execOf(x), ib = $("#peek .iflow"), ikeep = !ib || ib.scrollHeight - ib.scrollTop - ib.clientHeight < 40;
+  const inset = ex ? `<section class="inset${layout.insetOff ? " off" : ""}${x.stage === "back" && ex.status !== "run" ? " back" : ""}" aria-label="${esc(L.execRow(x.sym))}"><div class="split" data-split="inset" title="${esc(L.split)}"></div>${execRow(x, ex, "data-inset-fold", true)}<div class="iflow"><div class="turns">${turnsOf(ex, opened, L.tools)}${spinOf(ex)}</div></div></section>` : "";
   const html = `
     <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${peekNameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${closingOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${handoffDue(x) ? handoffChip(x) : x.status !== "idle" && !x.closing ? iconBtn(`data-handoff="${x.id}"`, ICON.handoff, L.handoff) : ""}${x.status !== "idle" ? iconBtn(`data-fold="${x.id}"`, ICON.fold, L.foldFinish) : ""}${side ? "" : infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
-    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${lostOf(x)}${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${goal}${lv}${planOf(x)}${infoSide(x, info)}</aside>` : ""}</div>`;
+    <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${lostOf(x)}${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${goal}${lv}${planOf(x)}${infoSide(x, info)}</aside>` : ""}</div>${inset}`;
   if (!paint(el, html, x.id)) return;
   if (keep) main.scrollTop = main.scrollHeight;
+  const ib2 = $("#peek .iflow");
+  if (ib2 && ikeep) ib2.scrollTop = ib2.scrollHeight;
 }
 
 let gear = false; // 設定を開いているか（画面の中だけ）
@@ -3313,6 +3363,8 @@ document.addEventListener("click", (e) => {
   }
   // 質問に書き添える欄を押したときは、カードを開かない
   if (t("[data-qnote]")) return;
+  // 実施の枠の頭：一行に畳む・開く（ブラウザに覚える）
+  if (e.target.closest("[data-inset-fold]") && !e.target.closest("button")) { layout.insetOff = !layout.insetOff; saveLayout(); return renderPeek(); }
   const go = e.target.closest("[data-go]");
   if (go && picking != null && !hist) return pickToggle(Number(go.dataset.go));
   if (go) return open(Number(go.dataset.go));
