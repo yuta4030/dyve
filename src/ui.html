@@ -202,6 +202,7 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .run-sep svg { width: 14px; height: 14px; }
 /* 実施の一行：パネルのカードの中に、そのパネルを実施しているセッションを一行で（押すと覗く） */
 .xrow { display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 6px; padding: 3px 6px; border-radius: 6px; font-size: 12px; color: var(--run); background: color-mix(in srgb, var(--run) 8%, transparent); cursor: pointer; }
+.xrow.query { color: var(--mark); background: color-mix(in srgb, var(--mark) 9%, transparent); }
 .xrow.back { color: var(--fail); background: color-mix(in srgb, var(--fail) 7%, transparent); }
 .xrow > svg { flex: none; }
 .xrow .now { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
@@ -810,6 +811,7 @@ const L = {
   runLane: "実施：やるだけのパネルと、spec で動いている実施のセッション（上は計画）",
   execRow: (sym) => `${sym} の実施（押すと覗く）`,
   execBack: (sym, why) => `${sym} の実施は戻った${why ? `：${why}` : ""}`,
+  execQuery: (t) => `パネルに聞いている：${t}`,
   insetFold: "実施の枠を畳む・開く（見るだけ。話しかけるとパネルに届く）",
   execOf: (sym, name) => `${sym} ${name} の実施のセッション（spec だけを持って、人がいないものとしてやる）`,
   notice: "掲示（全員への取り決め。いまのボードのセッションの次のターンと、あとから起こすセッションに届く）",
@@ -1849,10 +1851,12 @@ function execRow(p, e, attrs = `data-go="${p.id}"`, fold = false) {
   const back = p.stage === "back" && e.status !== "run";
   const cur = (e.plan ?? []).find((it) => it.status === "doing") ?? (e.plan ?? []).find((it) => it.status === "plan");
   const why = back ? blockOf(p)?.why ?? "" : "";
-  const now = back ? why || L.stageNames.back : cur?.text ?? headOf(e.last ?? "") ?? "";
+  // パネルの答えを待っている問い：止まって待っていることがわかるように、いまの項目の代わりに出す
+  const q = !back && e.query ? e.query.questions.map((y) => y.title).join("\u30fb") : "";
+  const now = back ? why || L.stageNames.back : q ? L.execQuery(q) : cur?.text ?? headOf(e.last ?? "") ?? "";
   const tip = back ? L.execBack(p.sym, why) : fold ? L.insetFold : L.execRow(p.sym);
   const act = stoppable(e) ? stopBtn(e) : back ? iconBtn(`data-fold="${e.id}"`, ICON.fold, L.fold, "act") : "";
-  return `<div class="xrow${back ? " back" : ""}" ${attrs} title="${esc(tip)}">${back ? ICON.stageBack : `${ICON.modeRun}${statusOf(e)}`}<span class="now">${esc(now)}</span>${back ? "" : runFor(p.go?.at)}${planChip(e)}${act}</div>`;
+  return `<div class="xrow${back ? " back" : q ? " query" : ""}" ${attrs} title="${esc(tip)}">${back ? ICON.stageBack : `${ICON.modeRun}${statusOf(e)}`}<span class="now">${esc(now)}</span>${back ? "" : runFor(p.go?.at)}${planChip(e)}${act}</div>`;
 }
 // 実施に移す・計画に戻す（畳むの横）。実施のセッションは移さない
 const stageBtn = (x) => (x.exec != null ? "" : staged(x)
@@ -2305,6 +2309,7 @@ function lostOf(x) {
     ${open ? `<div class="q"><ol class="sum">${l.map((r) => `<li class="got"><span>${inline(r.title)}</span><span class="ans">${esc(r.answer)}</span></li>`).join("")}</ol></div>` : ""}</section>`;
 }
 
+let insetOpen = null; // 問いが出ていても実施の枠を開いておく問い（その seq。画面の中だけ）
 function renderPeek() {
   const el = $("#peek"), x = ses(peek);
   if (!x || x.hidden) { peek = null; return renderCards(); }
@@ -2317,7 +2322,9 @@ function renderPeek() {
   const main = $("main"), keep = atBottom(main), side = aside && !layout.sideOff;
   // 下の枠：パネルを実施しているセッションのやりとり（見るだけ）
   const ex = execOf(x), ib = $("#peek .iflow"), ikeep = !ib || ib.scrollHeight - ib.scrollTop - ib.clientHeight < 40;
-  const inset = ex ? `<section class="inset${layout.insetOff ? " off" : ""}${x.stage === "back" && ex.status !== "run" ? " back" : ""}" aria-label="${esc(L.execRow(x.sym))}"><div class="split" data-split="inset" title="${esc(L.split)}"></div>${execRow(x, ex, "data-inset-fold", true)}<div class="iflow"><div class="turns">${turnsOf(ex, opened, L.tools)}${spinOf(ex)}</div></div></section>` : "";
+  // パネルが人に聞いているあいだは、問いが隠れないよう枠を一行に畳む（人がその問いのあいだに開けば開く）
+  const off = x.asks && insetOpen !== x.asks.seq ? true : !!layout.insetOff;
+  const inset = ex ? `<section class="inset${off ? " off" : ""}${x.stage === "back" && ex.status !== "run" ? " back" : ""}" aria-label="${esc(L.execRow(x.sym))}"><div class="split" data-split="inset" title="${esc(L.split)}"></div>${execRow(x, ex, "data-inset-fold", true)}<div class="iflow"><div class="turns">${turnsOf(ex, opened, L.tools)}${spinOf(ex)}</div></div></section>` : "";
   const html = `
     <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${peekNameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${closingOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${handoffDue(x) ? handoffChip(x) : x.status !== "idle" && !x.closing ? iconBtn(`data-handoff="${x.id}"`, ICON.handoff, L.handoff) : ""}${x.status !== "idle" ? iconBtn(`data-fold="${x.id}"`, ICON.fold, L.foldFinish) : ""}${side ? "" : infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
     <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${lostOf(x)}${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${goal}${lv}${planOf(x)}${infoSide(x, info)}</aside>` : ""}</div>${inset}`;
@@ -3364,7 +3371,14 @@ document.addEventListener("click", (e) => {
   // 質問に書き添える欄を押したときは、カードを開かない
   if (t("[data-qnote]")) return;
   // 実施の枠の頭：一行に畳む・開く（ブラウザに覚える）
-  if (e.target.closest("[data-inset-fold]") && !e.target.closest("button")) { layout.insetOff = !layout.insetOff; saveLayout(); return renderPeek(); }
+  if (e.target.closest("[data-inset-fold]") && !e.target.closest("button")) {
+    const x = ses(peek);
+    // 問いで畳んでいるときは、この問いのあいだだけ開く（覚えている開け閉めは変えない）
+    if (x?.asks && insetOpen !== x.asks.seq) { insetOpen = x.asks.seq; if (layout.insetOff) { layout.insetOff = false; saveLayout(); } return renderPeek(); }
+    layout.insetOff = !layout.insetOff;
+    saveLayout();
+    return renderPeek();
+  }
   const go = e.target.closest("[data-go]");
   if (go && picking != null && !hist) return pickToggle(Number(go.dataset.go));
   if (go) return open(Number(go.dataset.go));
