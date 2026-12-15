@@ -274,3 +274,27 @@ test("パネルが人に聞かないと答えられないとしたら、実施�
   assert.equal(log.state.sessions[0].stage, "back");
   assert.deepEqual(log.state.calib.at(-1).stop, { ask: ["鍵"], panel: true });
 });
+
+test("実施のセッションが裏のものに任せてターンを終えても実施のまま。裏が終わって done なら済み、続けずに閉じたら戻った", () => {
+  {
+    const { log, call } = execBoard();
+    log.add("agents", { session: 2, live: ["実装"], kinds: ["bgagent"] });
+    log.add("end", { session: 2, result: "任せて進めています", tok: { in: 0, out: 100, cr: 0, cw: 0 } });
+    assert.equal(log.state.sessions[0].stage, "run");
+    log.add("agents", { session: 2, live: [] });
+    log.add("turn", { session: 2, says: [] });
+    call(2, "done", { surprise: "なし" });
+    log.add("end", { session: 2, result: "済んだ", tok: { in: 0, out: 100, cr: 0, cw: 0 } });
+    assert.equal(log.state.sessions[0].stage, "done");
+    assert.equal(log.state.calib.at(-1).out, "done");
+  }
+  {
+    const { log } = execBoard();
+    log.add("agents", { session: 2, live: ["実装"], kinds: ["bgagent"] });
+    log.add("end", { session: 2, result: "任せて進めています" });
+    log.add("agents", { session: 2, live: [] });
+    log.add("rest", { session: 2 });
+    assert.equal(log.state.sessions[0].stage, "back");
+    assert.match(log.state.calib.at(-1).stop.result, /続けずに止まった/);
+  }
+});

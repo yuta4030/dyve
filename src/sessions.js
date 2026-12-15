@@ -647,7 +647,14 @@ export class Sessions {
   rest(session, p) {
     clearTimeout(p.timer);
     // 裏でサブエージェントなどが動いているあいだは閉じない（閉じると止まる）
-    p.timer = setTimeout(() => { if (!p.busy && !p.live.size) { p.quiet = true; p.h.end(); } }, this.idle);
+    p.timer = setTimeout(() => {
+      if (p.busy || p.live.size) return;
+      // 実施中のまま閉じる（裏のものに任せて止まり、裏が終わっても続けなかった）：戻ったにする
+      const x = this.log.state.sessions.find((y) => y.id === session);
+      const panel = x?.exec != null ? this.log.state.sessions.find((y) => y.id === x.exec) : x;
+      if (panel?.stage === "run") this.log.add("rest", { session });
+      p.quiet = true; p.h.end();
+    }, this.idle);
     p.timer.unref?.();
   }
 

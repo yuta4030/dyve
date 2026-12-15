@@ -31,6 +31,7 @@
 //   halt  { session, names }               人が、裏で動いているものを止めた（その名前）
 //   cut   { session, turn, lost }          dyve を起動し直したとき、そのセッションで止まったもの（turn：答えている途中だった。lost：裏で動いていたものの名前）。
 //                                          次のターンの頭で伝える（dyve は起きてすぐ、このセッションを起こして伝える）
+//   rest  { session }                      裏のものがみな終わったのに、セッションが続けずに閉じた（実施中なら戻った）
 //   restart { session, lost }              人が、セッションを起動し直した（プロセスを閉じ、同じ会話で起こし直して MCP と設定を読み直させ、起動し直したと伝える）。lost は、いっしょに止まった裏のもの
 //   ctx   { session, used, window }        いまのコンテキストの大きさと窓（トークン）。窓の 2% より動いたときと、ターンの終わり
 //   compact { session, phase, trigger, pre } 要約（compact）の始まり（start）と終わり（done。trigger は auto か manual、pre は要約する前の大きさ）
@@ -276,6 +277,7 @@ export const KINDS = {
     ...(Array.isArray(b.since) && b.since.some((t) => t != null) ? { since: b.since.map((t) => (t == null ? null : String(t))) } : {}) }),
   halt: (b) => ({ session: need(b.session, "セッション"), names: (Array.isArray(b.names) ? b.names : []).map(String) }),
   cut: (b) => ({ session: need(b.session, "セッション"), turn: !!b.turn, lost: (Array.isArray(b.lost) ? b.lost : []).map(String) }),
+  rest: (b) => ({ session: need(b.session, "セッション") }),
   restart: (b) => ({ session: need(b.session, "セッション"), lost: (Array.isArray(b.lost) ? b.lost : []).map(String) }),
   ctx: (b) => ({ session: need(b.session, "セッション"), used: Number.isFinite(b.used) ? b.used : null, window: Number.isFinite(b.window) ? b.window : null }),
   compact: (b) => ({ session: need(b.session, "セッション"), phase: b.phase === "done" ? "done" : "start", ...(b.trigger ? { trigger: String(b.trigger) } : {}), ...(Number.isFinite(b.pre) ? { pre: b.pre } : {}) }),
@@ -367,6 +369,11 @@ function shelve(state, r) {
 export function step(state, r) {
   state.seq = r.seq;
   const ses = (id) => state.sessions.find((x) => x.id === id);
+  // x が実施しているパネル（実施のセッションならそのパネル、パネルが自分で実施したものなら x）。実施中でなければ null
+  const runsOf = (x) => {
+    const panel = x.exec != null ? ses(x.exec) : null;
+    return panel?.stage === "run" && panel.go?.exec === x.id ? panel : x.stage === "run" && x.go && x.go.exec == null ? x : null;
+  };
   // 発言が一つも届いていないセッションは、間違って起きたものとして一覧から外す
   const orphan = (id) => {
     const x = ses(id);
@@ -480,6 +487,17 @@ export function step(state, r) {
       if (!x) break;
       x.cut = { turn: r.turn, lost: r.lost };
       if (r.lost.length) x.flow.push({ who: "note", text: `dyve を立て直したので、裏の ${r.lost.join("・")} は止まった` });
+      break;
+    }
+    case "rest": {
+      const x = ses(r.session);
+      // 外のものを待って止まっているもの・パネルの答えを待っているものは実施のまま
+      const runs = x && x.status !== "run" && !held(x) && !x.query && runsOf(x);
+      if (!runs) break;
+      const why = "裏のものが終わったが、続けずに止まった";
+      x.flow.push({ who: "note", text: why });
+      keepAct(state, runs, r.at, "back", { result: why }, x);
+      runs.stage = "back";
       break;
     }
     case "restart": {
@@ -655,8 +673,7 @@ export function step(state, r) {
       const used = spent(r.tok);
       state.spent = (state.spent ?? 0) + used;
       // 実施のセッションなら、そのパネルの実施に数える（パネル自身のターンは計画の側）
-      const panel = x.exec != null ? ses(x.exec) : null;
-      const runs = panel?.stage === "run" && panel.go?.exec === x.id ? panel : x.stage === "run" && x.go && x.go.exec == null ? x : null;
+      const runs = runsOf(x);
       if (runs) runs.go.tok += used;
       else if (used > 0) {
         const at = Date.parse(r.at);
@@ -696,7 +713,7 @@ export function step(state, r) {
       }
       // 終えたと言ったターンは「終了」、ほかは人を「待ち」
       x.status = r.error ? "fail" : x.finished ? "done" : "wait";
-      // 実施中：終えたら済み（実際を見込みと並べて残す）。外のものを待って止まっただけなら実施のまま。ほかは戻った
+      // 実施中：終えたら済み（実際を見込みと並べて残す）。外のものを待って止まっただけ・裏のものに任せて止まっただけなら実施のまま。ほかは戻った
       // 実施のセッションの問いにパネルの答えを待っているあいだも、実施のまま
       if (runs) {
         if (x.status === "done") {
@@ -705,7 +722,7 @@ export function step(state, r) {
           runs.act = keepAct(state, runs, r.at, "done", r, x);
           // 済んだ実施のセッションは畳む（中身はパネルから覗ける）
           if (x !== runs) x.folded = true;
-        } else if (!held(x) && !x.query) { keepAct(state, runs, r.at, "back", r, x); runs.stage = "back"; }
+        } else if (!held(x) && !x.query && !x.agents?.length) { keepAct(state, runs, r.at, "back", r, x); runs.stage = "back"; }
       }
       // 畳み待ち：仕上げて done で終えたら畳む。done なしで終えたら（閉じない理由を答えた）開いたまま
       if (x.closing) {
