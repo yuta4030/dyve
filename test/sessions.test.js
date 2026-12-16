@@ -64,7 +64,7 @@ test("起こしっぱなしで発言を流し込む形。道具を絞らず、�
   // dyve の道具の口を足すときは、その道具だけ聞かずに使える
   const c = claudeArgs({ prompt: "P", mcp: "http://127.0.0.1:1/mcp/k/3" });
   assert.deepEqual(JSON.parse(c[c.indexOf("--mcp-config") + 1]), { mcpServers: { dyve: { type: "http", url: "http://127.0.0.1:1/mcp/k/3" } } });
-  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet", "mcp__dyve__open", "mcp__dyve__ready", "mcp__dyve__reply"]);
+  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet", "mcp__dyve__open", "mcp__dyve__ready", "mcp__dyve__unready", "mcp__dyve__reply"]);
 });
 
 test("一ターン：出来事を記録し、結果で待ちになる。中で呼ばれたものは出さない。プロセスは起きたまま", async () => {
@@ -193,13 +193,36 @@ test("取り消す：空きを待っているなら渡さず、答えている�
   assert.equal(procs.length, 1, "取り消したものは渡さない");
   assert.equal(log.state.said.find((p) => p.id === y).canceled, true);
   assert.equal(sessions.cancel(x), false);
+  // 二つの発言で動いているターンなら、止めずに知らせる
   const z = say("税込みも", a);
+  say("年払いも", a);
   assert.ok(sessions.cancel(z));
   await tick();
   assert.ok(!procs[0].killed);
   assert.match(procs[0].writes.at(-1), /^［dyve：人が、さっき届いた発言「税込みも」を取り消した。その頼みは進めない/);
   assert.equal(log.state.sessions[0].status, "run");
   assert.equal(log.state.sessions[0].flow.at(-1).text, "取り消した");
+});
+
+test("取り消した・付け替えた発言だけで始まったターンは、裏で何も動いていなければ止め、前の答えと状態に戻す。止まるまでに届いた発言は待たせて渡す", async () => {
+  const { log, sessions, say, procs, answer, tick } = setup();
+  const a = sessions.open("a");
+  say("一つめ", a);
+  await answer(0, "前の答え");
+  const z = say("別件の頼み", a);
+  assert.ok(sessions.cancel(z));
+  await tick();
+  assert.deepEqual(procs[0].controls.at(-1).request, { subtype: "interrupt" });
+  const n = procs[0].writes.length;
+  say("続きを", a);
+  assert.equal(procs[0].writes.length, n, "止まるまで待たせる");
+  procs[0].emit({ type: "result", subtype: "error_during_execution", is_error: true, session_id: "c0" });
+  await tick();
+  const x = log.state.sessions[0];
+  assert.equal(x.last, "前の答え");
+  assert.ok(x.flow.some((f) => f.text === "取り消した・付け替えた発言のターンを止めた"));
+  assert.equal(log.state.chat.filter((c) => c.reply).length, 1);
+  assert.equal(body(procs[0].writes.at(-1)), "続きを");
 });
 
 test("取り消して発言が一つもなくなったセッションは、一覧から外す", async () => {
@@ -221,7 +244,8 @@ test("届け先を変える：前のセッションは止めずに、その発�
   assert.ok(sessions.move(s, a));
   await tick();
   assert.ok(!procs[1].killed);
-  assert.match(procs[1].writes.at(-1), /「年払いも」を A「料金」へ付け替えた。その頼みは進めない/);
+  // その発言だけで起きたターンなので、知らせずに止める
+  assert.deepEqual(procs[1].controls.at(-1).request, { subtype: "interrupt" });
   assert.equal(body(procs[0].writes.at(-1)), "年払いも");
   const st = log.state;
   assert.equal(st.said.find((p) => p.id === s).session, a);
@@ -280,6 +304,17 @@ test("裏で動いているサブエージェント：始まりと終わりを�
   assert.deepEqual(p.controls.at(-1).request, { subtype: "stop_task", task_id: "t1" });
   assert.equal(log.state.sessions[0].flow.at(-1).text, "裏の 料金を調べる を止めた");
   p.emit({ type: "system", subtype: "task_notification", task_id: "t1", status: "stopped" });
+  assert.deepEqual(log.state.sessions[0].agents, []);
+});
+
+test("裏に回したサブエージェントの呼び出しが断られたら（is_error）、動いているものから外す", () => {
+  const { log, sessions, say, procs } = setup();
+  const id = sessions.open("調べ");
+  say("調べて", id);
+  const p = procs[0];
+  p.emit({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "a1", name: "Agent", input: { description: "下調べ", run_in_background: true } }] } });
+  assert.deepEqual(log.state.sessions[0].agents, ["下調べ"]);
+  p.emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "a1", is_error: true, content: "権限で断られた" }] } });
   assert.deepEqual(log.state.sessions[0].agents, []);
 });
 
@@ -973,8 +1008,10 @@ test("人の付け替えの知らせは、その発言だけに当たると書�
   await answer(0);
   const wrong = sessions.open("年払い");
   const s = say("年払いも", wrong);
+  say("月払いも", wrong);
   sessions.move(s, a);
   await tick();
+  assert.match(procs[1].writes.at(-1), /「年払いも」を A「料金」へ付け替えた。その頼みは進めない/);
   assert.match(procs[1].writes.at(-1), /この知らせは、この発言だけに当たる。ほかの頼み（このあと届く発言も）/);
 });
 
@@ -1162,4 +1199,17 @@ test("実施が済んだ・戻ったら、パネルに結果（最後の答え�
   const panel = procs.find((p) => p.writes.some((w) => /このパネルを実施した/.test(w)));
   assert.ok(panel);
   assert.match(panel.writes.at(-1), /足りているかを[\s\S]*確かめる/);
+});
+
+test("実施に移っているパネルには、毎ターンの頭で、自分で作るなら先に unready で取り下げるよう知らせる", () => {
+  const { log, sessions, say, procs } = setup();
+  const id = sessions.open("料金");
+  log.add("stage", { session: id, to: "run" });
+  log.add("ready", { session: id, min: 10, tok: 100, spec: "表を作る" });
+  say("やっぱりここで作って", id);
+  assert.match(procs[0].writes.at(-1), /実施に移してあり[\s\S]*unready で取り下げる（人にボタンを頼まない）/);
+  // 計画のパネルには出さない
+  const other = sessions.open("ほか");
+  say("調べて", other);
+  assert.doesNotMatch(procs[1].writes.at(-1), /unready/);
 });

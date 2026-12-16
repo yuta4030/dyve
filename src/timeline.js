@@ -54,7 +54,17 @@ export function stopText(stop) {
   if (stop.stopped) return "止めた";
   return String(stop.result ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
 }
-export const blocked = (x) => !!x.asks || (x.plan ?? []).some((it) => it.who === "human" && it.status !== "done");
+// 人にやらないでほしいこと（「しない：…」の人がやる項目）。済むものではないので、人の出番には数えない
+export const dont = (it) => /^しない[:：]/.test(String(it?.text ?? ""));
+// 実施の前に人の手が要る項目：済んでいない人がやる項目のうち、後ろにまだ済んでいない人以外の項目（実施を待つ項目など）があるもの。
+// 実施のあとに人がやる項目（マージ・リリースなど、計画の終わりに並ぶもの）は流すのを止めない
+export const humanBefore = (x) => {
+  const plan = x.plan ?? [];
+  const last = plan.findLastIndex((it) => it.who !== "human" && it.status !== "done");
+  // 「しない：…」（人にやらないでほしいこと）は済むものではないので数えない
+  return plan.filter((it, i) => i < last && it.who === "human" && it.status !== "done" && !dont(it)).map((it) => it.text);
+};
+export const blocked = (x) => !!x.asks || humanBefore(x).length > 0;
 
 // 実施中のものが見込みを過ぎたら、少し先に終わるとみなす
 const OVER = 5;
@@ -94,6 +104,7 @@ export function lay(state, now = Date.now(), slots = 3, capPct = null) {
   const hold = (x) => !state.mode?.plan && !!lu?.hold?.includes(x.id);
   const whyOf = (x) => lu?.why?.find((w) => w.session === x.id)?.text ?? "";
   const order = [];
+  const reset = Number.isFinite(state.quota?.fiveAt) ? state.quota.fiveAt * 1000 : null;
   let rest = [...ready];
   while (rest.length) {
     // 前のものがみな置かれたもの（なければ、輪なので頭のものを置く）
@@ -101,17 +112,27 @@ export function lay(state, now = Date.now(), slots = 3, capPct = null) {
     const x = rest.find((y) => waits(y).every((id) => placed.has(id) || !ids.has(id))) ?? rest[0];
     rest = rest.filter((y) => y !== x);
     const min = Math.max(1, Math.round((x.ready?.min ?? 30) * rt)), tok = Math.round((x.ready?.tok ?? 0) * rk);
-    const after = Math.max(now, ...waits(x).map((id) => placed.get(id)?.e ?? now));
+    let after = Math.max(now, ...waits(x).map((id) => placed.get(id)?.e ?? now));
     // 始められる時刻がいちばん早い枠。並べば、空くのがいちばん遅い枠（前のものを待つあいだ、ほかの枠を空けておく）
-    let i = 0;
-    for (let j = 1; j < free.length; j++) {
-      const sj = Math.max(free[j], after), si = Math.max(free[i], after);
-      if (sj < si || (sj === si && free[j] > free[i])) i = j;
+    const pick = () => {
+      let k = 0;
+      for (let j = 1; j < free.length; j++) {
+        const sj = Math.max(free[j], after), sk = Math.max(free[k], after);
+        if (sj < sk || (sj === sk && free[j] > free[k])) k = j;
+      }
+      return k;
+    };
+    let i = pick(), s = Math.max(free[i], after), e = s + min * MIN;
+    // 5h 枠の線（門番と同じ決まり）：戻る前に流すと見込みで線を越えるなら、戻る時刻のあとに置く（門番もそれまで流さない）
+    let capWait = false;
+    if (capPct != null && (reset == null || s < reset) && capAt(state, [...blocks, { s, e, left: tok }], now, reset, capPct) != null) {
+      capWait = true;
+      if (reset != null) { after = Math.max(after, reset); i = pick(); s = Math.max(free[i], after); e = s + min * MIN; }
     }
-    const s = Math.max(free[i], after), e = s + min * MIN;
     free[i] = e;
     const human = blocked(x);
-    const b = { session: x.id, sym: x.sym, name: x.name, slot: i, s, e, kind: human ? "wait" : hold(x) ? "hold" : "ready", min, tok, left: tok, ...(whyOf(x) ? { why: whyOf(x) } : {}) };
+    const stop = human ? (x.asks ? x.asks.questions.map((q) => q.title) : humanBefore(x)) : null;
+    const b = { session: x.id, sym: x.sym, name: x.name, slot: i, s, e, kind: human ? "wait" : hold(x) ? "hold" : "ready", min, tok, left: tok, ...(whyOf(x) ? { why: whyOf(x) } : {}), ...(stop ? { stop: { [x.asks ? "ask" : "human"]: stop } } : {}), ...(capWait ? { cap: true } : {}) };
     blocks.push(b);
     placed.set(x.id, b);
     if (human) pins.push({ session: x.id, sym: x.sym, at: now, kind: x.asks ? "ask" : "human" });
@@ -130,31 +151,46 @@ export function lay(state, now = Date.now(), slots = 3, capPct = null) {
   }
   // 門番の順は、始まる時刻の順（同じなら計画のエージェントの順。いま流すものは先に）
   order.sort((a, b) => (lu?.now?.includes(b) ?? false) - (lu?.now?.includes(a) ?? false) || placed.get(a).s - placed.get(b).s);
-  const reset = Number.isFinite(state.quota?.fiveAt) ? state.quota.fiveAt * 1000 : null;
-  return { now, slots: free.length, blocks, pins, order, reset, cap: capAt(state, blocks, now, reset, capPct), reserve: lu?.reserve ?? null };
+  return { now, slots: free.length, blocks, pins, order, reset, cap: capAt(state, blocks, now, reset, capPct), proj: projOf(state, blocks, now, reset, capPct), reserve: lu?.reserve ?? null };
 }
 
-// 線を越える見込みの時刻：いまの割合に、実施のブロックの見込みのトークン（見込み × 実績の比）を時間に均したものと、
-// 計画の側の減り方の実績を、1 分ずつ足していく（戻る時刻を過ぎたら見ない）。トークンを割合に直すのは 5h 枠の減り方の実績
-function capAt(state, blocks, now, reset, capPct) {
+// 5h 枠の割合の見込み：いまの割合に、実施のブロックの見込みのトークン（見込み × 実績の比）を時間に均したものと、
+// 計画の側の減り方の実績を、1 分ずつ足していく。トークンを割合に直すのは 5h 枠の減り方の実績。
+// 返すもの：{ cap（線を越える見込みの時刻。越えなければ null）, proj（[{ t, v }] を STEP 分ごと。戻る時刻で 0 に戻す） }
+const STEP = 10;
+function simulate(state, blocks, now, reset, capPct, end) {
   const per = perPct(state.rate), five = state.quota?.five;
-  if (five == null || capPct == null) return null;
-  const line = capPct / 100;
-  if (five >= line) return now;
-  if (!per) return null;
+  if (five == null) return { cap: null, proj: [] };
+  const line = capPct == null ? null : capPct / 100;
+  const proj = [{ t: now, v: five }];
+  if (line != null && five >= line) return { cap: now, proj };
+  if (!per) return { cap: null, proj };
   const burn = burnRate(state, now);
-  const end = Math.min(reset ?? Infinity, now + 12 * 60 * MIN, Math.max(now, ...blocks.map((b) => b.e)));
-  let used = five;
+  let used = five, cap = null, zeroed = false;
   for (let t = now; t < end; t += MIN) {
+    // 戻る時刻を過ぎたら、0 から数え直す（線を越えるかは、戻る前だけを見る）
+    if (reset != null && !zeroed && t >= reset) { used = 0; zeroed = true; proj.push({ t: reset, v: 0 }); }
     used += burn / per / 100;
     for (const b of blocks) {
       const s = Math.max(b.s, now);
       if (t < s || t >= b.e || b.e <= s) continue;
       used += b.left / ((b.e - s) / MIN) / per / 100;
     }
-    if (used >= line) return t + MIN;
+    if (cap == null && !zeroed && line != null && used >= line) cap = t + MIN;
+    if ((t + MIN - now) % (STEP * MIN) === 0) proj.push({ t: t + MIN, v: Math.min(used, 1.5) });
   }
-  return null;
+  return { cap, proj };
+}
+// 線を越える見込みの時刻（戻る時刻を過ぎたら見ない）
+function capAt(state, blocks, now, reset, capPct) {
+  if (capPct == null) return null;
+  const end = Math.min(reset ?? Infinity, now + 12 * 60 * MIN, Math.max(now, ...blocks.map((b) => b.e)));
+  return simulate(state, blocks, now, reset, capPct, end).cap;
+}
+// タイムラインに描く見込みの線：ブロックの終わりか、いまから 4 時間の遅いほうまで（戻る時刻を越えてよい）
+function projOf(state, blocks, now, reset, capPct) {
+  const end = Math.min(now + 12 * 60 * MIN, Math.max(now + 4 * 60 * MIN, ...blocks.map((b) => b.e)));
+  return simulate(state, blocks, now, reset, capPct, end).proj;
 }
 
 // 門番が新しく流してよいか：いま動いているものと、流すもの（ids。いま始めるとして）の見込みと、計画の側の減り方を足して、

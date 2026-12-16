@@ -78,6 +78,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #top [data-history], #top [data-reset], #top [data-undo] { display: inline-flex; }
 #top [data-undo][hidden], #top [data-reset-quit][hidden] { display: none; }
 #top [data-reset-quit] { display: inline-flex; }
+#reload[hidden] { display: none; }
+#reload .pill { border-color: var(--run); color: var(--run); }
 #top [data-reset][aria-pressed="true"] { color: var(--run); }
 /* 外すカードを選んでいるあいだ：外すものは薄く破線にして消しゴムを載せ、押すと残す・外すが入れ替わる */
 #cards.picking .card, #cards.picking .shelf .tag { cursor: cell; }
@@ -388,6 +390,9 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .mk.s-doing.live svg { animation: blink 1.2s infinite; }
 .mk.s-wait { color: var(--mark); }
 .mk.who-human:not(.s-done) { color: var(--ink); }
+.mk.who-dont { color: var(--fail); }
+.asks .opt .og { display: inline-flex; margin-right: 4px; color: var(--run); vertical-align: -2px; }
+.asks .opt .og svg { width: 13px; height: 13px; }
 /* 人がやる項目の印は押せる（済みにする・戻す） */
 .mk.icon { width: auto; height: 1lh; padding: 0 2px; margin: 0 -2px; border-radius: 4px; cursor: pointer; }
 .mk.icon:hover { background: var(--soft); color: var(--wait); }
@@ -679,9 +684,11 @@ a .li svg { width: 12px; height: 12px; }
 .stg.st-back { color: var(--fail); }
 .act.go { color: var(--wait); }
 /* タイムライン：右に、下へ時間が進む面。列は slots と人の出番 */
-body.tl { grid-template-columns: minmax(min(280px, var(--chat, 340px)), var(--chat, 340px)) minmax(0, 1fr) 300px; }
+body.tl { grid-template-columns: minmax(min(280px, var(--chat, 340px)), var(--chat, 340px)) minmax(0, 1fr) var(--tl, 300px); }
+#tl > .split { left: -4px; }
 #tl { position: relative; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); }
 #tl .tlh, #tl .tlg { display: grid; grid-template-columns: 40px repeat(var(--slots, 3), minmax(0, 1fr)) 34px; }
+#tl .tlh svg { width: 13px; height: 13px; vertical-align: -2px; }
 #tl .tlh { padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 11px; color: var(--sub); text-align: center; }
 #tl .tlb { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
 #tl .tlg { position: relative; }
@@ -692,12 +699,41 @@ body.tl { grid-template-columns: minmax(min(280px, var(--chat, 340px)), var(--ch
 #tl .tick { position: absolute; left: 40px; right: 0; border-top: 1px solid var(--soft); pointer-events: none; }
 #tl .tick.h { border-top-color: var(--line); }
 #tl .past { position: absolute; left: 40px; right: 0; top: 0; background: color-mix(in srgb, var(--sub) 7%, transparent); pointer-events: none; }
-#tl .blk { position: absolute; left: 3px; right: 3px; overflow: hidden; padding: 2px 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); font-size: 11.5px; line-height: 1.35; cursor: pointer; }
+#tl .blk { position: absolute; left: 3px; right: 3px; overflow: hidden; padding: 2px 5px; border: 1px solid var(--line); border-radius: 6px; background: color-mix(in srgb, var(--panel) 78%, transparent); font-size: 11.5px; line-height: 1.35; cursor: pointer; }
 #tl .blk b { font-weight: 700; margin-right: 3px; }
 #tl .blk .t { display: block; color: var(--sub); font-size: 10.5px; font-variant-numeric: tabular-nums; }
-#tl .blk.k-run { border-color: var(--run); background: color-mix(in srgb, var(--run) 10%, var(--panel)); }
-#tl .blk.k-ready { border-color: var(--wait); background: color-mix(in srgb, var(--wait) 8%, var(--panel)); }
+#tl .blk.k-run { border-color: var(--run); background: color-mix(in srgb, var(--run) 10%, color-mix(in srgb, var(--panel) 78%, transparent)); }
+#tl .blk.k-ready { border-color: var(--wait); background: color-mix(in srgb, var(--wait) 8%, color-mix(in srgb, var(--panel) 78%, transparent)); }
 #tl .blk.k-wait, #tl .blk.k-hold { border-style: dashed; color: var(--sub); }
+#tl .blk.capw { border-top: 2px solid var(--mark); }
+#tl .blk .cw { display: inline-flex; color: var(--mark); margin-right: 2px; vertical-align: -1px; }
+#tl .blk .cw svg { width: 11px; height: 11px; }
+#tl .blk.k-done { border-color: color-mix(in srgb, var(--run) 35%, var(--line)); color: var(--sub); opacity: .75; }
+#tl .blk.k-drop { border-style: dotted; color: var(--sub); opacity: .55; }
+#tl .blk.gone { cursor: default; }
+#tl .blk .tk { position: absolute; left: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--mark) 55%, transparent); border-radius: 0 2px 0 0; }
+/* 5h 枠のグラフ：枠の列の上に重ねる（横が 0〜100%、縦が時間）。押せないので、ブロックはそのまま押せる */
+#tl .fov { position: absolute; top: 0; left: 40px; right: 34px; pointer-events: none; z-index: 0; }
+#tl .tlg > .col { z-index: 1; }
+#tl .fov.top { z-index: 2; }
+#tl .fov svg { display: block; width: 100%; overflow: visible; }
+#tl .fov .act { fill: color-mix(in srgb, var(--mark) 18%, transparent); }
+#tl .fov .fut { fill: color-mix(in srgb, var(--mark) 9%, transparent); }
+#tl .fov .actl, #tl .fov .futl { fill: none; stroke: var(--mark); stroke-width: 1.8; vector-effect: non-scaling-stroke; }
+#tl .fov .futl { stroke-dasharray: 4 3; }
+#tl .fov .capl { stroke: var(--fail); stroke-width: 1.2; stroke-dasharray: 2 3; vector-effect: non-scaling-stroke; }
+#tl .fov .gl { stroke: color-mix(in srgb, var(--mark) 18%, transparent); stroke-width: 1; vector-effect: non-scaling-stroke; }
+#tl .fov .lb { position: absolute; transform: translate(4px, -50%); padding: 0 4px; border-radius: 4px; background: var(--panel); border: 1px solid var(--mark); color: var(--mark); font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#tl .fov .lb.over { border-color: var(--fail); color: var(--fail); }
+#tl .tlh { position: relative; }
+#tl .fsc { position: absolute; left: 40px; right: 34px; bottom: -1px; height: 4px; pointer-events: none; }
+#tl .fsc i { position: absolute; bottom: 0; transform: translateX(-50%); font-size: 9.5px; font-style: normal; color: var(--mark); line-height: 1; }
+#tl .fsc i.cap { color: var(--fail); }
+#tl .tlh .ftg { position: absolute; right: 2px; top: 4px; }
+#tl .tlh .ftg[aria-pressed="false"] { opacity: .45; }
+#tl .hrs span.day { font-weight: 700; color: var(--ink); }
+#tl .tick.d { border-top: 1px solid var(--ink); opacity: .35; }
+#tl .tlnav { position: absolute; left: 44px; display: flex; gap: 4px; padding-top: 4px; z-index: 1; }
 #tl .blk.k-back { border-style: dashed; border-color: color-mix(in srgb, var(--fail) 45%, var(--line)); color: var(--sub); opacity: .6; }
 #tl .tlp { flex: none; max-height: 40%; overflow-y: auto; border-top: 1px solid var(--line); padding: 6px 8px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
 #tl .tlp .pq { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border: 1px solid var(--mark); border-radius: 8px; }
@@ -722,7 +758,7 @@ body.tl { grid-template-columns: minmax(min(280px, var(--chat, 340px)), var(--ch
 </head>
 <body>
 <section id="chat">
-  <div id="top"><span class="brand">dyve</span><span id="modes"></span><span id="quota" hidden></span><span id="mcp" hidden></span><button data-gear aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button><button data-undo hidden></button><button data-history aria-pressed="false" hidden></button><button data-reset-quit hidden></button><button data-reset aria-pressed="false"></button></div>
+  <div id="top"><span class="brand">dyve</span><span id="modes"></span><span id="quota" hidden></span><span id="mcp" hidden></span><span id="reload" hidden></span><button data-gear aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button><button data-undo hidden></button><button data-history aria-pressed="false" hidden></button><button data-reset-quit hidden></button><button data-reset aria-pressed="false"></button></div>
   <div id="flow"></div>
   <div id="input"><div id="roompick" hidden></div><div id="attach" hidden></div><div class="under"><button class="pill" data-roomchip aria-expanded="false"></button><span id="mode" hidden></span></div><div class="row"><textarea rows="1"></textarea><button id="mic" aria-pressed="false" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button></div><div id="note"></div></div><div class="split" data-split="chat"></div>
 </section>
@@ -1041,6 +1077,34 @@ const L = {
   tlResetTip: "5h 枠が戻る",
   tlCap: (p) => `線 ${p}%`,
   tlCapTip: "実施の見込みのトークンと、計画の側の減り方から、このあたりで 5h 枠の線を越える",
+  reload: "新しくなった",
+  reloadVer: (v) => `${v} になった`,
+  reloadTip: "dyve が起動し直した。押すと読み直して、新しい画面にする",
+  optStage: "選ぶと、このパネルを実施に移す（spec と見込みを書いてもらい、タイムラインに乗せる）",
+  planDont: "人にやらないでほしいこと",
+  tlCapWait: (t) => `いま流すと 5h 枠の線を越えるので、枠が戻る ${t} から（それまで流さない）`,
+  tlCapNoReset: "いま流すと 5h 枠の線を越えるので、枠が戻るまで流さない",
+  tlStopAsk: "質問の答えを待っている：",
+  tlStopPanel: "パネルに聞いて止めた：",
+  tlStopErr: "失敗：",
+  tlStopped: "人が止めた",
+  tlSurprise: "予想外：",
+  tlNoSurprise: "予想外はなかった",
+  tlOut: { done: "済んだ", back: "戻った", plan: "計画へ戻した" },
+  tokMan: (v) => `${v}万`,
+  tokSen: (v) => `${v}千`,
+  tlMinTok: (min, tok) => `${min} 分${tok ? `・${tok}` : ""}`,
+  tlEstAct: (est, act) => `見込み ${est} → 実際 ${act}`,
+  tlFive: (a, b) => `5h 枠 ${a}% → ${b}%`,
+  tlFiveShow: "5h 枠のグラフを重ねる（横が使った割合 0〜100%。実線が実際、点線が見込み、赤い点線が計画に残す線）",
+  tlFiveHide: "5h 枠のグラフを隠す（横が使った割合 0〜100%。実線が実際、点線が見込み、赤い点線が計画に残す線）",
+  tlFiveNow: "5h 枠のいまの割合",
+  tlFivePeak: "枠が戻る前に、ここまで使う見込み（実施の見込みと計画の側の減り方から）",
+  tlTokPct: (p) => `枠の≈${p}%`,
+  tlBack: "前の日へさかのぼる（済んだ・戻った実施を、見込みと実際つきで出す）",
+  tlBackShort: "前の日",
+  tlToNow: "今へ戻る",
+  tlStopHuman: "実施の前に人がやる：",
   tlPin: { ask: "答える質問がある", human: "人がやる項目が残っている" },
   tlPlanner: "計画のエージェント（やるだけのパネルを見比べて、流す順と条件を決める）",
   tlPask: "計画のエージェントからの問い（押して答える）",
@@ -1405,7 +1469,9 @@ const ICON = {
   stageGo: svg('<path d="M4 4h7a5 5 0 0 1 5 5v11"/><path d="M12 16l4 4 4-4"/>'),
   stageBack: svg('<path d="M16 20v-7a5 5 0 0 0-5-5H4"/><path d="M8 4L4 8l4 4"/>'),
   // 人の出番：人の形
+  reload: svg('<path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/>'),
   person: svg('<circle cx="12" cy="7" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
+  dont: svg('<circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/>'),
   // 計画：鉛筆。実施：再生
   modePlan: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/>'),
   modeRun: svg('<path d="M7 4l13 8-13 8z"/>'),
@@ -1435,6 +1501,7 @@ const ICON = {
   // 出てきたところへ：下向きの矢印と線
   jump: svg('<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>'),
   link: svg('<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>'),
+  gauge: svg('<path d="M4 18a8 8 0 1 1 16 0"/><path d="M12 18l4-6"/>'),
   clock: svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
   grip: svg('<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>'),
   arrow: svg('<path d="M5 12h14M13 6l6 6-6 6"/>'),
@@ -1500,7 +1567,7 @@ const ICON = {
 // 保留：止まっていて、計画が外のものを待っている（待つ項目があり、やっている項目・人がやる項目・人に聞いていることがない。待ったあとの「これから」は残っていてよい）
 // サーバーの held と同じ決まり（リセットで外さないもの）
 const held = (x) => (x.status === "wait" || x.status === "done") && !x.asks && (x.plan ?? []).some((it) => it.status === "wait")
-  && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done"));
+  && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done" && !/^しない[:：]/.test(it.text)));
 // リセットで外すカードを選んでいるあいだは、外すものの番号（選んでいないときは null）。
 // 初めは、いつもの決まりで外れるもの（止まっていて、保留でも、まだ始まっていないものでもない）を選んでおく
 let picking = null;
@@ -1585,7 +1652,7 @@ const chipBtn = (attrs, icon, label, title = label, cls = "") => `<button class=
 const layout = (() => { try { return JSON.parse(localStorage.getItem("dyve.layout")) ?? {}; } catch { return {}; } })();
 const saveLayout = () => { try { localStorage.setItem("dyve.layout", JSON.stringify(layout)); } catch {} };
 const applyLayout = () => {
-  for (const k of ["chat", "side", "card", "inset"]) layout[k] ? document.documentElement.style.setProperty(`--${k}`, `${layout[k]}px`) : document.documentElement.style.removeProperty(`--${k}`);
+  for (const k of ["chat", "side", "card", "inset", "tl"]) layout[k] ? document.documentElement.style.setProperty(`--${k}`, `${layout[k]}px`) : document.documentElement.style.removeProperty(`--${k}`);
   // カードの中身の行の数：幅とともに高さも伸ばすので、面積に合わせて増やす
   layout.card ? document.documentElement.style.setProperty("--lines", linesOf(layout.card)) : document.documentElement.style.removeProperty("--lines");
 };
@@ -1597,7 +1664,7 @@ applyLayout();
 $("[data-split=chat]").title = L.split;
 // 取っ手を引く：取っ手が指の下に来るように幅を合わせる（右のパネルは真ん中寄せで動きが半分になるので、何度か寄せる）
 let drag = null, from = null, dragged = false;
-const MIN = { chat: 220, side: 180, card: 200 }, MAX = { chat: () => innerWidth - 360, side: () => 640, card: () => Math.max(200, $("#cards").clientWidth) };
+const MIN = { chat: 220, side: 180, card: 200, tl: 240 }, MAX = { chat: () => innerWidth - 360, side: () => 640, card: () => Math.max(200, $("#cards").clientWidth), tl: () => Math.max(240, innerWidth - $("#chat").getBoundingClientRect().width - 320) };
 document.addEventListener("pointerdown", (e) => {
   const h = e.target.closest?.("[data-split]");
   if (!h || e.button !== 0) return;
@@ -1862,6 +1929,8 @@ function execRow(p, e, attrs = `data-go="${p.id}"`, fold = false) {
 const stageBtn = (x) => (x.exec != null ? "" : staged(x)
   ? iconBtn(`data-stage="${x.id}" data-to="plan"`, ICON.stageBack, L.stageBack, "act")
   : iconBtn(`data-stage="${x.id}" data-to="run"`, ICON.stageGo, L.stageGo, "act go"));
+// 流れないわけ（人の出番：どの問い・どの項目か）を一行に
+const stopLine = (b) => (b?.stop ? `\n${b.stop.ask ? L.tlStopAsk : L.tlStopHuman}${(b.stop.ask ?? b.stop.human).join("\u30fb")}` : "") + (b?.cap ? `\n${state.line?.reset ? L.tlCapWait(hm(state.line.reset)) : L.tlCapNoReset}` : "");
 // 段階の印：やるだけ・実施中は始まる時刻を添える
 function stageOf(x) {
   // 実施のセッション：どのパネルの実施か（押すとパネルを覗く）
@@ -1873,7 +1942,7 @@ function stageOf(x) {
   if (!x.stage || x.stage === "done") return "";
   const b = blockOf(x), k = b?.kind === "wait" ? "wait" : x.stage;
   const icon = k === "back" ? ICON.stageBack : k === "run" ? ICON.modeRun : k === "prep" ? ICON.modePlan : ICON.stageGo;
-  const tip = b ? L.stageAt(L.stageNames[k], hm(b.s), hm(b.e), b.min, b.tok ? L.tokOf(b.tok) : "") : L.stageNames[k];
+  const tip = b ? L.stageAt(L.stageNames[k], hm(b.s), hm(b.e), b.min, b.tok ? L.tokOf(b.tok) : "") + stopLine(b) : L.stageNames[k];
   return `<span class="stg st-${k}" role="img" title="${esc(tip)}" aria-label="${esc(tip)}">${icon}${b ? esc(hm(b.s)) : ""}</span>`;
 }
 
@@ -1884,43 +1953,123 @@ function renderModes() {
   paint($("#modes"), one("plan", ICON.modePlan, L.modePlan(!!m.plan)) + one("run", ICON.modeRun, L.modeRun(!!m.run)));
 }
 
-// タイムライン：上から下へ時間が進む。列は slots と人の出番。押すとそのパネルを覗く
+// タイムライン：上から下へ時間が進む。列は slots と人の出番と 5h 枠。押すとそのパネルを覗く
 const TL_PX = 1.6; // 1 分の高さ
+const DAY = 24 * 60 * 60000;
 let tlScrolled = false;
+let tlBack = 0; // さかのぼって出している日数（人が「前の日」を押すたびに 1 日ずつ。「今へ」で 0）
+let tlShift = 0; // さかのぼったぶん、描き直したあとに送る高さ（見ていたところがずれないように）
+// トークンを短く（1.2万）
+const tokShort = (n) => (n >= 10000 ? L.tokMan((n / 10000).toFixed(1)) : n >= 1000 ? L.tokSen((n / 1000).toFixed(1)) : String(n));
+// 見込みのトークンを、5h 枠の割合で（減り方の実績があれば「枠の≈6%」。なければ「51.3万」）
+const tokLabel = (n) => { const r = state.rate, per = r?.pct > 0 && r.tok > 0 ? r.tok / (r.pct * 100) : null; return per ? L.tlTokPct(Math.max(1, Math.round(n / per))) : tokShort(n); };
+// 実施の実績（calib）の一件を、見込み → 実際・結果・予想外だったことの数行に
+function calibTip(c) {
+  const out = L.tlOut[c.out ?? "done"] ?? "";
+  const est = c.est ? L.tlMinTok(c.est.min, c.est.tok ? tokShort(c.est.tok) : "") : "?";
+  const act = L.tlMinTok(c.act?.min ?? 0, c.act?.tok ? tokShort(c.act.tok) : "");
+  const five = Array.isArray(c.five) && c.five[0] != null && c.five[1] != null ? `\n${L.tlFive(Math.round(c.five[0] * 100), Math.round(c.five[1] * 100))}` : "";
+  const st = c.stop;
+  const stop = !st ? "" : st.ask ? `\n${st.panel ? L.tlStopPanel : L.tlStopAsk}${st.ask.join("\u30fb")}` : st.human ? `\n${L.tlStopHuman}${st.human.join("\u30fb")}` : st.error ? `\n${L.tlStopErr}${st.error}` : st.stopped ? `\n${L.tlStopped}` : st.result ? `\n${st.result}` : "";
+  const sur = c.surprise ? `\n${L.tlSurprise}${c.surprise}` : c.out === "done" && c.surprise === "" ? `\n${L.tlNoSurprise}` : "";
+  return `${c.name}：${hm(Date.parse(c.at))}–${hm(Date.parse(c.end))}（${out}）\n${L.tlEstAct(est, act)}${five}${stop}${sur}`;
+}
 function renderTl() {
   const el = $("#tl"), line = state.line;
-  const on = !!line && (!!state.mode?.run || line.blocks.length > 0);
+  const on = !!line && (!!state.mode?.run || line.blocks.length > 0 || (state.calib ?? []).length > 0);
   document.body.classList.toggle("tl", on);
   el.hidden = !on;
   if (!on) { tlScrolled = false; return; }
   el.classList.toggle("off", !state.mode?.run);
   const M = 60000, half = 30 * M;
-  const t0 = Math.floor((line.now - half) / half) * half;
-  const t1 = Math.ceil(Math.max(line.now + 4 * 60 * M, ...line.blocks.map((b) => b.e), line.reset ?? 0, line.cap ?? 0) / half) * half + half;
+  const t0 = Math.floor((line.now - half - tlBack * DAY) / half) * half;
+  const proj = line.proj ?? [];
+  const t1 = Math.ceil(Math.max(line.now + 4 * 60 * M, ...line.blocks.map((b) => b.e), line.reset ?? 0, line.cap ?? 0, ...proj.map((p) => p.t)) / half) * half + half;
   const y = (t) => Math.round(((t - t0) / M) * TL_PX);
   const H = y(t1);
   let hrs = "", ticks = "";
   for (let t = t0; t <= t1; t += half) {
-    const full = new Date(t).getMinutes() === 0;
-    if (full) hrs += `<span style="top:${y(t)}px">${esc(hm(t))}</span>`;
-    ticks += `<div class="tick${full ? " h" : ""}" style="top:${y(t)}px"></div>`;
+    const d = new Date(t), full = d.getMinutes() === 0, day = full && d.getHours() === 0;
+    // 日の変わり目は日付にする（さかのぼったときに、どの日かがわかるように）
+    if (full) hrs += `<span${day ? ' class="day"' : ""} style="top:${y(t)}px">${esc(day ? `${d.getMonth() + 1}/${d.getDate()}` : hm(t))}</span>`;
+    ticks += `<div class="tick${full ? " h" : ""}${day ? " d" : ""}" style="top:${y(t)}px"></div>`;
   }
-  const blk = (b) => `<div class="blk k-${b.kind}" data-go="${b.session}" style="top:${y(b.s) + 1}px;height:${Math.max(14, y(b.e) - y(b.s) - 2)}px" title="${esc(L.stageAt(`${b.sym}「${b.name}」${L.stageNames[b.kind]}`, hm(b.s), hm(b.e), b.min, b.tok ? L.tokOf(b.tok) : "") + (b.why ? `\n${b.why}` : ""))}"><b>${esc(b.sym)}</b>${esc(b.name)}<span class="t">${esc(hm(b.s))}–${esc(hm(b.e))}</span></div>`;
-  // 列は、ブロックのある枠まで ＋ 空き 1 列（slots が多くても列が潰れないように）。上限は左上に出す
-  const n = Math.min(line.slots, Math.max(0, ...line.blocks.map((b) => b.slot + 1)) + 1);
-  const cols = Array.from({ length: n }, (_, i) => `<div class="col" style="height:${H}px">${line.blocks.filter((b) => b.slot === i).map(blk).join("")}</div>`).join("");
+  // 実施の実績：見えている時間に入るもの（済んだ・戻った・人が計画へ戻した）。いまのブロックで描いているもの（戻ったもの）は除く
+  const drawn = new Set(line.blocks.map((b) => `${b.session}:${b.s}`));
+  const past = (state.calib ?? []).map((c) => ({ c, s: Date.parse(c.at), e: Math.max(Date.parse(c.end), Date.parse(c.at) + M) }))
+    .filter((p) => p.e > t0 && p.s < line.now && !drawn.has(`${p.c.session}:${p.s}`));
+  // 実績は、重ならない枠のうちいちばん左に置く（足りなければ枠を足す）
+  const all = line.blocks.map((b) => ({ slot: b.slot, s: b.s, e: b.e }));
+  const pastB = past.sort((a, b) => a.s - b.s).map((p) => {
+    let i = 0;
+    while (all.some((b) => b.slot === i && b.s < p.e && p.s < b.e)) i++;
+    all.push({ slot: i, s: p.s, e: p.e });
+    return { ...p, slot: i };
+  });
+  // トークンの多さ：見えているブロックのうちいちばん多いものを満ちた幅に
+  const maxTok = Math.max(1, ...line.blocks.map((b) => b.tok || 0), ...pastB.map((p) => p.c.act?.tok || 0));
+  const tk = (n) => (n > 0 ? `<i class="tk" style="width:${Math.max(4, Math.round((n / maxTok) * 100))}%"></i>` : "");
+  const blk = (b) => `<div class="blk k-${b.kind}${b.cap ? " capw" : ""}" data-go="${b.session}" style="top:${y(b.s) + 1}px;height:${Math.max(14, y(b.e) - y(b.s) - 2)}px" title="${esc(L.stageAt(`${b.sym}「${b.name}」${L.stageNames[b.kind]}`, hm(b.s), hm(b.e), b.min, b.tok ? `${L.tokOf(b.tok)}（${tokLabel(b.tok)}）` : "") + stopLine(b) + (b.why ? `\n${b.why}` : ""))}"><b>${esc(b.sym)}</b>${b.cap ? `<span class="cw">${ICON.gauge}</span>` : ""}${esc(b.name)}<span class="t">${esc(hm(b.s))}–${esc(hm(b.e))}${b.tok ? `\u30fb${esc(tokLabel(b.tok))}` : ""}</span>${tk(b.tok)}</div>`;
+  // 実績のブロック：押すと、そのパネルがまだあれば覗く
+  const pblk = (p) => {
+    const x = ses(p.c.session), go = x && !x.hidden ? ` data-go="${x.id}"` : "";
+    const over = p.c.est?.min > 0 && p.c.act?.min > 0 ? p.c.act.min / p.c.est.min : null;
+    return `<div class="blk k-${p.c.out === "back" ? "back" : p.c.out === "plan" ? "drop" : "done"}${go ? "" : " gone"}"${go} style="top:${y(p.s) + 1}px;height:${Math.max(14, y(p.e) - y(p.s) - 2)}px" title="${esc(calibTip(p.c))}"><b>${esc(x?.sym ?? "")}</b>${esc(p.c.name ?? "")}<span class="t">${esc(hm(p.s))}–${esc(hm(p.e))}${over != null ? `\u30fb×${over.toFixed(1)}` : ""}${p.c.surprise ? " !" : ""}</span>${tk(p.c.act?.tok ?? 0)}</div>`;
+  };
+  // 列は、ブロックのある枠まで ＋ 空き 1 列（slots が多くても列が潰れないように）。実績で枠を足したらその分も。上限は左上に出す
+  const used = Math.max(0, ...all.map((b) => b.slot + 1));
+  const n = Math.max(Math.min(line.slots, used + 1), used);
+  const cols = Array.from({ length: n }, (_, i) => `<div class="col" style="height:${H}px">${line.blocks.filter((b) => b.slot === i).map(blk).join("")}${pastB.filter((p) => p.slot === i).map(pblk).join("")}</div>`).join("");
   const pins = line.pins.map((p, i) => `<div class="pin" data-go="${p.session}" style="top:${y(p.at) - 8 + i * 20}px" title="${esc(L.tlPin[p.kind])}">${esc(p.sym)}</div>`).join("");
   const mark = (cls, t, label, tip) => (t != null && t >= t0 && t <= t1 ? `<div class="hl ${cls}" style="top:${y(t)}px" title="${esc(tip)}">${label ? `<em>${esc(label)}</em>` : ""}</div>` : "");
-  const head = `<div class="tlh" style="--slots:${n}"><span class="cap" title="${esc(L.tlSlots(line.slots))}">≤${line.slots}</span>${Array.from({ length: n }, (_, i) => `<span title="${esc(L.tlSlot(i + 1))}">${i + 1}</span>`).join("")}<span title="${esc(L.tlHuman)}">${ICON.person}</span></div>`;
-  const body = `<div class="tlb"><div class="tlg" style="--slots:${n};height:${H}px"><div class="hrs" style="height:${H}px">${hrs}</div>${cols}<div class="col hum" style="height:${H}px">${pins}</div>${ticks}
-    <div class="past" style="height:${y(line.now)}px"></div>${mark("now", line.now, "", L.tlNow)}${mark("reset", line.reset, L.tlReset, L.tlResetTip)}${line.cap != null ? mark("cap", line.cap, L.tlCap(100 - (state.settings?.keep ?? 25)), L.tlCapTip) : ""}</div>
-    ${line.blocks.length ? "" : `<div class="none">${esc(L.tlNone)}</div>`}</div>`;
+  const fiveOn = !layout.tlFiveOff && state.quota?.five != null;
+  const head = `<div class="tlh" style="--slots:${n}"><span class="cap" title="${esc(L.tlSlots(line.slots))}">≤${line.slots}</span>${Array.from({ length: n }, (_, i) => `<span title="${esc(L.tlSlot(i + 1))}">${i + 1}</span>`).join("")}<span title="${esc(L.tlHuman)}">${ICON.person}</span>${fiveOn ? fiveScale() : ""}<button class="icon ftg" data-tl-five aria-pressed="${fiveOn}" title="${esc(fiveOn ? L.tlFiveHide : L.tlFiveShow)}" aria-label="${esc(fiveOn ? L.tlFiveHide : L.tlFiveShow)}">${ICON.gauge}</button></div>`;
+  // さかのぼる・今へ：時間の上の端に置く
+  const nav = `<div class="tlnav" style="top:0">${chipBtn("data-tl-back", ICON.history, L.tlBackShort, L.tlBack, "small")}${tlBack ? iconBtn("data-tl-now", ICON.clock, L.tlToNow) : ""}</div>`;
+  const body = `<div class="tlb"><div class="tlg" style="--slots:${n};height:${H}px"><div class="hrs" style="height:${H}px">${hrs}</div>${cols}<div class="col hum" style="height:${H}px">${pins}</div>${ticks}${fiveOn ? fiveOver(state.fives ?? [], proj, line, t0, t1, y, H) : ""}
+    <div class="past" style="height:${y(line.now)}px"></div>${mark("now", line.now, "", L.tlNow)}${mark("reset", line.reset, L.tlReset, L.tlResetTip)}${line.cap != null ? mark("cap", line.cap, L.tlCap(100 - (state.settings?.keep ?? 25)), L.tlCapTip) : ""}${nav}</div>
+    ${line.blocks.length || pastB.length ? "" : `<div class="none">${esc(L.tlNone)}</div>`}</div>`;
   // 計画のエージェント：人への問い（押して答える）と、変えたところと理由の流れ（新しいものを上に 3 行）
   const pq = (state.pask?.questions ?? []).map((q, i) => `<div class="pq" title="${esc(L.tlPask)}"><b title="${esc(q.why ?? "")}">${esc(q.title)}</b><div class="opts">${q.options.map((o) => chipBtn(`data-pans="${i}" data-a="${esc(o.label)}"`, o.recommended ? ICON.best : "", o.label, o.effect || o.label, `small${o.recommended ? " best" : ""}`)).join("")}</div></div>`).join("");
   const pn = (state.lineNotes ?? []).slice(-3).reverse().map((n) => `<div class="pn${n.error ? " err" : ""}" title="${esc(n.error ? L.tlNoteErr : L.tlPlanner)}"><span class="k">${ICON.brain}</span><time>${esc(hm(Date.parse(n.at)))}</time><span>${esc(n.text)}</span></div>`).join("");
-  paint(el, head + body + (pq || pn ? `<div class="tlp">${pq}${pn}</div>` : ""));
-  // はじめて出したときは、今が上のほうに来るように送る（あとは人が送った位置を保つ）
-  if (!tlScrolled) { const b = el.querySelector(".tlb"); if (b) { b.scrollTop = Math.max(0, y(line.now) - 40); tlScrolled = true; } }
+  // 左の境目の取っ手：引いて幅を変える（ダブルクリックで既定の幅）
+  paint(el, `<div class="split" data-split="tl" title="${esc(L.split)}"></div>` + head + body + (pq || pn ? `<div class="tlp">${pq}${pn}</div>` : ""));
+  const b = el.querySelector(".tlb");
+  // はじめて出したときは、今が上のほうに来るように送る（あとは人が送った位置を保つ。さかのぼったら、足した高さぶん送って見ていたところを保つ）
+  if (b && !tlScrolled) { b.scrollTop = Math.max(0, y(line.now) - 40); tlScrolled = true; }
+  else if (b && tlShift) b.scrollTop += tlShift;
+  tlShift = 0;
+}
+// 5h 枠の割合を、枠の列の幅の上の位置（%）に
+const capPctNow = () => (state.mode?.plan ? 100 - (state.settings?.keep ?? 25) : null);
+// 見出しの目盛り：0・50・線・100（グラフの横の軸）
+function fiveScale() {
+  const cap = capPctNow();
+  return `<div class="fsc" aria-hidden="true">${[0, 50, 100].filter((v) => v !== cap).map((v) => `<i style="left:${v}%">${v}</i>`).join("")}${cap != null ? `<i class="cap" style="left:${cap}%">${cap}</i>` : ""}</div>`;
+}
+// 5h 枠のグラフ：使った割合の実際（実線の面。記録した移り）と見込み（点線の面。実施の見込みと計画の側の減り方から）と、計画に残す線（縦の赤い点線）。
+// ブロックの上に重ねる。今の割合と、戻る前のいちばん高い見込みに札を付ける
+function fiveOver(fives, proj, line, t0, t1, y, H) {
+  const X = (v) => Math.max(0, Math.min(100, v * 100));
+  const f = (n) => n.toFixed(1);
+  // 実際：変わるまで前の値のまま（階段）。見えている頭より前の値から始め、今まで延ばす
+  const before = fives.filter((p) => p.at <= t0).at(-1);
+  const pts = [...(before ? [{ at: t0, v: before.v }] : []), ...fives.filter((p) => p.at > t0 && p.at <= line.now)];
+  let act = [];
+  pts.forEach((p, i) => { const next = pts[i + 1]?.at ?? line.now; act.push([X(p.v), y(Math.max(p.at, t0))], [X(p.v), y(next)]); });
+  const fut = proj.filter((p) => p.t <= t1).map((p) => [X(p.v), y(p.t)]);
+  // 面：左の端（0%）から線まで塗る
+  const line_ = (ps) => ps.map(([a, b]) => `${f(a)},${b}`).join(" ");
+  const area = (ps) => (ps.length ? `M0,${ps[0][1]} ${ps.map(([a, b]) => `L${f(a)},${b}`).join(" ")} L0,${ps.at(-1)[1]} Z` : "");
+  const cap = capPctNow();
+  const grid = [25, 50, 75].map((v) => `<line class="gl" x1="${v}" x2="${v}" y1="0" y2="${H}"/>`).join("");
+  // 札：今と、戻る前の見込みのいちばん高いところ
+  const nowV = state.quota?.five;
+  const pre = fut.filter((_, i) => proj[i] && (line.reset == null || proj[i].t < line.reset));
+  const peak = pre.reduce((m, p) => (p[0] > (m?.[0] ?? -1) ? p : m), null);
+  const lb = (v, top, cls, tip) => `<span class="lb${cls}" style="left:${f(v)}%;top:${top}px" title="${esc(tip)}">${Math.round(v)}%</span>`;
+  const labels = (nowV != null ? lb(X(nowV), y(line.now), "", L.tlFiveNow) : "") + (peak && peak[0] > X(nowV ?? 0) + 0.5 ? lb(peak[0], peak[1], cap != null && peak[0] >= cap ? " over" : "", L.tlFivePeak) : "");
+  return `<div class="fov" style="height:${H}px" aria-hidden="true"><svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" height="${H}">${grid}${cap != null ? `<line class="capl" x1="${cap}" x2="${cap}" y1="0" y2="${H}"/>` : ""}${act.length ? `<path class="act" d="${area(act)}"/><polyline class="actl" points="${line_(act)}"/>` : ""}${fut.length > 1 ? `<path class="fut" d="${area(fut)}"/><polyline class="futl" points="${line_(fut)}"/>` : ""}</svg></div><div class="fov top" style="height:${H}px">${labels}</div>`;
 }
 
 function renderCards() {
@@ -2168,7 +2317,9 @@ function infoSide(x, groups = infoGroups(x)) {
 // 計画の項目の印：これから（点線の丸）・やっている（点。動いているときだけ点滅）・待っている（砂時計）・済んだ（チェック）。人がやる項目は、済むまで人の形
 // 人がやる項目の印は押せる：済みにする・戻す（i は計画の中の番号）
 const markOf = (it, x, i = null) => {
-  const st = it.status, human = it.who === "human";
+  const st = it.status, human = it.who === "human", dont = human && /^しない[:：]/.test(it.text);
+  // 人にやらないでほしいこと（「しない：…」）は、禁止の印で、やる項目と見分ける
+  if (dont && st !== "done") return `<span class="mk who-dont" role="img" title="${esc(L.planDont)}" aria-label="${esc(L.planDont)}">${ICON.dont}</span>`;
   const icon = human && st !== "done" ? ICON.human : ICON.st[{ plan: "idle", doing: "run", wait: "hold", done: "done" }[st] ?? "idle"];
   const cls = `mk s-${st}${human ? " who-human" : ""}${x?.status === "run" ? " live" : ""}`;
   if (human && x && i != null && i >= 0) return iconBtn(`data-check="${x.id}:${i}"`, icon, st === "done" ? L.checkUndo : L.checkDo, cls);
@@ -2295,7 +2446,7 @@ function asksOf(x, keys = true) {
   return `<section class="asks" aria-label="${esc(q.title)}">
     ${head}
     <div class="q"><div class="qt">${inline(q.title)}${q.multi ? `<span class="multi">${esc(L.askMulti)}</span>` : ""}</div>${q.why ? `<div class="qw md">${withSid(x.id, () => md(q.why))}</div>` : ""}
-      <div class="opts${q.multi ? " multi" : ""}">${q.options.map((o, i) => `<button class="opt${(a.picked[a.at] ?? []).includes(o.label) ? " on" : ""}${mark && i === cur ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${inline(o.label)}</b>${o.effect ? `<span>${effectOf(o.effect)}</span>` : ""}</button>`).join("")}</div>
+      <div class="opts${q.multi ? " multi" : ""}">${q.options.map((o, i) => `<button class="opt${(a.picked[a.at] ?? []).includes(o.label) ? " on" : ""}${mark && i === cur ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"${o.stage ? ` title="${esc(L.optStage)}"` : ""}><b>${o.stage ? `<span class="og">${ICON.stageGo}</span>` : ""}${o.recommended ? esc(L.best) : ""}${inline(o.label)}</b>${o.effect ? `<span>${effectOf(o.effect)}</span>` : ""}</button>`).join("")}</div>
       <textarea class="qn${mark && cur === q.options.length ? " cur" : ""}${a.notes[a.at] ? " has" : ""}" rows="1" data-qnote="${x.id}:${a.at}" placeholder="${esc(L.askNoteShort)}" title="${esc(L.askNote)}" aria-label="${esc(L.askNote)}">${esc(a.notes[a.at] ?? "")}</textarea>
     </div></section>`;
 }
@@ -2324,7 +2475,7 @@ function renderPeek() {
   const ex = execOf(x), ib = $("#peek .iflow"), ikeep = !ib || ib.scrollHeight - ib.scrollTop - ib.clientHeight < 40;
   // パネルが人に聞いているあいだは、問いが隠れないよう枠を一行に畳む（人がその問いのあいだに開けば開く）
   const off = x.asks && insetOpen !== x.asks.seq ? true : !!layout.insetOff;
-  const inset = ex ? `<section class="inset${off ? " off" : ""}${x.stage === "back" && ex.status !== "run" ? " back" : ""}" aria-label="${esc(L.execRow(x.sym))}"><div class="split" data-split="inset" title="${esc(L.split)}"></div>${execRow(x, ex, "data-inset-fold", true)}<div class="iflow"><div class="turns">${turnsOf(ex, opened, L.tools)}${spinOf(ex)}</div></div></section>` : "";
+  const inset = ex ? `<section class="inset${off ? " off" : ""}${x.stage === "back" && ex.status !== "run" ? " back" : ""}" data-sid="${ex.id}" aria-label="${esc(L.execRow(x.sym))}"><div class="split" data-split="inset" title="${esc(L.split)}"></div>${execRow(x, ex, "data-inset-fold", true)}<div class="iflow"><div class="turns">${turnsOf(ex, opened, L.tools)}${spinOf(ex)}</div></div></section>` : "";
   const html = `
     <div class="bar">${iconBtn("data-close", ICON.back, L.close)}${statusOf(x)}<span class="sym">${esc(x.sym)}</span>${peekNameOf(x)}${planChip(x)}${ctxOf(x)}<span class="grow"></span>${closingOf(x)}${roomTag(x)}${stoppable(x) ? stopBtn(x) : ""}${restartBtn(x)}${handoffDue(x) ? handoffChip(x) : x.status !== "idle" && !x.closing ? iconBtn(`data-handoff="${x.id}"`, ICON.handoff, L.handoff) : ""}${x.status !== "idle" ? iconBtn(`data-fold="${x.id}"`, ICON.fold, L.foldFinish) : ""}${side ? "" : infoOf(x)}${aside ? `<button class="icon" data-side aria-pressed="${!layout.sideOff}" title="${esc(layout.sideOff ? L.sideShow : L.sideHide)}" aria-label="${esc(layout.sideOff ? L.sideShow : L.sideHide)}">${ICON.side}</button>` : ""}</div>
     <div class="body${side ? "" : " solo"}"><div><div class="turns">${turnsOf(x, opened, L.tools)}${spinOf(x)}</div>${lostOf(x)}${asksOf(x)}</div>${side ? `<aside class="side"><div class="split" data-split="side" title="${esc(L.split)}"></div>${goal}${lv}${planOf(x)}${infoSide(x, info)}</aside>` : ""}</div>${inset}`;
@@ -2988,7 +3139,12 @@ $("#history").addEventListener("mouseover", (e) => {
 });
 
 // 上の帯：元に戻す、リセット（選んでいるあいだは押すと外す。やめるボタンが出る）
+// サーバーの起動：最初につないだ起動と違えば、版上げなどで起動し直したので、読み直しのチップを出す（打ちかけの字を消さないよう、勝手には読み直さない）
+let boot = null, rebooted = null;
 function renderTop() {
+  const rl = $("#reload");
+  rl.hidden = !rebooted;
+  if (rebooted) paint(rl, chipBtn("data-reload", ICON.reload, rebooted.version ? L.reloadVer(rebooted.version) : L.reload, L.reloadTip, "small go"));
   $("[data-undo]").hidden = !state.undo || picking != null;
   $("[data-reset-quit]").hidden = picking == null;
   const r = $("[data-reset]"), label = picking == null ? L.resetTitle : L.resetGo;
@@ -3043,7 +3199,7 @@ function jumpRank(x) {
   if (x.folded) return 5;
   if (x.asks && !x.low) return 0;
   if (marked(x)) return 1;
-  if ((x.plan ?? []).some((it) => it.who === "human" && it.status !== "done")) return 2;
+  if ((x.plan ?? []).some((it) => it.who === "human" && it.status !== "done" && !/^しない[:：]/.test(it.text))) return 2;
   if (x.status === "run") return 3;
   return 4;
 }
@@ -3293,7 +3449,9 @@ document.addEventListener("click", (e) => {
   // シェルを押したら、ターミナルの新しい窓で動かす。出力は流れてきたらその下に出す（run の知らせ）
   if (t("[data-run]")) {
     // 係の答えの中の塊はどのセッションのものでもない
-    const session = t(".code").closest(".kret") ? null : Number(t(".code").closest("[data-go]")?.dataset.go ?? peek) || null;
+    // 覗いた画面の下の枠（実施のセッションのやりとり）の塊は、実施のセッションのもの
+    const c = t(".code");
+    const session = c.closest(".kret") ? null : Number(c.closest("[data-sid]")?.dataset.sid ?? c.closest("[data-go]")?.dataset.go ?? peek) || null;
     return runIt(session, t(".code").querySelector("code").textContent);
   }
   // 計画の項目の名前：run の塊を書いた答えへ飛ぶ（カードからなら覗いてから）
@@ -3400,6 +3558,10 @@ document.addEventListener("click", (e) => {
   if (e.target.closest("[data-info-f]")) return toTurn(Number(e.target.closest("[data-info-f]").dataset.infoF));
   if (e.target.closest("[data-info-all]")) { layout.infoAll = !layout.infoAll; saveLayout(); return renderPeek(); }
   // リセット：一度目で外すカードを選び始め、二度目で外す（記録は消えず、次に話すまでは「元に戻す」で戻せる）
+  if (e.target.closest("[data-reload]")) return void location.reload();
+  if (e.target.closest("[data-tl-five]")) { layout.tlFiveOff = !layout.tlFiveOff; saveLayout(); return renderTl(); }
+  if (e.target.closest("[data-tl-back]")) { tlBack++; tlShift = (DAY / 60000) * TL_PX; return renderTl(); }
+  if (e.target.closest("[data-tl-now]")) { tlBack = 0; tlScrolled = false; return renderTl(); }
   if (e.target.closest("[data-reset-quit]")) return pickEnd();
   if (e.target.closest("[data-reset]")) {
     if (picking == null) { picking = pickFirst(); hist = false; peek = null; return render(); }
@@ -3504,6 +3666,11 @@ function connect() {
     const r = JSON.parse(e.data);
     runs.set(runKey(r.session, r.cmd), r);
     render();
+  });
+  es.addEventListener("boot", (e) => {
+    const b = JSON.parse(e.data);
+    if (boot == null) boot = b.id;
+    else if (b.id !== boot) { rebooted = b; renderTop(); }
   });
   es.addEventListener("state", (e) => {
     state = JSON.parse(e.data);

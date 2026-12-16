@@ -90,13 +90,20 @@
 //   query { session, questions, stop }     実施のセッションが ask で聞いた問い（人ではなくパネルのセッションに回す）。空なら答えが来た。
 //                                          stop は、パネルが人に聞かないと答えられないとして、実施を止めてもらった
 import { IMAGE_NAME } from "./images.js";
-import { spent, BURN } from "./timeline.js";
+import { spent, BURN, dont } from "./timeline.js";
 
 // 計画のエージェントの流れに残す行の数・人の答えを残す数
 const NOTES = 30;
+// 5h 枠の割合の移りを持つ長さ（分）：3 日
+const FIVES_KEEP = 3 * 24 * 60;
 const ANSWERS = 10;
 
 // 記号：A〜Z、そのあと AA, AB…
+// 文の中の記号（p:B）を、書いた時点のセッションの番号（p:#12）にして持つ。記号は閉じると付け替わるので、あとで読むと別のセッションを指してしまう
+const SYM_REF = /(?<![A-Za-z0-9_])p:([A-Z]{1,2})(?![A-Za-z0-9])/g;
+export const pinSyms = (state, text) => String(text ?? "").replace(SYM_REF, (m, sym) => { const x = state.sessions.find((y) => !y.hidden && y.sym === sym); return x ? `p:#${x.id}` : m; });
+// 番号で持ったものを、いまの記号に戻す（読むセッション・計画のエージェント・人の画面に渡すとき）。閉じたものは名前で書く
+export const showSyms = (state, text) => String(text ?? "").replace(/p:#(\d+)/g, (m, id) => { const x = state.sessions.find((y) => y.id === Number(id)); return !x ? m : x.hidden ? `「${x.name}」（閉じたパネル）` : `p:${x.sym}`; });
 export function symOf(n) {
   let s = "";
   for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
@@ -158,8 +165,9 @@ function useRoom(state, p) {
 // mode：二つのスイッチ。calib：実施の見込みと実際（keepAct）。予測を良くするために捨てずに全部持つ（比に使うのは done の直近 CALIB 件）
 // rate：5h 枠の減り方の実績（数えたトークンと、そのあいだに増えた割合）。spent：前の利用枠の記録から数えたトークン
 // burn：実施中でないセッションが使ったトークン（{ at（ミリ秒）, tok } の直近 BURN 分。計画の側の減り方）
+// fives：5h 枠の使った割合の移り（{ at（ミリ秒）, v（0〜1）}。変わったときだけ、直近 FIVES_KEEP 分。タイムラインに実際の線を描く）
 export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], notices: [], undo: null, settings: defaults(), call: CALL, k2: [], quota: null, links: [], room: null, rooms: [], history: [],
-  mode: { plan: true, run: false }, calib: [], rate: { tok: 0, pct: 0 }, spent: 0, burn: [], lineup: null, lineNotes: [], pask: null, panswers: [] });
+  mode: { plan: true, run: false }, calib: [], rate: { tok: 0, pct: 0 }, spent: 0, burn: [], fives: [], lineup: null, lineNotes: [], pask: null, panswers: [] });
 
 // 実施の実際を残す（実施が済んだ done・終えずに止まった back・人が計画へ戻した plan のどれでも。ひとつも捨てない）
 //   { session, name, at（始めた時刻）, end, out, est（最後の見込み）, first（最初の見込み）, act: { min, tok }, five: [始めた時の割合, 終わりの割合],
@@ -168,7 +176,7 @@ export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: []
 function stopOf(x, r) {
   if (x.queryStop) return { ask: x.queryStop, panel: true };
   if (x.asks) return { ask: x.asks.questions.map((q) => String(q.title ?? "")) };
-  const human = (x.plan ?? []).filter((it) => it.who === "human" && it.status !== "done").map((it) => it.text);
+  const human = (x.plan ?? []).filter((it) => it.who === "human" && it.status !== "done" && !dont(it)).map((it) => it.text);
   if (human.length) return { human };
   if (r.error) return { error: String(r.error).slice(0, 300) };
   if (r.stopped) return { stopped: true };
@@ -202,7 +210,7 @@ export function watched(x, it) {
 export const unwatched = (x) => (x?.status === "run" ? [] : (x?.plan ?? []).filter((it) => it.status === "wait" && it.watch && !watched(x, it)));
 
 export const held = (x) => (x.status === "wait" || x.status === "done") && !x.asks && (x.plan ?? []).some((it) => it.status === "wait")
-  && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done"));
+  && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done" && !dont(it)));
 // 一覧に出ているセッションが使っていない、いちばん若い記号
 // 一覧にあるものに加えて、いまのボード（前のリセットから）で起きて外れたもの（取り消しで外れたものなど）の記号も避ける
 // （人が答えやチャットで見た記号が、すぐ別のセッションを指さないように）
@@ -291,7 +299,7 @@ export const KINDS = {
   bind: (b) => ({ session: need(b.session, "セッション"), claude: need(b.claude, "会話") }),
   step: (b) => ({ session: need(b.session, "セッション"), what: ["tool", "think"].includes(b.what) ? b.what : "text", text: String(b.text ?? ""), ...(b.sub ? { sub: String(b.sub) } : {}),
     ...(b.id ? { id: String(b.id) } : {}), ...(b.diff ? { diff: true } : {}), ...(b.key ? { key: String(b.key) } : {}), ...(b.talk ? { talk: true } : {}) }),
-  end: (b) => ({ session: need(b.session, "セッション"), claude: b.claude ?? null, result: b.result ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.stopped ? { stopped: true } : {}), ...(b.mark ? { mark: String(b.mark) } : {}),
+  end: (b) => ({ session: need(b.session, "セッション"), claude: b.claude ?? null, result: b.result ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.stopped ? { stopped: true } : {}), ...(b.retracted ? { retracted: true } : {}), ...(b.mark ? { mark: String(b.mark) } : {}),
     ...(Array.isArray(b.lost) && b.lost.length ? { lost: b.lost.map(String) } : {}), ...(Array.isArray(b.kept) && b.kept.length ? { kept: b.kept.map(String) } : {}),
     ...(tokens(b.tok) ? { tok: tokens(b.tok) } : {}), ...(tokens(b.cum) ? { cum: tokens(b.cum) } : {}) }),
   rewind: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), ...(b.files ? { files: true } : {}) }),
@@ -313,7 +321,7 @@ export const KINDS = {
   undo: () => ({}),
   // 直送した発言を、裏で係にも読ませた答え。状態には使わず、記録に残すだけ（直送と係の判断を比べるため）
   mode: (b) => ({ ...(typeof b.plan === "boolean" ? { plan: b.plan } : {}), ...(typeof b.run === "boolean" ? { run: b.run } : {}) }),
-  stage: (b) => ({ session: need(b.session, "セッション"), to: need(["run", "plan"].includes(b.to) ? b.to : null, "移す先") }),
+  stage: (b) => ({ session: need(b.session, "セッション"), to: need(["run", "plan"].includes(b.to) ? b.to : null, "移す先"), ...(b.by === "session" ? { by: "session" } : {}), ...(b.why ? { why: String(b.why).slice(0, 200) } : {}) }),
   ready: (b) => ({ session: need(b.session, "セッション"), min: need(Number.isFinite(b.min) && b.min > 0 ? Math.round(b.min) : null, "見込みの分"),
     tok: Number.isFinite(b.tok) && b.tok > 0 ? Math.round(b.tok) : 0, after: (Array.isArray(b.after) ? b.after : []).filter(Number.isInteger), ...(b.note ? { note: String(b.note) } : {}), ...(b.spec ? { spec: String(b.spec) } : {}) }),
   go: (b) => ({ session: need(b.session, "セッション"), ...(Number.isInteger(b.exec) ? { exec: b.exec } : {}), five: Number.isFinite(b.five) ? b.five : null }),
@@ -687,6 +695,14 @@ export function step(state, r) {
       x.turn = [];
       x.endedAt = r.at;
       x.compacting = false;
+      // 付け替えた発言だけで始まったターンを dyve が止めた：答えも状態も前のまま（チャットにもカードにも出さず、流れに一行だけ）
+      if (r.retracted) {
+        x.status = x.prev?.status ?? "wait";
+        x.folded = !!x.prev?.folded;
+        x.endedAt = x.prev?.endedAt ?? x.endedAt;
+        x.flow.push({ who: "note", text: "取り消した・付け替えた発言のターンを止めた" });
+        break;
+      }
       if (r.stopped) {
         // 人が止めたものは、チャットに返さない（止めたのは人なので知っている）
         x.status = "stop";
@@ -771,7 +787,15 @@ export function step(state, r) {
       // 実施中に計画へ戻したときも、そこまでの実際を残す
       if (x.stage === "run" && x.go) keepAct(state, x, r.at, "plan");
       if (r.to === "run") { x.stage = "prep"; delete x.ready; delete x.go; delete x.act; }
-      else { delete x.stage; delete x.ready; delete x.go; }
+      else {
+        // パネルが自分で取り下げた（unready）：カードとタイムラインの流れに出す（黙って消えると、人には壊れたように見える）
+        if (r.by === "session" && x.stage) {
+          const text = `${x.sym} が実施から取り下げた${r.why ? `：${r.why}` : ""}`;
+          x.flow.push({ who: "note", text });
+          state.lineNotes = [...(state.lineNotes ?? []), { at: r.at, seq: r.seq, text }].slice(-NOTES);
+        }
+        delete x.stage; delete x.ready; delete x.go;
+      }
       break;
     }
     case "ready": {
@@ -833,6 +857,10 @@ export function step(state, r) {
       }
       if (!q || q.fiveAt !== r.fiveAt || (r.five ?? 0) !== (q.five ?? 0)) state.spent = 0;
       state.quota = { five: r.five, fiveAt: r.fiveAt, week: r.week, weekAt: r.weekAt, status: r.status, at: r.at };
+      if (r.five != null) {
+        const at = Date.parse(r.at), f = state.fives ?? [];
+        if (f.at(-1)?.v !== r.five) state.fives = [...f.filter((p) => p.at > at - FIVES_KEEP * 60000), { at, v: r.five }];
+      }
       break;
     }
     case "links":

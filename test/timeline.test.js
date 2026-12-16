@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Log } from "../src/log.js";
+import { showSyms } from "../src/state.js";
 import { lay, ratio, calibText, spent, fits, capOf } from "../src/timeline.js";
 import { answer } from "../src/mcp.js";
 
@@ -116,10 +117,17 @@ test("5h 枠の減り方：同じ枠のあいだに増えた割合を、その�
   // 計画の側の減り方（直近 30 分）が入らないよう、記録より後の時刻で見る
   const now = Date.now() + 60 * M;
   // 1% = 1000 トークン、1 分 1000 トークンなので、20% → 75% は 55 分
+  // やるだけのうちは、流すと線を越えるので、戻る時刻のあとに置く（門番もそれまで流さない）
   const l = lay(log.state, now, 3, 75);
-  assert.equal(l.cap, now + 55 * M);
   assert.equal(l.reset, 2000000000 * 1000);
-  assert.equal(lay(log.state, now, 3, null).cap, null);
+  assert.deepEqual([l.blocks[0].s, l.blocks[0].cap], [l.reset, true]);
+  assert.equal(l.cap, null);
+  // 線がなければ（計画が OFF）、いまから置く
+  assert.deepEqual([lay(log.state, now, 3, null).blocks[0].s, lay(log.state, now, 3, null).cap], [now, null]);
+  // 動きだしたら、越える時刻を見込む
+  log.add("go", { session: 1 });
+  log.state.sessions[0].go.at = new Date(now).toISOString();
+  assert.equal(lay(log.state, now, 3, 75).cap, now + 55 * M);
 });
 
 test("線を越える見込みに、計画の側（実施中でないセッション）の直近の減り方も足す", () => {
@@ -132,8 +140,11 @@ test("線を越える見込みに、計画の側（実施中でないセッシ�
   log.add("stage", { session: 1, to: "run" });
   log.add("ready", { session: 1, min: 60, tok: 60000 });
   const now = Date.now();
+  log.add("go", { session: 1 });
   // 実施の 1 分 1% と計画の側の 1 分 1% で、40% → 75% は 18 分（実施だけなら 35 分）
+  log.state.sessions[0].go.at = new Date(now).toISOString();
   assert.equal(lay(log.state, now, 3, 75).cap, now + 18 * M);
+  log.state.sessions[0].go.at = new Date(now + 60 * M).toISOString();
   assert.equal(lay(log.state, now + 60 * M, 3, 75).cap, now + 60 * M + 35 * M);
 });
 
@@ -323,4 +334,120 @@ test("戻った実施は、止まったわけを添えた薄いブロックで�
   assert.match(b.why, /途中で止まった/);
   // 6 時間より前のものは出さない
   assert.equal(lay(log.state, Date.now() + 7 * 60 * M).blocks.length, 0);
+});
+
+test("人がやる項目は、実施より前にあるものだけ流すのを止める。止めている項目をブロックに添える", () => {
+  const log = board(2);
+  for (const i of [1, 2]) { log.add("stage", { session: i, to: "run" }); log.add("ready", { session: i, min: 10, tok: 100 }); }
+  // 実施のあとにやる人の項目（マージ・リリース）は止めない
+  log.add("plan", { session: 1, items: [{ text: "spec を書く", status: "done" }, { text: "実施を待つ", status: "wait" }, { text: "マージ", status: "plan", who: "human" }, { text: "リリース", status: "plan", who: "human" }] });
+  // 実施の前に人がやる項目は止める
+  log.add("plan", { session: 2, items: [{ text: "鍵を入れる", status: "plan", who: "human" }, { text: "しない：検証の回を承認する", status: "plan", who: "human" }, { text: "実施を待つ", status: "wait" }] });
+  const l = lay(log.state, Date.parse("2026-12-14T04:00:00Z"), 2);
+  const b = (id) => l.blocks.find((x) => x.session === id);
+  assert.equal(b(1).kind, "ready");
+  assert.equal(b(1).stop, undefined);
+  assert.equal(b(2).kind, "wait");
+  assert.deepEqual(b(2).stop, { human: ["鍵を入れる"] });
+  assert.deepEqual(l.order, [1]);
+});
+
+test("実施のセッションの問いの背景は黙って切らず、長すぎれば断る。パネルと実施のあいだは、問われたターンでも relay で聞き返し・返せる", () => {
+  const { log, sent, call } = execBoard();
+  const long = call(2, "ask", { questions: [{ title: "差分", why: "あ".repeat(2100), options: [{ label: "通す" }, { label: "止める" }] }] });
+  assert.ok(long.isError);
+  assert.match(long.content[0].text, /why は 2000 字まで/);
+  assert.equal(log.state.sessions[1].query ?? null, null);
+  // 人の画面より長い背景も、パネルには全部届く
+  call(2, "ask", { questions: [{ title: "差分", why: "い".repeat(900), options: [{ label: "通す" }, { label: "止める" }] }] });
+  assert.match(log.state.said.at(-1).text, /い{900}/);
+  // パネルは、問いで起きたターンでも実施のセッションに聞き返せる
+  log.add("turn", { session: 1, says: [log.state.said.at(-1).id] });
+  assert.ok(!call(1, "relay", { to: log.state.sessions[1].sym, text: "変わる資源の数は？" }).isError);
+  const r = log.state.said.at(-1);
+  assert.deepEqual(sent.at(-1), [2, r.id]);
+  // 実施のセッションも、その伝言で起きたターンでパネルに返せる
+  log.add("turn", { session: 2, says: [r.id] });
+  assert.ok(!call(2, "relay", { to: "A", text: "12 個。消えるものはない" }).isError);
+  // 人の画面に出す問いは 600 字まで
+  assert.ok(call(1, "ask", { questions: [{ title: "案", why: "う".repeat(700), options: [{ label: "甲" }, { label: "乙" }] }] }).isError);
+});
+
+test("unready：番が来る前なら、パネルが自分の ready を取り下げてタイムラインから外せる。取り下げはカードとタイムラインに出る", () => {
+  const log = board(1);
+  assert.ok(tool(log, 1, "unready", { why: "パネルで引き継ぐ" }).isError);
+  log.add("stage", { session: 1, to: "run" });
+  log.add("ready", { session: 1, min: 10, tok: 100, spec: "表を作る" });
+  assert.ok(!tool(log, 1, "unready", { why: "パネルで引き継ぐ" }).isError);
+  const x = log.state.sessions[0];
+  assert.equal(x.stage, undefined);
+  assert.match(x.flow.at(-1).text, /取り下げた：パネルで引き継ぐ/);
+  assert.match(log.state.lineNotes.at(-1).text, /取り下げた/);
+  assert.equal(lay(log.state, Date.now(), 2).blocks.length, 0);
+  // 実施が始まっていれば、実施のセッションを止めて取り下げる
+  log.add("stage", { session: 1, to: "run" });
+  log.add("ready", { session: 1, min: 10, tok: 100, spec: "表を作る" });
+  log.add("go", { session: 1, exec: 9 });
+  const unstaged = [];
+  const r = answer(log, 1, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "unready", arguments: { why: "ここで作る" } } }, null, null, null, (id, why) => { unstaged.push([id, why]); log.add("stage", { session: id, to: "plan", by: "session", why }); }).result;
+  assert.ok(!r.isError);
+  assert.deepEqual(unstaged, [[1, "ここで作る"]]);
+  assert.equal(log.state.sessions[0].stage, undefined);
+  // 実施の実際は残る
+  assert.equal(log.state.calib.at(-1).out, "plan");
+  // 実施に移っていなければ断る
+  assert.ok(tool(log, 1, "unready", { why: "x" }).isError);
+});
+
+test("5h 枠の割合の移りを持ち、タイムラインに見込みの線を出す（戻る時刻で 0 から数え直す）", () => {
+  const log = board(1);
+  log.add("quota", { five: 0.1, fiveAt: 2e9 });
+  log.add("quota", { five: 0.1, fiveAt: 2e9 });
+  log.add("quota", { five: 0.2, fiveAt: 2e9 });
+  assert.deepEqual(log.state.fives.map((p) => p.v), [0.1, 0.2]);
+  log.add("stage", { session: 1, to: "run" });
+  log.add("ready", { session: 1, min: 60, tok: 600000, spec: "x" });
+  const now = Date.parse("2026-12-14T04:00:00Z");
+  log.state.rate = { tok: 1e6, pct: 0.1 }; // 1% あたり 10 万
+  log.state.quota = { ...log.state.quota, fiveAt: (now + 90 * M) / 1000 };
+  const l = lay(log.state, now, 2, 75);
+  assert.equal(l.proj[0].v, 0.2);
+  // 60 分で 60 万（6%）足して 26% 前後。戻る時刻の後は 0 から
+  const at60 = l.proj.find((p) => p.t === now + 60 * M);
+  assert.ok(Math.abs(at60.v - 0.26) < 0.005, String(at60.v));
+  assert.ok(l.proj.some((p) => p.t === now + 90 * M && p.v === 0));
+  assert.equal(l.cap, null);
+  // 減り方の実績がなければ、いまの点だけ
+  log.state.rate = { tok: 0, pct: 0 };
+  assert.deepEqual(lay(log.state, now, 2, 75).proj, [{ t: now, v: 0.2 }]);
+});
+
+test("5h 枠：流すと線を越えるものは戻る時刻のあとに置き、越えないものはいまから置く", () => {
+  const log = board(2);
+  for (const i of [1, 2]) log.add("stage", { session: i, to: "run" });
+  log.add("ready", { session: 1, min: 60, tok: 5000000 });
+  log.add("ready", { session: 2, min: 30, tok: 100000 });
+  const now = Date.parse("2026-12-14T04:00:00Z");
+  log.state.rate = { tok: 1e6, pct: 0.1 }; // 1% あたり 10 万
+  log.state.quota = { five: 0.5, fiveAt: (now + 120 * M) / 1000 };
+  const l = lay(log.state, now, 2, 75);
+  const b = (id) => l.blocks.find((x) => x.session === id);
+  // 50% に 50% 足すと越えるので、戻る時刻から
+  assert.deepEqual([b(1).s, b(1).cap], [now + 120 * M, true]);
+  // 1% なら越えないので、いまから
+  assert.deepEqual([b(2).s, b(2).cap], [now, undefined]);
+  // 見込みの線は、戻ったあとに 1 のぶん積み上がる
+  assert.ok(l.proj.at(-1).v > 0.4);
+});
+
+test("ready の note・spec の中の記号は番号で持ち、読むときにいまの記号に戻す（閉じたものは名前で）", () => {
+  const log = board(3);
+  for (const i of [1, 2]) log.add("stage", { session: i, to: "run" });
+  tool(log, 1, "ready", { minutes: 10, tokens: 1, note: "入口の部品は p:C も触る", spec: "p:B の後で、p:C と同じファイルを直す" });
+  assert.equal(log.state.sessions[0].ready.note, "入口の部品は p:#3 も触る");
+  assert.equal(log.state.sessions[0].ready.spec, "p:#2 の後で、p:#3 と同じファイルを直す");
+  // C を閉じたら、計画のエージェントには名前で渡る
+  log.add("reset", { sessions: [3] });
+  assert.equal(showSyms(log.state, log.state.sessions[0].ready.note), "入口の部品は 「仕事3」（閉じたパネル） も触る");
+  assert.equal(showSyms(log.state, "p:#2"), "p:B");
 });
