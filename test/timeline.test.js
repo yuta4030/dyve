@@ -379,3 +379,26 @@ test("unready：番が来る前なら、パネルが自分の ready を取り下
   log.add("go", { session: 1 });
   assert.ok(tool(log, 1, "unready", { why: "x" }).isError);
 });
+
+test("5h 枠の割合の移りを持ち、タイムラインに見込みの線を出す（戻る時刻で 0 から数え直す）", () => {
+  const log = board(1);
+  log.add("quota", { five: 0.1, fiveAt: 2e9 });
+  log.add("quota", { five: 0.1, fiveAt: 2e9 });
+  log.add("quota", { five: 0.2, fiveAt: 2e9 });
+  assert.deepEqual(log.state.fives.map((p) => p.v), [0.1, 0.2]);
+  log.add("stage", { session: 1, to: "run" });
+  log.add("ready", { session: 1, min: 60, tok: 600000, spec: "x" });
+  const now = Date.parse("2026-12-14T04:00:00Z");
+  log.state.rate = { tok: 1e6, pct: 0.1 }; // 1% あたり 10 万
+  log.state.quota = { ...log.state.quota, fiveAt: (now + 90 * M) / 1000 };
+  const l = lay(log.state, now, 2, 75);
+  assert.equal(l.proj[0].v, 0.2);
+  // 60 分で 60 万（6%）足して 26% 前後。戻る時刻の後は 0 から
+  const at60 = l.proj.find((p) => p.t === now + 60 * M);
+  assert.ok(Math.abs(at60.v - 0.26) < 0.005, String(at60.v));
+  assert.ok(l.proj.some((p) => p.t === now + 90 * M && p.v === 0));
+  assert.equal(l.cap, null);
+  // 減り方の実績がなければ、いまの点だけ
+  log.state.rate = { tok: 0, pct: 0 };
+  assert.deepEqual(lay(log.state, now, 2, 75).proj, [{ t: now, v: 0.2 }]);
+});

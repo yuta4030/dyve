@@ -94,6 +94,8 @@ import { spent, BURN, dont } from "./timeline.js";
 
 // 計画のエージェントの流れに残す行の数・人の答えを残す数
 const NOTES = 30;
+// 5h 枠の割合の移りを持つ長さ（分）：3 日
+const FIVES_KEEP = 3 * 24 * 60;
 const ANSWERS = 10;
 
 // 記号：A〜Z、そのあと AA, AB…
@@ -158,8 +160,9 @@ function useRoom(state, p) {
 // mode：二つのスイッチ。calib：実施の見込みと実際（keepAct）。予測を良くするために捨てずに全部持つ（比に使うのは done の直近 CALIB 件）
 // rate：5h 枠の減り方の実績（数えたトークンと、そのあいだに増えた割合）。spent：前の利用枠の記録から数えたトークン
 // burn：実施中でないセッションが使ったトークン（{ at（ミリ秒）, tok } の直近 BURN 分。計画の側の減り方）
+// fives：5h 枠の使った割合の移り（{ at（ミリ秒）, v（0〜1）}。変わったときだけ、直近 FIVES_KEEP 分。タイムラインに実際の線を描く）
 export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: [], notices: [], undo: null, settings: defaults(), call: CALL, k2: [], quota: null, links: [], room: null, rooms: [], history: [],
-  mode: { plan: true, run: false }, calib: [], rate: { tok: 0, pct: 0 }, spent: 0, burn: [], lineup: null, lineNotes: [], pask: null, panswers: [] });
+  mode: { plan: true, run: false }, calib: [], rate: { tok: 0, pct: 0 }, spent: 0, burn: [], fives: [], lineup: null, lineNotes: [], pask: null, panswers: [] });
 
 // 実施の実際を残す（実施が済んだ done・終えずに止まった back・人が計画へ戻した plan のどれでも。ひとつも捨てない）
 //   { session, name, at（始めた時刻）, end, out, est（最後の見込み）, first（最初の見込み）, act: { min, tok }, five: [始めた時の割合, 終わりの割合],
@@ -841,6 +844,10 @@ export function step(state, r) {
       }
       if (!q || q.fiveAt !== r.fiveAt || (r.five ?? 0) !== (q.five ?? 0)) state.spent = 0;
       state.quota = { five: r.five, fiveAt: r.fiveAt, week: r.week, weekAt: r.weekAt, status: r.status, at: r.at };
+      if (r.five != null) {
+        const at = Date.parse(r.at), f = state.fives ?? [];
+        if (f.at(-1)?.v !== r.five) state.fives = [...f.filter((p) => p.at > at - FIVES_KEEP * 60000), { at, v: r.five }];
+      }
       break;
     }
     case "links":

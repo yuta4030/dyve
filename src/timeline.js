@@ -142,30 +142,46 @@ export function lay(state, now = Date.now(), slots = 3, capPct = null) {
   // 門番の順は、始まる時刻の順（同じなら計画のエージェントの順。いま流すものは先に）
   order.sort((a, b) => (lu?.now?.includes(b) ?? false) - (lu?.now?.includes(a) ?? false) || placed.get(a).s - placed.get(b).s);
   const reset = Number.isFinite(state.quota?.fiveAt) ? state.quota.fiveAt * 1000 : null;
-  return { now, slots: free.length, blocks, pins, order, reset, cap: capAt(state, blocks, now, reset, capPct), reserve: lu?.reserve ?? null };
+  return { now, slots: free.length, blocks, pins, order, reset, cap: capAt(state, blocks, now, reset, capPct), proj: projOf(state, blocks, now, reset, capPct), reserve: lu?.reserve ?? null };
 }
 
-// 線を越える見込みの時刻：いまの割合に、実施のブロックの見込みのトークン（見込み × 実績の比）を時間に均したものと、
-// 計画の側の減り方の実績を、1 分ずつ足していく（戻る時刻を過ぎたら見ない）。トークンを割合に直すのは 5h 枠の減り方の実績
-function capAt(state, blocks, now, reset, capPct) {
+// 5h 枠の割合の見込み：いまの割合に、実施のブロックの見込みのトークン（見込み × 実績の比）を時間に均したものと、
+// 計画の側の減り方の実績を、1 分ずつ足していく。トークンを割合に直すのは 5h 枠の減り方の実績。
+// 返すもの：{ cap（線を越える見込みの時刻。越えなければ null）, proj（[{ t, v }] を STEP 分ごと。戻る時刻で 0 に戻す） }
+const STEP = 10;
+function simulate(state, blocks, now, reset, capPct, end) {
   const per = perPct(state.rate), five = state.quota?.five;
-  if (five == null || capPct == null) return null;
-  const line = capPct / 100;
-  if (five >= line) return now;
-  if (!per) return null;
+  if (five == null) return { cap: null, proj: [] };
+  const line = capPct == null ? null : capPct / 100;
+  const proj = [{ t: now, v: five }];
+  if (line != null && five >= line) return { cap: now, proj };
+  if (!per) return { cap: null, proj };
   const burn = burnRate(state, now);
-  const end = Math.min(reset ?? Infinity, now + 12 * 60 * MIN, Math.max(now, ...blocks.map((b) => b.e)));
-  let used = five;
+  let used = five, cap = null, zeroed = false;
   for (let t = now; t < end; t += MIN) {
+    // 戻る時刻を過ぎたら、0 から数え直す（線を越えるかは、戻る前だけを見る）
+    if (reset != null && !zeroed && t >= reset) { used = 0; zeroed = true; proj.push({ t: reset, v: 0 }); }
     used += burn / per / 100;
     for (const b of blocks) {
       const s = Math.max(b.s, now);
       if (t < s || t >= b.e || b.e <= s) continue;
       used += b.left / ((b.e - s) / MIN) / per / 100;
     }
-    if (used >= line) return t + MIN;
+    if (cap == null && !zeroed && line != null && used >= line) cap = t + MIN;
+    if ((t + MIN - now) % (STEP * MIN) === 0) proj.push({ t: t + MIN, v: Math.min(used, 1.5) });
   }
-  return null;
+  return { cap, proj };
+}
+// 線を越える見込みの時刻（戻る時刻を過ぎたら見ない）
+function capAt(state, blocks, now, reset, capPct) {
+  if (capPct == null) return null;
+  const end = Math.min(reset ?? Infinity, now + 12 * 60 * MIN, Math.max(now, ...blocks.map((b) => b.e)));
+  return simulate(state, blocks, now, reset, capPct, end).cap;
+}
+// タイムラインに描く見込みの線：ブロックの終わりか、いまから 4 時間の遅いほうまで（戻る時刻を越えてよい）
+function projOf(state, blocks, now, reset, capPct) {
+  const end = Math.min(now + 12 * 60 * MIN, Math.max(now + 4 * 60 * MIN, ...blocks.map((b) => b.e)));
+  return simulate(state, blocks, now, reset, capPct, end).proj;
 }
 
 // 門番が新しく流してよいか：いま動いているものと、流すもの（ids。いま始めるとして）の見込みと、計画の側の減り方を足して、
