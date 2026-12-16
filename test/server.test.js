@@ -176,6 +176,7 @@ test("ターミナルの出力から色・題・上書きした行・script の�
 
 test("ターミナルが開けなければ、そう返す", async () => {
   const log = new Log();
+  const fsm = await import("node:fs");
   const osm = await import("node:os"), pathm = await import("node:path");
   const server = createServer({ log, room: osm.tmpdir(), terminal: (f, fail) => fail("ない"), runDir: pathm.join(osm.tmpdir(), "dyve-runs-test") });
   await new Promise((r) => server.listen(0, "127.0.0.1", r));
@@ -187,6 +188,9 @@ test("ターミナルが開けなければ、そう返す", async () => {
   await fetch(`${base}/api/run`, { method: "POST", headers: { origin: base }, body: JSON.stringify({ cmd: "ls" }) });
   await until(() => events.join("").includes("event: run"));
   assert.match(events.join(""), /ターミナルを開けなかった：ない/);
+  // つないだときに、起動の印と版を送る（画面は、違う起動につなぎ直したら読み直しを出す）
+  const pkg = JSON.parse(fsm.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+  assert.match(events.join(""), new RegExp(`event: boot\ndata: \\{"id":"[^"]+","version":"${pkg.version.replace(/\./g, "\\.")}"\\}`));
   reader.cancel();
   server.closeAll();
   await pump;

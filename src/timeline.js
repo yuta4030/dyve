@@ -54,7 +54,17 @@ export function stopText(stop) {
   if (stop.stopped) return "止めた";
   return String(stop.result ?? "").replace(/\s+/g, " ").trim().slice(0, 160);
 }
-export const blocked = (x) => !!x.asks || (x.plan ?? []).some((it) => it.who === "human" && it.status !== "done");
+// 人にやらないでほしいこと（「しない：…」の人がやる項目）。済むものではないので、人の出番には数えない
+export const dont = (it) => /^しない[:：]/.test(String(it?.text ?? ""));
+// 実施の前に人の手が要る項目：済んでいない人がやる項目のうち、後ろにまだ済んでいない人以外の項目（実施を待つ項目など）があるもの。
+// 実施のあとに人がやる項目（マージ・リリースなど、計画の終わりに並ぶもの）は流すのを止めない
+export const humanBefore = (x) => {
+  const plan = x.plan ?? [];
+  const last = plan.findLastIndex((it) => it.who !== "human" && it.status !== "done");
+  // 「しない：…」（人にやらないでほしいこと）は済むものではないので数えない
+  return plan.filter((it, i) => i < last && it.who === "human" && it.status !== "done" && !dont(it)).map((it) => it.text);
+};
+export const blocked = (x) => !!x.asks || humanBefore(x).length > 0;
 
 // 実施中のものが見込みを過ぎたら、少し先に終わるとみなす
 const OVER = 5;
@@ -111,7 +121,8 @@ export function lay(state, now = Date.now(), slots = 3, capPct = null) {
     const s = Math.max(free[i], after), e = s + min * MIN;
     free[i] = e;
     const human = blocked(x);
-    const b = { session: x.id, sym: x.sym, name: x.name, slot: i, s, e, kind: human ? "wait" : hold(x) ? "hold" : "ready", min, tok, left: tok, ...(whyOf(x) ? { why: whyOf(x) } : {}) };
+    const stop = human ? (x.asks ? x.asks.questions.map((q) => q.title) : humanBefore(x)) : null;
+    const b = { session: x.id, sym: x.sym, name: x.name, slot: i, s, e, kind: human ? "wait" : hold(x) ? "hold" : "ready", min, tok, left: tok, ...(whyOf(x) ? { why: whyOf(x) } : {}), ...(stop ? { stop: { [x.asks ? "ask" : "human"]: stop } } : {}) };
     blocks.push(b);
     placed.set(x.id, b);
     if (human) pins.push({ session: x.id, sym: x.sym, at: now, kind: x.asks ? "ask" : "human" });

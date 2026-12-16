@@ -18,7 +18,7 @@ test("MCP：始まりのあいさつと道具の一覧に答え、通知には�
   assert.deepEqual(init.result.capabilities, { tools: {} });
   assert.equal(answer(log, 1, { jsonrpc: "2.0", method: "notifications/initialized" }), null);
   const list = answer(log, 1, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "plan", "done", "name", "relay", "pass", "open", "quiet", "ready", "reply"]);
+  assert.deepEqual(list.result.tools.map((t) => t.name), ["ask", "plan", "done", "name", "relay", "pass", "open", "quiet", "ready", "unready", "reply"]);
   assert.equal(answer(log, 1, { jsonrpc: "2.0", id: 3, method: "server/discover" }).error.code, -32601);
   assert.ok(TOOLS.every((t) => t.inputSchema.type === "object"));
 });

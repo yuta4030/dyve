@@ -13,7 +13,7 @@
 - `src/state.js`：記録の種類と、記録から状態を作るところ
 - `src/log.js`：追記だけの記録
 - `src/kakari.js`：係（発言の届け先を決める）
-- `src/mcp.js`：セッションと係に貸す道具（MCP の口。セッションには ask・plan・done・name・relay・pass・open・quiet・ready・reply、係には session・ask）
+- `src/mcp.js`：セッションと係に貸す道具（MCP の口。セッションには ask・plan・done・name・relay・pass・open・quiet・ready・unready・reply、係には session・ask）
 - `src/sessions.js`：セッション（Claude Code を起こし、続きを頼む）と、やるだけのパネルの spec で実施のセッションを起こす門番
 - `src/planner.js`：計画のエージェント（出来事が起きたときだけ起き、流す順番と条件を書く）
 - `src/timeline.js`：タイムライン（実施に移したパネルを、計画のエージェントの順番と条件・見込み・前後から、いつどの枠で動かすか計算で並べる。門番と画面が同じものを使う）

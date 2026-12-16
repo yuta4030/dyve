@@ -64,7 +64,7 @@ test("起こしっぱなしで発言を流し込む形。道具を絞らず、�
   // dyve の道具の口を足すときは、その道具だけ聞かずに使える
   const c = claudeArgs({ prompt: "P", mcp: "http://127.0.0.1:1/mcp/k/3" });
   assert.deepEqual(JSON.parse(c[c.indexOf("--mcp-config") + 1]), { mcpServers: { dyve: { type: "http", url: "http://127.0.0.1:1/mcp/k/3" } } });
-  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet", "mcp__dyve__open", "mcp__dyve__ready", "mcp__dyve__reply"]);
+  assert.deepEqual(c.slice(c.indexOf("--allowedTools") + 1), ["mcp__dyve__ask", "mcp__dyve__plan", "mcp__dyve__done", "mcp__dyve__name", "mcp__dyve__relay", "mcp__dyve__pass", "mcp__dyve__quiet", "mcp__dyve__open", "mcp__dyve__ready", "mcp__dyve__unready", "mcp__dyve__reply"]);
 });
 
 test("一ターン：出来事を記録し、結果で待ちになる。中で呼ばれたものは出さない。プロセスは起きたまま", async () => {
@@ -280,6 +280,17 @@ test("裏で動いているサブエージェント：始まりと終わりを�
   assert.deepEqual(p.controls.at(-1).request, { subtype: "stop_task", task_id: "t1" });
   assert.equal(log.state.sessions[0].flow.at(-1).text, "裏の 料金を調べる を止めた");
   p.emit({ type: "system", subtype: "task_notification", task_id: "t1", status: "stopped" });
+  assert.deepEqual(log.state.sessions[0].agents, []);
+});
+
+test("裏に回したサブエージェントの呼び出しが断られたら（is_error）、動いているものから外す", () => {
+  const { log, sessions, say, procs } = setup();
+  const id = sessions.open("調べ");
+  say("調べて", id);
+  const p = procs[0];
+  p.emit({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: "a1", name: "Agent", input: { description: "下調べ", run_in_background: true } }] } });
+  assert.deepEqual(log.state.sessions[0].agents, ["下調べ"]);
+  p.emit({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "a1", is_error: true, content: "権限で断られた" }] } });
   assert.deepEqual(log.state.sessions[0].agents, []);
 });
 

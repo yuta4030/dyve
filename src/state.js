@@ -90,7 +90,7 @@
 //   query { session, questions, stop }     実施のセッションが ask で聞いた問い（人ではなくパネルのセッションに回す）。空なら答えが来た。
 //                                          stop は、パネルが人に聞かないと答えられないとして、実施を止めてもらった
 import { IMAGE_NAME } from "./images.js";
-import { spent, BURN } from "./timeline.js";
+import { spent, BURN, dont } from "./timeline.js";
 
 // 計画のエージェントの流れに残す行の数・人の答えを残す数
 const NOTES = 30;
@@ -168,7 +168,7 @@ export const empty = () => ({ seq: 0, since: 0, said: [], sessions: [], chat: []
 function stopOf(x, r) {
   if (x.queryStop) return { ask: x.queryStop, panel: true };
   if (x.asks) return { ask: x.asks.questions.map((q) => String(q.title ?? "")) };
-  const human = (x.plan ?? []).filter((it) => it.who === "human" && it.status !== "done").map((it) => it.text);
+  const human = (x.plan ?? []).filter((it) => it.who === "human" && it.status !== "done" && !dont(it)).map((it) => it.text);
   if (human.length) return { human };
   if (r.error) return { error: String(r.error).slice(0, 300) };
   if (r.stopped) return { stopped: true };
@@ -202,7 +202,7 @@ export function watched(x, it) {
 export const unwatched = (x) => (x?.status === "run" ? [] : (x?.plan ?? []).filter((it) => it.status === "wait" && it.watch && !watched(x, it)));
 
 export const held = (x) => (x.status === "wait" || x.status === "done") && !x.asks && (x.plan ?? []).some((it) => it.status === "wait")
-  && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done"));
+  && !(x.plan ?? []).some((it) => it.status === "doing" || (it.who === "human" && it.status !== "done" && !dont(it)));
 // 一覧に出ているセッションが使っていない、いちばん若い記号
 // 一覧にあるものに加えて、いまのボード（前のリセットから）で起きて外れたもの（取り消しで外れたものなど）の記号も避ける
 // （人が答えやチャットで見た記号が、すぐ別のセッションを指さないように）
@@ -313,7 +313,7 @@ export const KINDS = {
   undo: () => ({}),
   // 直送した発言を、裏で係にも読ませた答え。状態には使わず、記録に残すだけ（直送と係の判断を比べるため）
   mode: (b) => ({ ...(typeof b.plan === "boolean" ? { plan: b.plan } : {}), ...(typeof b.run === "boolean" ? { run: b.run } : {}) }),
-  stage: (b) => ({ session: need(b.session, "セッション"), to: need(["run", "plan"].includes(b.to) ? b.to : null, "移す先") }),
+  stage: (b) => ({ session: need(b.session, "セッション"), to: need(["run", "plan"].includes(b.to) ? b.to : null, "移す先"), ...(b.by === "session" ? { by: "session" } : {}), ...(b.why ? { why: String(b.why).slice(0, 200) } : {}) }),
   ready: (b) => ({ session: need(b.session, "セッション"), min: need(Number.isFinite(b.min) && b.min > 0 ? Math.round(b.min) : null, "見込みの分"),
     tok: Number.isFinite(b.tok) && b.tok > 0 ? Math.round(b.tok) : 0, after: (Array.isArray(b.after) ? b.after : []).filter(Number.isInteger), ...(b.note ? { note: String(b.note) } : {}), ...(b.spec ? { spec: String(b.spec) } : {}) }),
   go: (b) => ({ session: need(b.session, "セッション"), ...(Number.isInteger(b.exec) ? { exec: b.exec } : {}), five: Number.isFinite(b.five) ? b.five : null }),
@@ -771,7 +771,15 @@ export function step(state, r) {
       // 実施中に計画へ戻したときも、そこまでの実際を残す
       if (x.stage === "run" && x.go) keepAct(state, x, r.at, "plan");
       if (r.to === "run") { x.stage = "prep"; delete x.ready; delete x.go; delete x.act; }
-      else { delete x.stage; delete x.ready; delete x.go; }
+      else {
+        // パネルが自分で取り下げた（unready）：カードとタイムラインの流れに出す（黙って消えると、人には壊れたように見える）
+        if (r.by === "session" && x.stage) {
+          const text = `${x.sym} が実施から取り下げた${r.why ? `：${r.why}` : ""}`;
+          x.flow.push({ who: "note", text });
+          state.lineNotes = [...(state.lineNotes ?? []), { at: r.at, seq: r.seq, text }].slice(-NOTES);
+        }
+        delete x.stage; delete x.ready; delete x.go;
+      }
       break;
     }
     case "ready": {

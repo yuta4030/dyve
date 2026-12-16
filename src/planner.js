@@ -3,7 +3,7 @@
 // 見込みは書き換えない。直してほしければ、わけを添えてパネルに頼む（revise）。仕事の形を組み直すときは、人に一度にまとめて聞く（ask）
 // 起きるのは：やるだけになった・済んだ・戻った・予想外のことが書かれた・見込みが線を越えそう・線で止めた・人がスイッチを切り替えた・人が問いに答えた
 import { shown } from "./state.js";
-import { lay, calibText, capOf, blocked, unstaged } from "./timeline.js";
+import { lay, calibText, capOf, blocked, humanBefore, unstaged } from "./timeline.js";
 import { questionsOf } from "./mcp.js";
 import { fileURLToPath } from "node:url";
 
@@ -71,7 +71,7 @@ export function boardText(state, now = Date.now(), slots = 3, why = []) {
     "",
     "やるだけ（流す順を決めるもの）：",
     ...(ready.length ? ready.flatMap((x) => [
-      `- ${x.sym}「${x.name}」見込み ${x.ready?.min} 分・${x.ready?.tok ?? 0} トークン${x.ready?.after?.length ? `・パネルが先にと言ったもの：${afters(x.ready.after)}` : ""}${blocked(x) ? "・人の出番が残っている（答えが来るまで流れない）" : ""}${x.room ? `・場所：${x.room}` : ""}`,
+      `- ${x.sym}「${x.name}」見込み ${x.ready?.min} 分・${x.ready?.tok ?? 0} トークン${x.ready?.after?.length ? `・パネルが先にと言ったもの：${afters(x.ready.after)}` : ""}${blocked(x) ? `・人の出番が残っている（${x.asks ? "人への質問" : humanBefore(x).join("・")}。済むまで流れない）` : ""}${x.room ? `・場所：${x.room}` : ""}`,
       ...(x.ready?.note ? [`  見込みの根拠：${clip(oneLine(x.ready.note), 200)}`] : []),
       `  spec：${clip(oneLine(x.ready?.spec ?? ""), SPEC_SHOW) || "（なし）"}`,
     ]) : ["（なし）"]),

@@ -13,6 +13,8 @@ import { saveImage, readImage } from "./images.js";
 import { review } from "./review.js";
 import { HANDOFF_NOTE } from "./sessions.js";
 import { lay, capOf } from "./timeline.js";
+// この起動の印（起動ごとに変わる）と、入っている版
+const BOOT = { id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, version: (() => { try { return JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")).version; } catch { return ""; } })() };
 
 const UI = new URL("./ui.html", import.meta.url);
 // 画面は一枚。外のものを読まず、ほかのページに埋め込ませない
@@ -375,6 +377,8 @@ export function createServer({ log, sessions = null, room = null, shell = proces
       if (route === "GET /api/events") {
         // つないだときに、いまの状態をまるごと送る。あとは増えるたびにまるごと
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+        // 起動ごとの印と版：画面は、つなぎ直した先が前と違う起動なら、読み直しを出す（版上げのあと古い画面が動き続けないように）
+        res.write(`event: boot\ndata: ${JSON.stringify(BOOT)}\n\n`);
         res.write(`event: state\ndata: ${JSON.stringify(view())}\n\n`);
         clients.add(res);
         const beat = setInterval(() => res.write(": beat\n\n"), 25000);

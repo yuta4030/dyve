@@ -324,3 +324,58 @@ test("戻った実施は、止まったわけを添えた薄いブロックで�
   // 6 時間より前のものは出さない
   assert.equal(lay(log.state, Date.now() + 7 * 60 * M).blocks.length, 0);
 });
+
+test("人がやる項目は、実施より前にあるものだけ流すのを止める。止めている項目をブロックに添える", () => {
+  const log = board(2);
+  for (const i of [1, 2]) { log.add("stage", { session: i, to: "run" }); log.add("ready", { session: i, min: 10, tok: 100 }); }
+  // 実施のあとにやる人の項目（マージ・リリース）は止めない
+  log.add("plan", { session: 1, items: [{ text: "spec を書く", status: "done" }, { text: "実施を待つ", status: "wait" }, { text: "マージ", status: "plan", who: "human" }, { text: "リリース", status: "plan", who: "human" }] });
+  // 実施の前に人がやる項目は止める
+  log.add("plan", { session: 2, items: [{ text: "鍵を入れる", status: "plan", who: "human" }, { text: "しない：検証の回を承認する", status: "plan", who: "human" }, { text: "実施を待つ", status: "wait" }] });
+  const l = lay(log.state, Date.parse("2026-12-14T04:00:00Z"), 2);
+  const b = (id) => l.blocks.find((x) => x.session === id);
+  assert.equal(b(1).kind, "ready");
+  assert.equal(b(1).stop, undefined);
+  assert.equal(b(2).kind, "wait");
+  assert.deepEqual(b(2).stop, { human: ["鍵を入れる"] });
+  assert.deepEqual(l.order, [1]);
+});
+
+test("実施のセッションの問いの背景は黙って切らず、長すぎれば断る。パネルと実施のあいだは、問われたターンでも relay で聞き返し・返せる", () => {
+  const { log, sent, call } = execBoard();
+  const long = call(2, "ask", { questions: [{ title: "差分", why: "あ".repeat(2100), options: [{ label: "通す" }, { label: "止める" }] }] });
+  assert.ok(long.isError);
+  assert.match(long.content[0].text, /why は 2000 字まで/);
+  assert.equal(log.state.sessions[1].query ?? null, null);
+  // 人の画面より長い背景も、パネルには全部届く
+  call(2, "ask", { questions: [{ title: "差分", why: "い".repeat(900), options: [{ label: "通す" }, { label: "止める" }] }] });
+  assert.match(log.state.said.at(-1).text, /い{900}/);
+  // パネルは、問いで起きたターンでも実施のセッションに聞き返せる
+  log.add("turn", { session: 1, says: [log.state.said.at(-1).id] });
+  assert.ok(!call(1, "relay", { to: log.state.sessions[1].sym, text: "変わる資源の数は？" }).isError);
+  const r = log.state.said.at(-1);
+  assert.deepEqual(sent.at(-1), [2, r.id]);
+  // 実施のセッションも、その伝言で起きたターンでパネルに返せる
+  log.add("turn", { session: 2, says: [r.id] });
+  assert.ok(!call(2, "relay", { to: "A", text: "12 個。消えるものはない" }).isError);
+  // 人の画面に出す問いは 600 字まで
+  assert.ok(call(1, "ask", { questions: [{ title: "案", why: "う".repeat(700), options: [{ label: "甲" }, { label: "乙" }] }] }).isError);
+});
+
+test("unready：番が来る前なら、パネルが自分の ready を取り下げてタイムラインから外せる。取り下げはカードとタイムラインに出る", () => {
+  const log = board(1);
+  assert.ok(tool(log, 1, "unready", { why: "パネルで引き継ぐ" }).isError);
+  log.add("stage", { session: 1, to: "run" });
+  log.add("ready", { session: 1, min: 10, tok: 100, spec: "表を作る" });
+  assert.ok(!tool(log, 1, "unready", { why: "パネルで引き継ぐ" }).isError);
+  const x = log.state.sessions[0];
+  assert.equal(x.stage, undefined);
+  assert.match(x.flow.at(-1).text, /取り下げた：パネルで引き継ぐ/);
+  assert.match(log.state.lineNotes.at(-1).text, /取り下げた/);
+  assert.equal(lay(log.state, Date.now(), 2).blocks.length, 0);
+  // 実施が始まったら取り下げられない
+  log.add("stage", { session: 1, to: "run" });
+  log.add("ready", { session: 1, min: 10, tok: 100, spec: "表を作る" });
+  log.add("go", { session: 1 });
+  assert.ok(tool(log, 1, "unready", { why: "x" }).isError);
+});
