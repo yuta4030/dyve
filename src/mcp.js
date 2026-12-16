@@ -59,6 +59,7 @@ export const TOOLS = [
                     label: { type: "string", description: "選択肢の名前（短く）" },
                     effect: { type: "string", description: "それを選ぶと何が変わるか" },
                     recommended: { type: "boolean" },
+                    stage: { type: "string", enum: ["run"], description: "実施に移すかを聞く問いの、移す選択肢にだけ \"run\" を付ける。人がそれを選ぶと、dyve がこのパネルを実施に移す（そのあと spec と見込みを書く頼みが届く）" },
                   },
                   required: ["label"],
                 },
@@ -259,7 +260,7 @@ export function questionsOf(args, lim = ASK_LIM) {
     title: clip(q?.title, 40),
     why: clip(q?.why, lim.why),
     ...(q?.multi === true ? { multi: true } : {}),
-    options: (Array.isArray(q?.options) ? q.options : []).slice(0, 6).map((o) => ({ label: clip(o?.label, 60), effect: clip(o?.effect, lim.effect), ...(o?.recommended ? { recommended: true } : {}) })).filter((o) => o.label),
+    options: (Array.isArray(q?.options) ? q.options : []).slice(0, 6).map((o) => ({ label: clip(o?.label, 60), effect: clip(o?.effect, lim.effect), ...(o?.recommended ? { recommended: true } : {}), ...(lim === ASK_LIM && o?.stage === "run" ? { stage: "run" } : {}) })).filter((o) => o.label),
   })).filter((q) => q.title && q.options.length);
 }
 
@@ -447,7 +448,7 @@ export function answer(log, session, m, send = null, pass = null, spawn = null) 
       const state = log.state;
       const me = state.sessions.find((x) => x.id === session);
       const fail = (text) => ok({ content: [{ type: "text", text }], isError: true });
-      if (!me?.stage || me.stage === "done") return fail("人がこのパネルを実施に移していないので、やるだけにはしない。人が質問で「移す」と答えても段階は移らない（移すのはカードの ⤵ のボタンだけ）。実施に移したいなら、カードの ⤵ を押すよう人に一言頼み、それまでは頼まれたことをふつうに進める");
+      if (!me?.stage || me.stage === "done") return fail("人がこのパネルを実施に移していないので、やるだけにはしない。実施に移すかは、ask で聞き、移す選択肢に stage: run を付ける（人がそれを選ぶと dyve が移し、spec を書く頼みが届く）。印のない選択肢への答えや、文での「移す」では移らない。それまでは頼まれたことをふつうに進める");
       const min = Number(args.minutes), tok = Number(args.tokens ?? 0);
       if (!Number.isFinite(min) || min <= 0) return fail("minutes に、かかる見込みの時間（分、1 以上）を書いて呼び直して");
       const spec = String(args.spec ?? "").trim();

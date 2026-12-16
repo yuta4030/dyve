@@ -391,6 +391,8 @@ main { min-height: 0; overflow-y: auto; padding: 14px; }
 .mk.s-wait { color: var(--mark); }
 .mk.who-human:not(.s-done) { color: var(--ink); }
 .mk.who-dont { color: var(--fail); }
+.asks .opt .og { display: inline-flex; margin-right: 4px; color: var(--run); vertical-align: -2px; }
+.asks .opt .og svg { width: 13px; height: 13px; }
 /* 人がやる項目の印は押せる（済みにする・戻す） */
 .mk.icon { width: auto; height: 1lh; padding: 0 2px; margin: 0 -2px; border-radius: 4px; cursor: pointer; }
 .mk.icon:hover { background: var(--soft); color: var(--wait); }
@@ -1064,6 +1066,7 @@ const L = {
   reload: "新しくなった",
   reloadVer: (v) => `${v} になった`,
   reloadTip: "dyve が起動し直した。押すと読み直して、新しい画面にする",
+  optStage: "選ぶと、このパネルを実施に移す（spec と見込みを書いてもらい、タイムラインに乗せる）",
   planDont: "人にやらないでほしいこと",
   tlCapWait: (t) => `いま流すと 5h 枠の線を越えるので、枠が戻る ${t} から（それまで流さない）`,
   tlCapNoReset: "いま流すと 5h 枠の線を越えるので、枠が戻るまで流さない",
@@ -2407,7 +2410,7 @@ function asksOf(x, keys = true) {
   return `<section class="asks" aria-label="${esc(q.title)}">
     ${head}
     <div class="q"><div class="qt">${inline(q.title)}${q.multi ? `<span class="multi">${esc(L.askMulti)}</span>` : ""}</div>${q.why ? `<div class="qw md">${withSid(x.id, () => md(q.why))}</div>` : ""}
-      <div class="opts${q.multi ? " multi" : ""}">${q.options.map((o, i) => `<button class="opt${(a.picked[a.at] ?? []).includes(o.label) ? " on" : ""}${mark && i === cur ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"><b>${o.recommended ? esc(L.best) : ""}${inline(o.label)}</b>${o.effect ? `<span>${effectOf(o.effect)}</span>` : ""}</button>`).join("")}</div>
+      <div class="opts${q.multi ? " multi" : ""}">${q.options.map((o, i) => `<button class="opt${(a.picked[a.at] ?? []).includes(o.label) ? " on" : ""}${mark && i === cur ? " cur" : ""}" data-opt="${esc(o.label)}" data-session="${x.id}"${o.stage ? ` title="${esc(L.optStage)}"` : ""}><b>${o.stage ? `<span class="og">${ICON.stageGo}</span>` : ""}${o.recommended ? esc(L.best) : ""}${inline(o.label)}</b>${o.effect ? `<span>${effectOf(o.effect)}</span>` : ""}</button>`).join("")}</div>
       <textarea class="qn${mark && cur === q.options.length ? " cur" : ""}${a.notes[a.at] ? " has" : ""}" rows="1" data-qnote="${x.id}:${a.at}" placeholder="${esc(L.askNoteShort)}" title="${esc(L.askNote)}" aria-label="${esc(L.askNote)}">${esc(a.notes[a.at] ?? "")}</textarea>
     </div></section>`;
 }

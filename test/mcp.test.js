@@ -221,6 +221,24 @@ test("MCP の口：鍵の合うものだけ答える。答えると質問を一�
   server.closeAll();
 });
 
+test("ask の選択肢に stage: run を付けられ、人がそれを選ぶと dyve がパネルを実施に移す。印のない答えでは移らない", async () => {
+  const log = setup(), sent = [], prepped = [];
+  const server = createServer({ log, mcpKey: "k", sessions: { send: (s, say) => sent.push([s, say]), prep: (id) => prepped.push(id) } });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const ask = () => call(log, "ask", { questions: [{ title: "実施", options: [{ label: "移す", stage: "run", recommended: true }, { label: "ここで作る" }] }] });
+  ask();
+  assert.deepEqual(log.state.sessions[0].asks.questions[0].options[0], { label: "移す", effect: "", recommended: true, stage: "run" });
+  const answer = (a) => fetch(`${base}/api/answer`, { method: "POST", body: JSON.stringify({ session: 1, answers: [{ q: 0, a }] }) });
+  await answer("ここで作る（移すのはあと）");
+  assert.equal(log.state.sessions[0].stage, undefined);
+  ask();
+  await answer("移す（急ぎで）");
+  assert.equal(log.state.sessions[0].stage, "prep");
+  assert.deepEqual(prepped, [1]);
+  server.closeAll();
+});
+
 test("done：終えたと言ったターンは「終了」。また話しかけると動き、次のターンは言わなければ「待ち」", () => {
   const log = setup();
   const s = log.add("say", { text: "料金調べて", to: 1 }).seq;

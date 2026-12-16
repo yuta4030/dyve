@@ -141,9 +141,14 @@ export function createServer({ log, sessions = null, room = null, shell = proces
         const rest = qs.map((_, i) => i).filter((i) => !got.some((a) => a.q === i));
         // 先に質問を残りだけにしてから渡す（ターンの頭に載せる「画面に出ている質問」が、残りになるように）
         log.add("asks", { session: x.id, questions: rest.map((i) => qs[i]), keep: rest, by: "human", answers: got.map((a) => ({ id: qs[a.q].id, title: qs[a.q].title, answer: String(a.a).trim() })) });
+        // 実施に移す選択肢（stage: "run"）を人が選んだら、段階を移す（人が押したことを根拠にする。文の答えでは移さない）
+        const picked = (a) => String(a.a).trim().replace(/\uff08[^\uff08]*\uff09$/, "").split("\u3001").map((t) => t.trim());
+        const go = !x.exec && (!x.stage || x.stage === "done" || x.stage === "back") && got.some((a) => qs[a.q].options.some((o) => o.stage === "run" && picked(a).includes(o.label)));
+        if (go) log.add("stage", { session: x.id, to: "run" });
         const left = rest.length ? `\n\nまだ答えていない問い（画面に残してある。番号は詰め直した）\n${rest.map((i, j) => `${j + 1}. ${qs[i].title}`).join("\n")}` : "";
         const record = log.add("say", { text: `質問への答え\n${lines.join("\n")}${left}`, to: x.id });
         sessions.send(x.id, record.seq);
+        if (go) sessions.prep?.(x.id);
         return json(200, { ok: true });
       }
       if (route === "POST /api/say") {
