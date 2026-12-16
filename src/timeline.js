@@ -104,6 +104,7 @@ export function lay(state, now = Date.now(), slots = 3, capPct = null) {
   const hold = (x) => !state.mode?.plan && !!lu?.hold?.includes(x.id);
   const whyOf = (x) => lu?.why?.find((w) => w.session === x.id)?.text ?? "";
   const order = [];
+  const reset = Number.isFinite(state.quota?.fiveAt) ? state.quota.fiveAt * 1000 : null;
   let rest = [...ready];
   while (rest.length) {
     // 前のものがみな置かれたもの（なければ、輪なので頭のものを置く）
@@ -111,18 +112,27 @@ export function lay(state, now = Date.now(), slots = 3, capPct = null) {
     const x = rest.find((y) => waits(y).every((id) => placed.has(id) || !ids.has(id))) ?? rest[0];
     rest = rest.filter((y) => y !== x);
     const min = Math.max(1, Math.round((x.ready?.min ?? 30) * rt)), tok = Math.round((x.ready?.tok ?? 0) * rk);
-    const after = Math.max(now, ...waits(x).map((id) => placed.get(id)?.e ?? now));
+    let after = Math.max(now, ...waits(x).map((id) => placed.get(id)?.e ?? now));
     // 始められる時刻がいちばん早い枠。並べば、空くのがいちばん遅い枠（前のものを待つあいだ、ほかの枠を空けておく）
-    let i = 0;
-    for (let j = 1; j < free.length; j++) {
-      const sj = Math.max(free[j], after), si = Math.max(free[i], after);
-      if (sj < si || (sj === si && free[j] > free[i])) i = j;
+    const pick = () => {
+      let k = 0;
+      for (let j = 1; j < free.length; j++) {
+        const sj = Math.max(free[j], after), sk = Math.max(free[k], after);
+        if (sj < sk || (sj === sk && free[j] > free[k])) k = j;
+      }
+      return k;
+    };
+    let i = pick(), s = Math.max(free[i], after), e = s + min * MIN;
+    // 5h 枠の線（門番と同じ決まり）：戻る前に流すと見込みで線を越えるなら、戻る時刻のあとに置く（門番もそれまで流さない）
+    let capWait = false;
+    if (capPct != null && (reset == null || s < reset) && capAt(state, [...blocks, { s, e, left: tok }], now, reset, capPct) != null) {
+      capWait = true;
+      if (reset != null) { after = Math.max(after, reset); i = pick(); s = Math.max(free[i], after); e = s + min * MIN; }
     }
-    const s = Math.max(free[i], after), e = s + min * MIN;
     free[i] = e;
     const human = blocked(x);
     const stop = human ? (x.asks ? x.asks.questions.map((q) => q.title) : humanBefore(x)) : null;
-    const b = { session: x.id, sym: x.sym, name: x.name, slot: i, s, e, kind: human ? "wait" : hold(x) ? "hold" : "ready", min, tok, left: tok, ...(whyOf(x) ? { why: whyOf(x) } : {}), ...(stop ? { stop: { [x.asks ? "ask" : "human"]: stop } } : {}) };
+    const b = { session: x.id, sym: x.sym, name: x.name, slot: i, s, e, kind: human ? "wait" : hold(x) ? "hold" : "ready", min, tok, left: tok, ...(whyOf(x) ? { why: whyOf(x) } : {}), ...(stop ? { stop: { [x.asks ? "ask" : "human"]: stop } } : {}), ...(capWait ? { cap: true } : {}) };
     blocks.push(b);
     placed.set(x.id, b);
     if (human) pins.push({ session: x.id, sym: x.sym, at: now, kind: x.asks ? "ask" : "human" });
@@ -141,7 +151,6 @@ export function lay(state, now = Date.now(), slots = 3, capPct = null) {
   }
   // 門番の順は、始まる時刻の順（同じなら計画のエージェントの順。いま流すものは先に）
   order.sort((a, b) => (lu?.now?.includes(b) ?? false) - (lu?.now?.includes(a) ?? false) || placed.get(a).s - placed.get(b).s);
-  const reset = Number.isFinite(state.quota?.fiveAt) ? state.quota.fiveAt * 1000 : null;
   return { now, slots: free.length, blocks, pins, order, reset, cap: capAt(state, blocks, now, reset, capPct), proj: projOf(state, blocks, now, reset, capPct), reserve: lu?.reserve ?? null };
 }
 

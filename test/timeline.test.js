@@ -116,10 +116,17 @@ test("5h 枠の減り方：同じ枠のあいだに増えた割合を、その�
   // 計画の側の減り方（直近 30 分）が入らないよう、記録より後の時刻で見る
   const now = Date.now() + 60 * M;
   // 1% = 1000 トークン、1 分 1000 トークンなので、20% → 75% は 55 分
+  // やるだけのうちは、流すと線を越えるので、戻る時刻のあとに置く（門番もそれまで流さない）
   const l = lay(log.state, now, 3, 75);
-  assert.equal(l.cap, now + 55 * M);
   assert.equal(l.reset, 2000000000 * 1000);
-  assert.equal(lay(log.state, now, 3, null).cap, null);
+  assert.deepEqual([l.blocks[0].s, l.blocks[0].cap], [l.reset, true]);
+  assert.equal(l.cap, null);
+  // 線がなければ（計画が OFF）、いまから置く
+  assert.deepEqual([lay(log.state, now, 3, null).blocks[0].s, lay(log.state, now, 3, null).cap], [now, null]);
+  // 動きだしたら、越える時刻を見込む
+  log.add("go", { session: 1 });
+  log.state.sessions[0].go.at = new Date(now).toISOString();
+  assert.equal(lay(log.state, now, 3, 75).cap, now + 55 * M);
 });
 
 test("線を越える見込みに、計画の側（実施中でないセッション）の直近の減り方も足す", () => {
@@ -132,8 +139,11 @@ test("線を越える見込みに、計画の側（実施中でないセッシ�
   log.add("stage", { session: 1, to: "run" });
   log.add("ready", { session: 1, min: 60, tok: 60000 });
   const now = Date.now();
+  log.add("go", { session: 1 });
   // 実施の 1 分 1% と計画の側の 1 分 1% で、40% → 75% は 18 分（実施だけなら 35 分）
+  log.state.sessions[0].go.at = new Date(now).toISOString();
   assert.equal(lay(log.state, now, 3, 75).cap, now + 18 * M);
+  log.state.sessions[0].go.at = new Date(now + 60 * M).toISOString();
   assert.equal(lay(log.state, now + 60 * M, 3, 75).cap, now + 60 * M + 35 * M);
 });
 
@@ -401,4 +411,22 @@ test("5h 枠の割合の移りを持ち、タイムラインに見込みの線�
   // 減り方の実績がなければ、いまの点だけ
   log.state.rate = { tok: 0, pct: 0 };
   assert.deepEqual(lay(log.state, now, 2, 75).proj, [{ t: now, v: 0.2 }]);
+});
+
+test("5h 枠：流すと線を越えるものは戻る時刻のあとに置き、越えないものはいまから置く", () => {
+  const log = board(2);
+  for (const i of [1, 2]) log.add("stage", { session: i, to: "run" });
+  log.add("ready", { session: 1, min: 60, tok: 5000000 });
+  log.add("ready", { session: 2, min: 30, tok: 100000 });
+  const now = Date.parse("2026-12-14T04:00:00Z");
+  log.state.rate = { tok: 1e6, pct: 0.1 }; // 1% あたり 10 万
+  log.state.quota = { five: 0.5, fiveAt: (now + 120 * M) / 1000 };
+  const l = lay(log.state, now, 2, 75);
+  const b = (id) => l.blocks.find((x) => x.session === id);
+  // 50% に 50% 足すと越えるので、戻る時刻から
+  assert.deepEqual([b(1).s, b(1).cap], [now + 120 * M, true]);
+  // 1% なら越えないので、いまから
+  assert.deepEqual([b(2).s, b(2).cap], [now, undefined]);
+  // 見込みの線は、戻ったあとに 1 のぶん積み上がる
+  assert.ok(l.proj.at(-1).v > 0.4);
 });

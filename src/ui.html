@@ -682,7 +682,8 @@ a .li svg { width: 12px; height: 12px; }
 .stg.st-back { color: var(--fail); }
 .act.go { color: var(--wait); }
 /* タイムライン：右に、下へ時間が進む面。列は slots と人の出番 */
-body.tl { grid-template-columns: minmax(min(280px, var(--chat, 340px)), var(--chat, 340px)) minmax(0, 1fr) 300px; }
+body.tl { grid-template-columns: minmax(min(280px, var(--chat, 340px)), var(--chat, 340px)) minmax(0, 1fr) var(--tl, 300px); }
+#tl > .split { left: -4px; }
 #tl { position: relative; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); background: var(--panel); }
 #tl .tlh, #tl .tlg { display: grid; grid-template-columns: 40px repeat(var(--slots, 3), minmax(0, 1fr)) 34px 64px; }
 #tl .tlh svg { width: 13px; height: 13px; vertical-align: -2px; }
@@ -702,6 +703,9 @@ body.tl { grid-template-columns: minmax(min(280px, var(--chat, 340px)), var(--ch
 #tl .blk.k-run { border-color: var(--run); background: color-mix(in srgb, var(--run) 10%, var(--panel)); }
 #tl .blk.k-ready { border-color: var(--wait); background: color-mix(in srgb, var(--wait) 8%, var(--panel)); }
 #tl .blk.k-wait, #tl .blk.k-hold { border-style: dashed; color: var(--sub); }
+#tl .blk.capw { border-top: 2px solid var(--mark); }
+#tl .blk .cw { display: inline-flex; color: var(--mark); margin-right: 2px; vertical-align: -1px; }
+#tl .blk .cw svg { width: 11px; height: 11px; }
 #tl .blk.k-done { border-color: color-mix(in srgb, var(--run) 35%, var(--line)); color: var(--sub); opacity: .75; }
 #tl .blk.k-drop { border-style: dotted; color: var(--sub); opacity: .55; }
 #tl .blk.gone { cursor: default; }
@@ -1061,6 +1065,8 @@ const L = {
   reloadVer: (v) => `${v} になった`,
   reloadTip: "dyve が起動し直した。押すと読み直して、新しい画面にする",
   planDont: "人にやらないでほしいこと",
+  tlCapWait: (t) => `いま流すと 5h 枠の線を越えるので、枠が戻る ${t} から（それまで流さない）`,
+  tlCapNoReset: "いま流すと 5h 枠の線を越えるので、枠が戻るまで流さない",
   tlStopAsk: "質問の答えを待っている：",
   tlStopPanel: "パネルに聞いて止めた：",
   tlStopErr: "失敗：",
@@ -1626,7 +1632,7 @@ const chipBtn = (attrs, icon, label, title = label, cls = "") => `<button class=
 const layout = (() => { try { return JSON.parse(localStorage.getItem("dyve.layout")) ?? {}; } catch { return {}; } })();
 const saveLayout = () => { try { localStorage.setItem("dyve.layout", JSON.stringify(layout)); } catch {} };
 const applyLayout = () => {
-  for (const k of ["chat", "side", "card", "inset"]) layout[k] ? document.documentElement.style.setProperty(`--${k}`, `${layout[k]}px`) : document.documentElement.style.removeProperty(`--${k}`);
+  for (const k of ["chat", "side", "card", "inset", "tl"]) layout[k] ? document.documentElement.style.setProperty(`--${k}`, `${layout[k]}px`) : document.documentElement.style.removeProperty(`--${k}`);
   // カードの中身の行の数：幅とともに高さも伸ばすので、面積に合わせて増やす
   layout.card ? document.documentElement.style.setProperty("--lines", linesOf(layout.card)) : document.documentElement.style.removeProperty("--lines");
 };
@@ -1638,7 +1644,7 @@ applyLayout();
 $("[data-split=chat]").title = L.split;
 // 取っ手を引く：取っ手が指の下に来るように幅を合わせる（右のパネルは真ん中寄せで動きが半分になるので、何度か寄せる）
 let drag = null, from = null, dragged = false;
-const MIN = { chat: 220, side: 180, card: 200 }, MAX = { chat: () => innerWidth - 360, side: () => 640, card: () => Math.max(200, $("#cards").clientWidth) };
+const MIN = { chat: 220, side: 180, card: 200, tl: 240 }, MAX = { chat: () => innerWidth - 360, side: () => 640, card: () => Math.max(200, $("#cards").clientWidth), tl: () => Math.max(240, innerWidth - $("#chat").getBoundingClientRect().width - 320) };
 document.addEventListener("pointerdown", (e) => {
   const h = e.target.closest?.("[data-split]");
   if (!h || e.button !== 0) return;
@@ -1904,7 +1910,7 @@ const stageBtn = (x) => (x.exec != null ? "" : staged(x)
   ? iconBtn(`data-stage="${x.id}" data-to="plan"`, ICON.stageBack, L.stageBack, "act")
   : iconBtn(`data-stage="${x.id}" data-to="run"`, ICON.stageGo, L.stageGo, "act go"));
 // 流れないわけ（人の出番：どの問い・どの項目か）を一行に
-const stopLine = (b) => (b?.stop ? `\n${b.stop.ask ? L.tlStopAsk : L.tlStopHuman}${(b.stop.ask ?? b.stop.human).join("\u30fb")}` : "");
+const stopLine = (b) => (b?.stop ? `\n${b.stop.ask ? L.tlStopAsk : L.tlStopHuman}${(b.stop.ask ?? b.stop.human).join("\u30fb")}` : "") + (b?.cap ? `\n${state.line?.reset ? L.tlCapWait(hm(state.line.reset)) : L.tlCapNoReset}` : "");
 // 段階の印：やるだけ・実施中は始まる時刻を添える
 function stageOf(x) {
   // 実施のセッション：どのパネルの実施か（押すとパネルを覗く）
@@ -1981,7 +1987,7 @@ function renderTl() {
   // トークンの多さ：見えているブロックのうちいちばん多いものを満ちた幅に
   const maxTok = Math.max(1, ...line.blocks.map((b) => b.tok || 0), ...pastB.map((p) => p.c.act?.tok || 0));
   const tk = (n) => (n > 0 ? `<i class="tk" style="width:${Math.max(4, Math.round((n / maxTok) * 100))}%"></i>` : "");
-  const blk = (b) => `<div class="blk k-${b.kind}" data-go="${b.session}" style="top:${y(b.s) + 1}px;height:${Math.max(14, y(b.e) - y(b.s) - 2)}px" title="${esc(L.stageAt(`${b.sym}「${b.name}」${L.stageNames[b.kind]}`, hm(b.s), hm(b.e), b.min, b.tok ? L.tokOf(b.tok) : "") + stopLine(b) + (b.why ? `\n${b.why}` : ""))}"><b>${esc(b.sym)}</b>${esc(b.name)}<span class="t">${esc(hm(b.s))}–${esc(hm(b.e))}${b.tok ? `\u30fb${esc(tokShort(b.tok))}` : ""}</span>${tk(b.tok)}</div>`;
+  const blk = (b) => `<div class="blk k-${b.kind}${b.cap ? " capw" : ""}" data-go="${b.session}" style="top:${y(b.s) + 1}px;height:${Math.max(14, y(b.e) - y(b.s) - 2)}px" title="${esc(L.stageAt(`${b.sym}「${b.name}」${L.stageNames[b.kind]}`, hm(b.s), hm(b.e), b.min, b.tok ? L.tokOf(b.tok) : "") + stopLine(b) + (b.why ? `\n${b.why}` : ""))}"><b>${esc(b.sym)}</b>${b.cap ? `<span class="cw">${ICON.gauge}</span>` : ""}${esc(b.name)}<span class="t">${esc(hm(b.s))}–${esc(hm(b.e))}${b.tok ? `\u30fb${esc(tokShort(b.tok))}` : ""}</span>${tk(b.tok)}</div>`;
   // 実績のブロック：押すと、そのパネルがまだあれば覗く
   const pblk = (p) => {
     const x = ses(p.c.session), go = x && !x.hidden ? ` data-go="${x.id}"` : "";
@@ -2003,7 +2009,8 @@ function renderTl() {
   // 計画のエージェント：人への問い（押して答える）と、変えたところと理由の流れ（新しいものを上に 3 行）
   const pq = (state.pask?.questions ?? []).map((q, i) => `<div class="pq" title="${esc(L.tlPask)}"><b title="${esc(q.why ?? "")}">${esc(q.title)}</b><div class="opts">${q.options.map((o) => chipBtn(`data-pans="${i}" data-a="${esc(o.label)}"`, o.recommended ? ICON.best : "", o.label, o.effect || o.label, `small${o.recommended ? " best" : ""}`)).join("")}</div></div>`).join("");
   const pn = (state.lineNotes ?? []).slice(-3).reverse().map((n) => `<div class="pn${n.error ? " err" : ""}" title="${esc(n.error ? L.tlNoteErr : L.tlPlanner)}"><span class="k">${ICON.brain}</span><time>${esc(hm(Date.parse(n.at)))}</time><span>${esc(n.text)}</span></div>`).join("");
-  paint(el, head + body + (pq || pn ? `<div class="tlp">${pq}${pn}</div>` : ""));
+  // 左の境目の取っ手：引いて幅を変える（ダブルクリックで既定の幅）
+  paint(el, `<div class="split" data-split="tl" title="${esc(L.split)}"></div>` + head + body + (pq || pn ? `<div class="tlp">${pq}${pn}</div>` : ""));
   const b = el.querySelector(".tlb");
   // はじめて出したときは、今が上のほうに来るように送る（あとは人が送った位置を保つ。さかのぼったら、足した高さぶん送って見ていたところを保つ）
   if (b && !tlScrolled) { b.scrollTop = Math.max(0, y(line.now) - 40); tlScrolled = true; }
