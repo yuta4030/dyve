@@ -193,13 +193,36 @@ test("取り消す：空きを待っているなら渡さず、答えている�
   assert.equal(procs.length, 1, "取り消したものは渡さない");
   assert.equal(log.state.said.find((p) => p.id === y).canceled, true);
   assert.equal(sessions.cancel(x), false);
+  // 二つの発言で動いているターンなら、止めずに知らせる
   const z = say("税込みも", a);
+  say("年払いも", a);
   assert.ok(sessions.cancel(z));
   await tick();
   assert.ok(!procs[0].killed);
   assert.match(procs[0].writes.at(-1), /^［dyve：人が、さっき届いた発言「税込みも」を取り消した。その頼みは進めない/);
   assert.equal(log.state.sessions[0].status, "run");
   assert.equal(log.state.sessions[0].flow.at(-1).text, "取り消した");
+});
+
+test("取り消した・付け替えた発言だけで始まったターンは、裏で何も動いていなければ止め、前の答えと状態に戻す。止まるまでに届いた発言は待たせて渡す", async () => {
+  const { log, sessions, say, procs, answer, tick } = setup();
+  const a = sessions.open("a");
+  say("一つめ", a);
+  await answer(0, "前の答え");
+  const z = say("別件の頼み", a);
+  assert.ok(sessions.cancel(z));
+  await tick();
+  assert.deepEqual(procs[0].controls.at(-1).request, { subtype: "interrupt" });
+  const n = procs[0].writes.length;
+  say("続きを", a);
+  assert.equal(procs[0].writes.length, n, "止まるまで待たせる");
+  procs[0].emit({ type: "result", subtype: "error_during_execution", is_error: true, session_id: "c0" });
+  await tick();
+  const x = log.state.sessions[0];
+  assert.equal(x.last, "前の答え");
+  assert.ok(x.flow.some((f) => f.text === "取り消した・付け替えた発言のターンを止めた"));
+  assert.equal(log.state.chat.filter((c) => c.reply).length, 1);
+  assert.equal(body(procs[0].writes.at(-1)), "続きを");
 });
 
 test("取り消して発言が一つもなくなったセッションは、一覧から外す", async () => {
@@ -221,7 +244,8 @@ test("届け先を変える：前のセッションは止めずに、その発�
   assert.ok(sessions.move(s, a));
   await tick();
   assert.ok(!procs[1].killed);
-  assert.match(procs[1].writes.at(-1), /「年払いも」を A「料金」へ付け替えた。その頼みは進めない/);
+  // その発言だけで起きたターンなので、知らせずに止める
+  assert.deepEqual(procs[1].controls.at(-1).request, { subtype: "interrupt" });
   assert.equal(body(procs[0].writes.at(-1)), "年払いも");
   const st = log.state;
   assert.equal(st.said.find((p) => p.id === s).session, a);
@@ -984,8 +1008,10 @@ test("人の付け替えの知らせは、その発言だけに当たると書�
   await answer(0);
   const wrong = sessions.open("年払い");
   const s = say("年払いも", wrong);
+  say("月払いも", wrong);
   sessions.move(s, a);
   await tick();
+  assert.match(procs[1].writes.at(-1), /「年払いも」を A「料金」へ付け替えた。その頼みは進めない/);
   assert.match(procs[1].writes.at(-1), /この知らせは、この発言だけに当たる。ほかの頼み（このあと届く発言も）/);
 });
 

@@ -299,7 +299,7 @@ export const KINDS = {
   bind: (b) => ({ session: need(b.session, "セッション"), claude: need(b.claude, "会話") }),
   step: (b) => ({ session: need(b.session, "セッション"), what: ["tool", "think"].includes(b.what) ? b.what : "text", text: String(b.text ?? ""), ...(b.sub ? { sub: String(b.sub) } : {}),
     ...(b.id ? { id: String(b.id) } : {}), ...(b.diff ? { diff: true } : {}), ...(b.key ? { key: String(b.key) } : {}), ...(b.talk ? { talk: true } : {}) }),
-  end: (b) => ({ session: need(b.session, "セッション"), claude: b.claude ?? null, result: b.result ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.stopped ? { stopped: true } : {}), ...(b.mark ? { mark: String(b.mark) } : {}),
+  end: (b) => ({ session: need(b.session, "セッション"), claude: b.claude ?? null, result: b.result ?? null, ...(b.error ? { error: String(b.error) } : {}), ...(b.stopped ? { stopped: true } : {}), ...(b.retracted ? { retracted: true } : {}), ...(b.mark ? { mark: String(b.mark) } : {}),
     ...(Array.isArray(b.lost) && b.lost.length ? { lost: b.lost.map(String) } : {}), ...(Array.isArray(b.kept) && b.kept.length ? { kept: b.kept.map(String) } : {}),
     ...(tokens(b.tok) ? { tok: tokens(b.tok) } : {}), ...(tokens(b.cum) ? { cum: tokens(b.cum) } : {}) }),
   rewind: (b) => ({ session: need(b.session, "セッション"), say: need(b.say, "発言"), ...(b.files ? { files: true } : {}) }),
@@ -695,6 +695,14 @@ export function step(state, r) {
       x.turn = [];
       x.endedAt = r.at;
       x.compacting = false;
+      // 付け替えた発言だけで始まったターンを dyve が止めた：答えも状態も前のまま（チャットにもカードにも出さず、流れに一行だけ）
+      if (r.retracted) {
+        x.status = x.prev?.status ?? "wait";
+        x.folded = !!x.prev?.folded;
+        x.endedAt = x.prev?.endedAt ?? x.endedAt;
+        x.flow.push({ who: "note", text: "取り消した・付け替えた発言のターンを止めた" });
+        break;
+      }
       if (r.stopped) {
         // 人が止めたものは、チャットに返さない（止めたのは人なので知っている）
         x.status = "stop";

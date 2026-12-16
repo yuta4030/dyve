@@ -366,7 +366,8 @@ export class Sessions {
   send(session, say) {
     if (!this.log.state.sessions.some((x) => x.id === session)) return false;
     const p = this.procs.get(session);
-    if (!p?.stopping && (p?.busy || this.busy() < this.slots)) this.deliver(session, [say]);
+    // 止めている（interrupt を待っている）あいだに届いた発言は、止まるまで待たせる
+    if (!p?.stopping && !p?.retracting && (p?.busy || this.busy() < this.slots)) this.deliver(session, [say]);
     else {
       if (!this.pending.has(session)) this.pending.set(session, []);
       this.pending.get(session).push(say);
@@ -377,7 +378,7 @@ export class Sessions {
   pump() {
     for (const [session, says] of this.pending) {
       if (this.busy() >= this.slots) return;
-      if (this.procs.get(session)?.stopping) continue;
+      if (this.procs.get(session)?.stopping || this.procs.get(session)?.retracting) continue;
       this.pending.delete(session);
       this.deliver(session, says);
     }
@@ -589,7 +590,11 @@ export class Sessions {
         p.compacting = false;
         // MCP のつながりは起きたときのものなので、ターンの終わりに読み直す（あとからつながった・切れたものに追いつく）
         this.mcpStatus(session);
-        if (p.stopping) {
+        if (p.retracting) {
+          p.retracting = false;
+          this.log.add("end", { session, claude: p.claude, retracted: true, mark: p.mark, ...tok });
+        }
+        else if (p.stopping) {
           p.stopping = false;
           this.log.add("end", { session, claude: p.claude, stopped: true, mark: p.mark, kept: [...p.live.values()] });
         }
@@ -619,6 +624,7 @@ export class Sessions {
       p.live.clear();
       if (p.stopped) this.log.add("end", { session, claude: p.claude, stopped: true, mark: p.mark, lost });
       // interrupt を待っているあいだに落ちたら、止めたことにする
+      else if (p.retracting) this.log.add("end", { session, claude: p.claude, retracted: true, mark: p.mark });
       else if (p.stopping) this.log.add("end", { session, claude: p.claude, stopped: true, mark: p.mark, lost });
       else if (lost.length) sync();
       // 答えている途中で落ちたら、そうとわかるように終わらせる（しばらく使わなくて閉じたときは何も書かない）
@@ -918,7 +924,8 @@ export class Sessions {
   }
 
   // 発言をセッションから引き上げる：空きを待っているなら外す。いま答えているところなら、セッションは止めずに、その発言は進めないよう知らせる
-  // （止めると、ほかの発言のために動いているサブエージェントや、出していた質問までなくなるため）
+  // （止めると、ほかの発言のために動いているサブエージェントや、出していた質問までなくなるため）。
+  // ただし、その発言だけで始まったターンで裏に何も動いていなければ、ターンごと止めて、前の答えと状態に戻す
   // why：知らせに書く、人がしたこと
   withdraw(say, why = "取り消した") {
     for (const [session, q] of this.pending) {
@@ -937,6 +944,11 @@ export class Sessions {
       // その発言だけで始まったターンの間に質問が変わっていたら、ターンの前の質問に戻す（届け間違いの発言で下げた・出し直したもの）
       const back = only && x && (x.asks ?? null) !== (x.turnAsks ?? null);
       if (back) this.log.add("asks", { session, questions: x.turnAsks?.questions ?? [], by: "dyve" });
+      // その発言だけで始まったターンで、裏で何も動いていなければ、ターンごと止める（「進めていません」と答えるだけのターンを回さない）
+      if (only && !p.live.size && !p.stopping && this.control(session, { subtype: "interrupt" }, () => {})) {
+        p.retracting = true;
+        return;
+      }
       this.put(p, `［dyve：人が、さっき届いた発言「${clip(oneLine(s?.fair ?? s?.text), 60)}」を${/^[A-Z]/.test(why) ? " " : ""}${why}。その頼みは進めない。そのために始めたことがあれば、そこでやめる。${back ? "そのあと出し直したり下げたりした質問は、dyve が元に戻した。" : ""}この知らせは、この発言だけに当たる。ほかの頼み（このあと届く発言も）や、裏で動いているサブエージェントは、そのまま続ける］`);
       return;
     }
