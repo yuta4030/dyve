@@ -14,7 +14,7 @@
 // 係には /mcp/<鍵>/kakari を渡す（session：セッションのやり取りを読む。ask：届け先を人に聞く）
 // 鍵は起動ごとに作る（ほかのプロセスから書かれないように）
 
-import { shown } from "./state.js";
+import { shown, pinSyms } from "./state.js";
 import { calibText, unstaged } from "./timeline.js";
 
 // ask の題の長さ（画面で切れずに読める）・伝言の長さ
@@ -459,7 +459,8 @@ export function answer(log, session, m, send = null, pass = null, spawn = null) 
       const unknown = syms.filter((_, i) => !after[i]);
       if (unknown.length) return fail(`その記号のセッションは一覧にない：${unknown.join("・")}。ターンの頭の［dyve：…］の一覧から選んで`);
       if (after.some((x) => x.id === session)) return fail("after に自分が入っている");
-      log.add("ready", { session, min, tok: Number.isFinite(tok) ? tok : 0, after: after.map((x) => x.id), ...(args.note ? { note: clip(args.note, 200) } : {}), ...(spec ? { spec } : {}) });
+      // note・spec の中の記号は、いまの番号にして持つ（記号は閉じると付け替わり、計画のエージェントや実施のセッションが別のものと読む）
+      log.add("ready", { session, min, tok: Number.isFinite(tok) ? tok : 0, after: after.map((x) => x.id), ...(args.note ? { note: pinSyms(state, clip(args.note, 200)) } : {}), ...(spec ? { spec: pinSyms(state, spec) } : {}) });
       const now = log.state.sessions.find((x) => x.id === session);
       const left = now?.asks ? "。画面の質問に人が答えるまでは、番が来ても動かさない" : "";
       // after のうち実施に移っていないものは待たない（黙って受けると、待っていると読まれる）

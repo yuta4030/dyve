@@ -99,6 +99,11 @@ const FIVES_KEEP = 3 * 24 * 60;
 const ANSWERS = 10;
 
 // 記号：A〜Z、そのあと AA, AB…
+// 文の中の記号（p:B）を、書いた時点のセッションの番号（p:#12）にして持つ。記号は閉じると付け替わるので、あとで読むと別のセッションを指してしまう
+const SYM_REF = /(?<![A-Za-z0-9_])p:([A-Z]{1,2})(?![A-Za-z0-9])/g;
+export const pinSyms = (state, text) => String(text ?? "").replace(SYM_REF, (m, sym) => { const x = state.sessions.find((y) => !y.hidden && y.sym === sym); return x ? `p:#${x.id}` : m; });
+// 番号で持ったものを、いまの記号に戻す（読むセッション・計画のエージェント・人の画面に渡すとき）。閉じたものは名前で書く
+export const showSyms = (state, text) => String(text ?? "").replace(/p:#(\d+)/g, (m, id) => { const x = state.sessions.find((y) => y.id === Number(id)); return !x ? m : x.hidden ? `「${x.name}」（閉じたパネル）` : `p:${x.sym}`; });
 export function symOf(n) {
   let s = "";
   for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;

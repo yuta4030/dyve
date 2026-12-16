@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Log } from "../src/log.js";
+import { showSyms } from "../src/state.js";
 import { lay, ratio, calibText, spent, fits, capOf } from "../src/timeline.js";
 import { answer } from "../src/mcp.js";
 
@@ -429,4 +430,16 @@ test("5h 枠：流すと線を越えるものは戻る時刻のあとに置き�
   assert.deepEqual([b(2).s, b(2).cap], [now, undefined]);
   // 見込みの線は、戻ったあとに 1 のぶん積み上がる
   assert.ok(l.proj.at(-1).v > 0.4);
+});
+
+test("ready の note・spec の中の記号は番号で持ち、読むときにいまの記号に戻す（閉じたものは名前で）", () => {
+  const log = board(3);
+  for (const i of [1, 2]) log.add("stage", { session: i, to: "run" });
+  tool(log, 1, "ready", { minutes: 10, tokens: 1, note: "入口の部品は p:C も触る", spec: "p:B の後で、p:C と同じファイルを直す" });
+  assert.equal(log.state.sessions[0].ready.note, "入口の部品は p:#3 も触る");
+  assert.equal(log.state.sessions[0].ready.spec, "p:#2 の後で、p:#3 と同じファイルを直す");
+  // C を閉じたら、計画のエージェントには名前で渡る
+  log.add("reset", { sessions: [3] });
+  assert.equal(showSyms(log.state, log.state.sessions[0].ready.note), "入口の部品は 「仕事3」（閉じたパネル） も触る");
+  assert.equal(showSyms(log.state, "p:#2"), "p:B");
 });

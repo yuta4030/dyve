@@ -5,7 +5,7 @@ import { readImage } from "./images.js";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
-import { cancelable, rewindable, shown, unwatched } from "./state.js";
+import { cancelable, rewindable, shown, unwatched, showSyms } from "./state.js";
 import { withUser, userPart } from "./user.js";
 import { rulesPart, k2Of, k2Proposal } from "./k2down.js";
 import { callIn } from "./kakari.js";
@@ -319,7 +319,7 @@ export class Sessions {
     if (!x || x.stage !== "ready") return null;
     const id = this.open(x.name, false, x.room ?? null, panel);
     this.log.add("go", { session: panel, exec: id, five: this.log.state.quota?.five ?? null });
-    const r = this.log.add("say", { text: x.ready?.spec || x.goal || x.name, to: id, by: panel, exec: true });
+    const r = this.log.add("say", { text: (x.ready?.spec && showSyms(this.log.state, x.ready.spec)) || x.goal || x.name, to: id, by: panel, exec: true });
     this.send(id, r.seq);
     return id;
   }
