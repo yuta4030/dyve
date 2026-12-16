@@ -434,7 +434,12 @@ export class Sessions {
     const finishNote = this.finishing?.get(session);
     this.finishing?.delete(session);
     const finish = finishNote ? `\n${finishNote}` : "";
-    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${sameRoom(this.log.state, session, this.room)}${cut}${asked}${checked ? `\n${checked}` : ""}${dropped ? `\n${dropped}` : ""}${watchedNote}${temp}${posted}${renewed}${ruled}${finish}`;
+    // 実施に移っているパネル：人の頼みで自分が手を動かすなら、先に unready で外すよう毎ターン知らせる（外さないと、番が来て実施のセッションが同じ作業を始める）
+    const ex = x.stage === "run" && x.go?.exec != null ? this.log.state.sessions.find((y) => y.id === x.go.exec) : null;
+    const staged = x.stage === "prep" || x.stage === "ready"
+      ? "\n［dyve：このパネルは実施に移してあり、dyve が番を回すと実施のセッションが spec をやる。人に頼まれてこのパネルで同じ作業をするなら、手を動かす前に dyve の unready で取り下げる（人にボタンを頼まない）］"
+      : x.stage === "run" ? `\n［dyve：このパネルの spec を、いま実施のセッション${ex ? ` ${ex.sym}` : ""}がやっている。人に頼まれてこのパネルで同じ作業を引き取るなら、手を動かす前に dyve の unready で実施を止めて取り下げる（人にボタンを頼まない）］` : "";
+    const head = `［dyve：このセッションは ${x.sym}「${x.name}」。${rosterOf(this.log.state, session)}］${sameRoom(this.log.state, session, this.room)}${staged}${cut}${asked}${checked ? `\n${checked}` : ""}${dropped ? `\n${dropped}` : ""}${watchedNote}${temp}${posted}${renewed}${ruled}${finish}`;
     // 貼った画像は、文のあとに画像として添える
     const images = says.flatMap((id) => this.log.state.said.find((r) => r.id === id)?.images ?? []).map((n) => readImage(this.images, n)).filter(Boolean);
     this.put(p, images.length

@@ -1200,3 +1200,16 @@ test("実施が済んだ・戻ったら、パネルに結果（最後の答え�
   assert.ok(panel);
   assert.match(panel.writes.at(-1), /足りているかを[\s\S]*確かめる/);
 });
+
+test("実施に移っているパネルには、毎ターンの頭で、自分で作るなら先に unready で取り下げるよう知らせる", () => {
+  const { log, sessions, say, procs } = setup();
+  const id = sessions.open("料金");
+  log.add("stage", { session: id, to: "run" });
+  log.add("ready", { session: id, min: 10, tok: 100, spec: "表を作る" });
+  say("やっぱりここで作って", id);
+  assert.match(procs[0].writes.at(-1), /実施に移してあり[\s\S]*unready で取り下げる（人にボタンを頼まない）/);
+  // 計画のパネルには出さない
+  const other = sessions.open("ほか");
+  say("調べて", other);
+  assert.doesNotMatch(procs[1].writes.at(-1), /unready/);
+});

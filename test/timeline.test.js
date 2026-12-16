@@ -384,10 +384,18 @@ test("unready：番が来る前なら、パネルが自分の ready を取り下
   assert.match(x.flow.at(-1).text, /取り下げた：パネルで引き継ぐ/);
   assert.match(log.state.lineNotes.at(-1).text, /取り下げた/);
   assert.equal(lay(log.state, Date.now(), 2).blocks.length, 0);
-  // 実施が始まったら取り下げられない
+  // 実施が始まっていれば、実施のセッションを止めて取り下げる
   log.add("stage", { session: 1, to: "run" });
   log.add("ready", { session: 1, min: 10, tok: 100, spec: "表を作る" });
-  log.add("go", { session: 1 });
+  log.add("go", { session: 1, exec: 9 });
+  const unstaged = [];
+  const r = answer(log, 1, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "unready", arguments: { why: "ここで作る" } } }, null, null, null, (id, why) => { unstaged.push([id, why]); log.add("stage", { session: id, to: "plan", by: "session", why }); }).result;
+  assert.ok(!r.isError);
+  assert.deepEqual(unstaged, [[1, "ここで作る"]]);
+  assert.equal(log.state.sessions[0].stage, undefined);
+  // 実施の実際は残る
+  assert.equal(log.state.calib.at(-1).out, "plan");
+  // 実施に移っていなければ断る
   assert.ok(tool(log, 1, "unready", { why: "x" }).isError);
 });
 

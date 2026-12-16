@@ -211,7 +211,7 @@ export const TOOLS = [
   {
     name: "unready",
     description: [
-      "自分が ready で出したものを取り下げ、タイムラインの並びから外す（パネルは計画に戻る）。番が来て実施が始まる前だけ取り下げられる。",
+      "自分が ready で出したものを取り下げ、タイムラインの並びから外す（パネルは計画に戻る）。実施がもう始まっていれば、実施のセッションを止めて取り下げる（そこまでの実際は残る）。",
       "使うのは、人が「パネルで引き継いで」「実施はやめて」と言ったときや、spec の前提が崩れて実施に流すべきでなくなったとき。外したことは人のカードとタイムラインに出る。",
     ].join(""),
     inputSchema: { type: "object", properties: { why: { type: "string", description: "取り下げるわけ（一行）" } }, required: ["why"] },
@@ -309,7 +309,8 @@ function rpc(m, tools, call) {
 // セッションの道具の口に答える。返すのは送り返すもの（通知なら null）
 // send(to, say)：伝言（relay）を宛先のセッションに渡す。pass(say, to)：人の発言を宛先へ回す（to はセッションの番号か "new"。回せたら true）
 // spawn(text, name)：頼み文で新しいセッションを起こす（起こしたセッションの番号。起こせなければ null）
-export function answer(log, session, m, send = null, pass = null, spawn = null) {
+// unstage(session)：実施中のパネルを計画に戻す（実施のセッションを止める。人がカードで計画に戻すのと同じ）
+export function answer(log, session, m, send = null, pass = null, spawn = null, unstage = null) {
   return rpc(m, TOOLS, (name, args, ok, fail) => {
     if (!log.state.sessions.some((x) => x.id === session)) return fail(-32602, "そのセッションはない");
     if (name === "ask") {
@@ -471,8 +472,13 @@ export function answer(log, session, m, send = null, pass = null, spawn = null) 
     if (name === "unready") {
       const me = log.state.sessions.find((x) => x.id === session);
       const why = clip(String(args.why ?? "").replace(/\s+/g, " ").trim(), 120);
-      if (me?.stage === "run") return ok({ content: [{ type: "text", text: "もう実施が始まっているので取り下げられない。止めるなら、人にカードの実施の一行の止めるボタンを頼む" }], isError: true });
-      if (me?.stage !== "prep" && me?.stage !== "ready") return ok({ content: [{ type: "text", text: "取り下げる ready がない（実施に移っていない）" }], isError: true });
+      if (me?.stage !== "prep" && me?.stage !== "ready" && me?.stage !== "run") return ok({ content: [{ type: "text", text: "取り下げる ready がない（実施に移っていない）。そのまま頼まれたことを進める" }], isError: true });
+      // 実施が始まっていれば、実施のセッションも止める（そこまでの実際は残る）
+      if (me.stage === "run") {
+        if (!unstage) return ok({ content: [{ type: "text", text: "いまは実施を止められない" }], isError: true });
+        unstage(session, why);
+        return ok({ content: [{ type: "text", text: "実施のセッションを止めて取り下げた。パネルは計画に戻った（人のカードとタイムラインに出した）。実施のセッションがどこまで進めたかは、その変更（ブランチ・ファイル）を見て確かめてから、頼まれたことをこのパネルで進める" }] });
+      }
       log.add("stage", { session, to: "plan", by: "session", ...(why ? { why } : {}) });
       return ok({ content: [{ type: "text", text: "取り下げた。タイムラインから外し、パネルは計画に戻った（人のカードとタイムラインに出した）。頼まれたことをこのパネルで進める" }] });
     }
